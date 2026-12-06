@@ -1,78 +1,103 @@
+{{ define "round-pin" }}
+<button type="button" class="round-pin" aria-label="На карандаш · раунд № {{ .RoundID }}" aria-pressed="false"
+        data-round-id="{{ .RoundID }}" data-map="{{ .Map }}" data-mode="{{ .Mode }}"
+        data-duration="{{ .Duration }}" data-result="{{ .ModeResult }}" hidden>
+    <i class="fa-solid fa-thumbtack" aria-hidden="true"></i><span>На карандаш</span>
+</button>
+{{ end }}
+
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
-<div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Пояснение к информации!</h4>
-    * - формат даты в гггг-мм-дд.
-    <br>
-    ** - время по МСК.
-</div>
+<section class="page-file rounds-file">
+    <header class="page-heading">
+        <h1>Журнал раундов</h1>
+    </header>
+    {{ template "filters.html" . }}
 
 
-<div class="container mt-4">
-    <div class="row">
-        <div class="input-group">
-            <button class="btn btn-primary" type="button" id="open_round">Поиск раунда</button>
-            <div class="form-floating">
-                <input type="text" class="form-control" id="input_round" name='input_round' placeholder="45923">
-                <label for="input_round">Введите ID раунда</label>
-            </div>
-        </div>
-        <div class="row">
-            <div id="last-rounds-label" class="fs-5 badge bg-secondary text-wrap mt-2" style="width: 100%">
-                Последние раунды
-            </div>
-        </div>
-        <div class="row" id="titles-block" style="display: none">
-            <button id="close-titles" class="btn btn-primary btn-lg btn-sm" role="button">Закрыть</button>
-            <iframe id="titles"></iframe>
-        </div>
-        <div class="row">
-            <div class="table-responsive">
-                <table id="rounds" class="table table-sm table-hover table-striped">
-                    <thead>
-                    <tr>
-                        <th scope="col">ID</th>
-                        <th scope="col">Дата* и время**</th>
-                        <th scope="col">Длительность</th>
-                        <th scope="col">Карта</th>
-                        <th scope="col">Режим</th>
-                        <th scope="col">Результат</th>
-                        <th scope="col">Адрес</th>
-                        <th scope="col">Ссылка</th>
-                        <th scope="col">Титры</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    {{ range .roots }}
-                        <tr>
-                            <th scope="row">{{ .RoundID }} </th>
-                            <td>{{ .Date }} {{ .StartTime }}-{{ .EndTime }}</td>
-                            <td>{{ .Duration }}</td>
-                            <td>{{ .Map }}</td>
-                            <td>{{ .Mode }}</td>
-                            <td>{{ .ModeResult }}</td>
-                            <td>{{ .ServerAddress }}</td>
-                            <td><a class="btn btn-primary btn-lg btn-sm" role="button"
-                                   href="/round/{{.RoundID}}">{{ .RoundID }}</a></td>
-                            <td>
-                                <a href="#last-rounds-label">
-                                    <button id="{{.RoundID}}" class="btn btn-primary btn-lg btn-sm open-titles" role="button">
-                                    Титры
-                                    </button>
-                                </a>
-                            </td>
-                        </tr>
-                    {{ end }}
-                    </tbody>
-                </table>
-            </div>
-        </div>
+    <section class="round-board" id="case-board" aria-labelledby="round-board-title" hidden>
+        <header class="round-board-heading">
+            <h2 id="round-board-title" tabindex="-1">На карандаше <span id="round-board-count"></span></h2>
+            <p id="round-board-key" hidden>Подсвечено то, чем раунды различаются.</p>
+        </header>
+        <p class="round-board-empty">Соберите до трёх раундов. Нажмите на булавку рядом с номером в журнале или на странице раунда.</p>
+        <div class="round-board-cards"></div>
+        <template id="round-board-card">
+            <article class="case-card evidence-slip round-board-card">
+                <header>
+                    <h3><a></a></h3>
+                    <button class="round-board-remove" type="button"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                </header>
+                <dl>
+                    <div><dt>Карта</dt><dd data-fact="map"></dd></div>
+                    <div><dt>Режим</dt><dd data-fact="mode"></dd></div>
+                    <div><dt>Длительность</dt><dd data-fact="duration"></dd></div>
+                    <div><dt>Исход</dt><dd data-fact="result"></dd></div>
+                </dl>
+                <label>Заметка
+                    <textarea rows="2" maxlength="160" placeholder="Что проверить?"></textarea>
+                </label>
+            </article>
+        </template>
+    </section>
+
+    <div class="rounds-toolbar">
+        <form class="case-search-fields" id="round-search">
+            <label for="input_round" class="visually-hidden">Введите ID раунда</label>
+            <input type="text" inputmode="numeric" class="form-control" id="input_round" name="input_round" placeholder="ID раунда" pattern="[0-9]+" required>
+            <button class="btn btn-primary" type="submit" id="open_round">Найти раунд</button>
+        </form>
+
     </div>
-</div>
 
-<!--Embed the footer.html template at this location-->
-{{ template "footer.html" .}}
+    <section class="round-clipboard" aria-labelledby="last-rounds-label">
+        <header class="clipboard-heading"><h2 id="last-rounds-label">Последние раунды</h2>
+            <span>Время по Москве</span></header>
+        <div id="titles-block" class="mb-2" style="display: none">
+            <button id="close-titles" class="btn btn-outline-secondary btn-sm" type="button">Закрыть титры</button>
+            <iframe id="titles" title="Титры раунда"></iframe>
+        </div>
+        <div class="table-responsive">
+            <table id="rounds" class="table table-sm table-hover table-striped">
+                <thead>
+                <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Дата и время</th>
+                    <th scope="col">Длительность</th>
+                    <th scope="col">Карта</th>
+                    <th scope="col">Режим</th>
+                    <th scope="col">Результат</th>
+                    <th scope="col">Адрес</th>
+                    <th scope="col">Титры</th>
+                </tr>
+                </thead>
+                <tbody>
+                {{ range .roots }}
+                    <tr>
+                        <th scope="row" data-order="{{ .RoundID }}">
+                            <div class="round-row-number"><a href="/round/{{ .RoundID }}">{{ .RoundID }}</a>
+                                {{ template "round-pin" . }}
+                            </div>
+                        </th>
+                        <td>{{ .Date }} {{ .StartTime }}-{{ .EndTime }}</td>
+                        <td>{{ .Duration }}</td>
+                        <td>{{ .Map }}</td>
+                        <td>{{ .Mode }}</td>
+                        <td>{{ .ModeResult }}</td>
+                        <td>{{ .ServerAddress }}</td>
+
+                        <td>
+                            <a href="#last-rounds-label" id="{{.RoundID}}" class="btn btn-outline-secondary btn-sm open-titles">Титры</a>
+                        </td>
+                    </tr>
+                {{ end }}
+                </tbody>
+            </table>
+        </div>
+    </section>
+</section>
+
 <script>
     $(function () {
         $(".open-titles").on("click", function () {
@@ -93,22 +118,24 @@
         });
     });
 
-    $("#open_round").on("click", function () {
-        const val = $("#input_round").val()
-        if (val === "")
-            return
-        window.open("/round/" + val)
-    })
+    $("#round-search").on("submit", function (event) {
+        event.preventDefault();
+        window.open("/round/" + $("#input_round").val(), "_blank", "noopener");
+    });
 
     $(function () {
         $('#rounds').DataTable({
             lengthChange: false,
             pageLength: 50,
             searching: false,
-            order: [[0, 'dsc']]
+            order: [[0, 'desc']]
         });
     });
 
     var replaced = $("#rounds").html().replace(/T00:00:00Z/g, '');
     $("#rounds").html(replaced);
 </script>
+
+<script src="/web/static/scripts/round-board.js" defer></script>
+
+{{ template "footer.html" . }}

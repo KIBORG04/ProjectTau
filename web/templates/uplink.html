@@ -1,8 +1,15 @@
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
-<div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Пояснение к информации!</h4>
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Покупки в аплинке</h1>
+    </header>
+    {{ template "filters.html" . }}
+
+
+<details class="case-card case-method">
+    <summary>Как считается статистика</summary>
     <p>Все покупки в аплинке разделены на группы по ролям. У группы указана сама роль и сколько ролей вообще
         использовали аплинк.</p>
     <hr>
@@ -13,32 +20,25 @@
         <li>Победы и винрейт высчитываются из Уникального количества.</li>
         <li>Потрачено ТК - сколько в сумме было потрачено телекристаллов.</li>
     </ul>
-</div>
+</details>
 
 <div class="container mt-4">
     <div id="left_col">
         <div class="spinner-border" role="status"></div>
     </div>
 </div>
-
-<!--Embed the footer.html template at this location-->
-{{ template "footer.html" .}}
+</section>
 
 <script>
-    startPost({})
+    startPost()
 
-    $("#date_start").change(function () {
-        startPost({date_start: $(this).val()})
-    });
+    $("#date_start, #date_end").on("change", startPost);
 
-    $("#date_end").change(function () {
-        startPost({date_end: $(this).val()})
-    });
-
-    function startPost(dates) {
+    function startPost() {
         $("#left_col").html(`<div class="spinner-border" role="status"></div>`)
 
-        $.post("/api/uplink", dates, createHtml, "json")
+        $.post("/api/uplink", $("#date_start, #date_end").serialize(), createHtml, "json")
+            .fail(() => $("#left_col").html('<p class="alert alert-warning">Не удалось загрузить данные.</p>'));
     }
 
     const HumanColumnName = {
@@ -61,7 +61,12 @@
             {}
         )
         const dataKeys = Object.keys(myData)
-        const dataAbilities = Object.keys(myData[dataKeys[0]].UplinkInfos)
+        const sample = Object.values(myData)
+            .flatMap(role => Object.values(role.UplinkInfos || {}))[0];
+        if (!sample) {
+            $("#left_col").html('<p class="alert alert-info">За этот период данных нет.</p>');
+            return;
+        }
         let firstElemShown = false
         let leftColItems = dataKeys.map((str) => {
             const button = `<button
@@ -82,7 +87,7 @@
         leftCol += `<div class="nav flex-column nav-pills col-auto" id="v-pills-tab" role="tablist" aria-orientation="vertical">${leftColItems.join("")}</div>`
 
         let dataCol = `<div class="tab-content col" id="v-pills-tabContent">`
-        const tableHeaders = Object.keys(myData[dataKeys[0]].UplinkInfos[dataAbilities[0]]).map((str) => `<th scope="col" class="text-nowrap">${HumanColumnName[str]}</th>`)
+        const tableHeaders = Object.keys(sample).map((str) => `<th scope="col" class="text-nowrap">${HumanColumnName[str]}</th>`)
         firstElemShown = false
         for (const key in myData) {
             dataCol += `<div class="tab-pane fade ${!firstElemShown ? "show active" : ""}" id="${key}" role="tabpanel" aria-labelledby="${key}-tab">`
@@ -130,3 +135,5 @@
 
     }
 </script>
+
+{{ template "footer.html" . }}
