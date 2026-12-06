@@ -1,6 +1,22 @@
 {{ template "header.html" . }}
 <section class="page-file">
     <header class="page-heading"><h1>Рейтинг MMR</h1></header>
+    <div class="mmr-picks" id="mmr-picks" hidden>
+        <section class="case-card evidence-slip mmr-pick">
+            <h2>Топ-3</h2>
+            <table class="mmr-ledger"><caption class="visually-hidden">Три первых места рейтинга</caption>
+                <thead><tr><th>Место</th><th>Игрок</th><th>MMR</th></tr></thead>
+                <tbody id="mmr-first"></tbody>
+            </table>
+        </section>
+        <section class="case-card evidence-slip mmr-pick">
+            <h2>Топ-3 с конца</h2>
+            <table class="mmr-ledger"><caption class="visually-hidden">Три последних места рейтинга</caption>
+                <thead><tr><th>Место</th><th>Игрок</th><th>MMR</th></tr></thead>
+                <tbody id="mmr-bottom"></tbody>
+            </table>
+        </section>
+    </div>
     {{ template "filters.html" . }}
     <div class="mmr-desk">
         <section class="case-card evidence-slip">

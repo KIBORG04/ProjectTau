@@ -48,10 +48,10 @@
     let matches = [];
     let offset = 0;
 
-    function render() {
-        rows.replaceChildren();
-        for (const player of matches.slice(offset, offset + size)) {
-            const row = rows.insertRow();
+    function showPlayers(body, entries) {
+        body.replaceChildren();
+        for (const player of entries) {
+            const row = body.insertRow();
             row.insertCell().textContent = player.place;
             const cell = row.insertCell();
             const icon = document.createElement('img');
@@ -64,6 +64,10 @@
             cell.append(icon, link);
             row.insertCell().textContent = player.MMR;
         }
+    }
+
+    function render() {
+        showPlayers(rows, matches.slice(offset, offset + size));
         status.textContent = matches.length
             ? (offset + 1) + '–' + Math.min(offset + size, matches.length) + ' из ' + matches.length
             : 'Игроков не найдено.';
@@ -85,6 +89,9 @@
     $.getJSON('/api/mmr').done(data => {
         players = (data || []).sort((a, b) => b.MMR - a.MMR)
             .map((player, index) => ({ ...player, place: index + 1 }));
+        showPlayers(document.getElementById('mmr-first'), players.slice(0, 3));
+        showPlayers(document.getElementById('mmr-bottom'), players.slice(-3).reverse());
+        document.getElementById('mmr-picks').hidden = players.length === 0;
         search.disabled = false;
         search.addEventListener('input', filter);
         filter();

@@ -1,7 +1,7 @@
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
-<section class="page-file">
+<section class="page-file rounds-file">
     <header class="page-heading">
         <h1>Журнал раундов</h1>
     </header>
@@ -14,11 +14,12 @@
             <input type="text" inputmode="numeric" class="form-control" id="input_round" name="input_round" placeholder="ID раунда" pattern="[0-9]+" required>
             <button class="btn btn-primary" type="submit" id="open_round">Найти раунд</button>
         </form>
-        <p>Дата в формате ГГГГ-ММ-ДД. Время московское.</p>
+
     </div>
 
-    <section class="case-card round-tablet" aria-labelledby="last-rounds-label">
-        <h2 id="last-rounds-label">Последние раунды</h2>
+    <section class="round-clipboard" aria-labelledby="last-rounds-label">
+        <header class="clipboard-heading"><h2 id="last-rounds-label">Последние раунды</h2>
+            <span>Время по Москве</span></header>
         <div id="titles-block" class="mb-2" style="display: none">
             <button id="close-titles" class="btn btn-outline-secondary btn-sm" type="button">Закрыть титры</button>
             <iframe id="titles" title="Титры раунда"></iframe>
@@ -34,22 +35,20 @@
                     <th scope="col">Режим</th>
                     <th scope="col">Результат</th>
                     <th scope="col">Адрес</th>
-                    <th scope="col">Ссылка</th>
                     <th scope="col">Титры</th>
                 </tr>
                 </thead>
                 <tbody>
                 {{ range .roots }}
                     <tr>
-                        <th scope="row">{{ .RoundID }} </th>
+                        <th scope="row"><a href="/round/{{ .RoundID }}">{{ .RoundID }}</a></th>
                         <td>{{ .Date }} {{ .StartTime }}-{{ .EndTime }}</td>
                         <td>{{ .Duration }}</td>
                         <td>{{ .Map }}</td>
                         <td>{{ .Mode }}</td>
                         <td>{{ .ModeResult }}</td>
                         <td>{{ .ServerAddress }}</td>
-                        <td><a class="btn btn-primary btn-lg btn-sm" role="button"
-                               href="/round/{{.RoundID}}">{{ .RoundID }}</a></td>
+
                         <td>
                             <a href="#last-rounds-label" id="{{.RoundID}}" class="btn btn-outline-secondary btn-sm open-titles">Титры</a>
                         </td>
