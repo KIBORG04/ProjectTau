@@ -299,7 +299,7 @@
                 <span><span class="heatmap-led"></span>NANOMAP RADAR // TELEMETRY OVERLAY</span>
                 <div class="small text-warning" id="hm-deadliest-info"></div>
             </div>
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                 <div class="d-flex flex-wrap gap-2 align-items-center">
                     <div class="btn-group btn-group-sm" role="group" id="hm-map-pills"></div>
                     <div class="btn-group btn-group-sm" role="group">
@@ -314,13 +314,57 @@
                         </button>
                     </div>
                 </div>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <div class="btn-group btn-group-sm" role="group" id="hm-subfilter-pills"></div>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Режим отрисовки">
+                        <button type="button" class="btn hm-ctrl-btn active" id="btn-hm-style-heat" title="Плавная плотность событий">
+                            <i class="fa-solid fa-fire-flame-curved me-1"></i>Тепловая
+                        </button>
+                        <button type="button" class="btn hm-ctrl-btn" id="btn-hm-style-tiles" title="Точная сетка тайлов 1:1">
+                            <i class="fa-solid fa-border-all me-1"></i>Тайлы 1:1
+                        </button>
+                    </div>
+                    <button type="button" class="btn btn-sm hm-ctrl-btn active" id="btn-hm-pins" title="Показать/скрыть маркеры топ-5 очагов">
+                        <i class="fa-solid fa-crosshairs me-1"></i>Очаги #1–5
+                    </button>
+                </div>
             </div>
-            <div class="heatmap-canvas-wrap">
-                <canvas id="srv-heatmap-canvas" width="1024" height="1024"></canvas>
-                <div id="srv-hm-tooltip" class="hm-tooltip d-none"></div>
-            </div>
-            <div class="text-center small text-muted mt-2">
-                Наведите курсор на станцию, чтобы увидеть координаты (X, Y) и число событий в ближайших тайлах.
+
+            <div class="row g-3 align-items-stretch">
+                <div class="col-lg-8 d-flex flex-column">
+                    <div class="heatmap-canvas-wrap heatmap-canvas-main" id="srv-hm-wrap">
+                        <canvas id="srv-heatmap-canvas" width="1024" height="1024"></canvas>
+                        <div class="hm-cam-controls">
+                            <button type="button" class="btn btn-sm hm-cam-btn" id="btn-srv-hm-zoom-in" title="Приблизить"><i class="fa-solid fa-plus"></i></button>
+                            <button type="button" class="btn btn-sm hm-cam-btn" id="btn-srv-hm-zoom-out" title="Отдалить"><i class="fa-solid fa-minus"></i></button>
+                            <button type="button" class="btn btn-sm hm-cam-btn active" id="btn-srv-hm-focus" title="Фокус на станции">Фокус</button>
+                            <button type="button" class="btn btn-sm hm-cam-btn" id="btn-srv-hm-full" title="Весь сектор Z=2 (255×255)">Z=2</button>
+                            <span class="hm-zoom-badge" id="srv-hm-zoom-label">1.0×</span>
+                        </div>
+                        <div id="srv-hm-tooltip" class="hm-tooltip d-none"></div>
+                    </div>
+
+                    <div class="hm-legend-bar mt-2" id="srv-hm-legend">
+                        <div class="hm-legend-labels">
+                            <span id="srv-hm-legend-min">Редко (1)</span>
+                            <span id="srv-hm-legend-mid" class="text-info">Высокая плотность</span>
+                            <span id="srv-hm-legend-max">Пик очага</span>
+                        </div>
+                        <div class="hm-legend-gradient" id="srv-hm-legend-grad"></div>
+                        <div class="hm-legend-note" id="srv-hm-legend-note">
+                            Колёсико — зум · Перетаскивание — панорама · Клик по очагу справа — приблизить к точке
+                        </div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="hm-sidebar">
+                        <div class="hm-kpi-grid" id="srv-hm-kpis"></div>
+                        <div class="hm-sidebar-title">
+                            <i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги сектора
+                        </div>
+                        <div class="hm-hotspots-list" id="srv-hm-hotspots"></div>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -611,15 +655,33 @@
                 </div>
             </div>
             <div class="col-lg-4">
-                <div class="heatmap-console h-100">
+                <div class="heatmap-console h-100 d-flex flex-column">
                     <div class="heatmap-console-bar mb-2">
                         <span><span class="heatmap-led"></span>MEDBAY DEATH RADAR</span>
                     </div>
-                    <h6 class="mb-2">Личная карта смертей (<span id="plr-deathmap-title">Box Station</span> Z=2)</h6>
-                    <div class="heatmap-canvas-wrap">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <h6 class="mb-0 border-0 pb-0">Личная карта смертей (<span id="plr-deathmap-title">Box Station</span> Z=2)</h6>
+                    </div>
+                    <div class="btn-group btn-group-sm mb-2 d-none" role="group" id="plr-hm-map-pills"></div>
+                    <div class="heatmap-canvas-wrap heatmap-canvas-personal" id="plr-hm-wrap">
                         <canvas id="plr-deathmap-canvas" width="1024" height="1024"></canvas>
+                        <div class="hm-cam-controls hm-cam-controls-sm">
+                            <button type="button" class="btn btn-sm hm-cam-btn" id="btn-plr-hm-zoom-in" title="Приблизить"><i class="fa-solid fa-plus"></i></button>
+                            <button type="button" class="btn btn-sm hm-cam-btn" id="btn-plr-hm-zoom-out" title="Отдалить"><i class="fa-solid fa-minus"></i></button>
+                            <button type="button" class="btn btn-sm hm-cam-btn active" id="btn-plr-hm-focus" title="Фокус на станции">Фокус</button>
+                            <button type="button" class="btn btn-sm hm-cam-btn" id="btn-plr-hm-full" title="Весь сектор Z=2">Z=2</button>
+                            <span class="hm-zoom-badge" id="plr-hm-zoom-label">1.0×</span>
+                        </div>
                         <div id="plr-hm-tooltip" class="hm-tooltip d-none"></div>
                     </div>
+                    <div class="hm-legend-bar mt-2" id="plr-hm-legend">
+                        <div class="hm-legend-labels">
+                            <span>1 смерть</span>
+                            <span class="text-danger">Повторные точки</span>
+                        </div>
+                        <div class="hm-legend-gradient hm-grad-deaths"></div>
+                    </div>
+                    <div id="plr-hm-topspots" class="hm-personal-spots mt-2"></div>
                 </div>
             </div>
         </div>

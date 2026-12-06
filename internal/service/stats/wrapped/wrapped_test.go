@@ -33,26 +33,44 @@ type testConfig struct {
 
 func setupReadOnlyDB(t *testing.T) bool {
 	t.Helper()
-	cfgPath := filepath.Join("..", "..", "..", "..", "config", "config.yaml")
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Skipf("config.yaml not found (%v), skipping live DB integration tests", err)
-		return false
-	}
+	var dsn string
+	if host, exists := os.LookupEnv("POSTGRES_HOST"); exists && host != "" {
+		getEnv := func(k, def string) string {
+			if v, ok := os.LookupEnv(k); ok && v != "" {
+				return v
+			}
+			return def
+		}
+		dsn = fmt.Sprintf(
+			"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable connect_timeout=10",
+			host,
+			getEnv("POSTGRES_USER", "postgres"),
+			getEnv("POSTGRES_PASSWORD", "postgres"),
+			getEnv("POSTGRES_DB", "ssstatistics"),
+			getEnv("POSTGRES_PORT", "5432"),
+		)
+	} else {
+		cfgPath := filepath.Join("..", "..", "..", "..", "config", "config.yaml")
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Skipf("config.yaml not found (%v), skipping live DB integration tests", err)
+			return false
+		}
 
-	var cfg testConfig
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		t.Fatalf("failed to parse config.yaml: %v", err)
-	}
+		var cfg testConfig
+		if err := yaml.Unmarshal(raw, &cfg); err != nil {
+			t.Fatalf("failed to parse config.yaml: %v", err)
+		}
 
-	dsn := fmt.Sprintf(
-		"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable connect_timeout=10",
-		cfg.DatabaseConfig.Host,
-		cfg.DatabaseConfig.User,
-		cfg.DatabaseConfig.Password,
-		cfg.DatabaseConfig.Dbname,
-		cfg.DatabaseConfig.Port,
-	)
+		dsn = fmt.Sprintf(
+			"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable connect_timeout=10",
+			cfg.DatabaseConfig.Host,
+			cfg.DatabaseConfig.User,
+			cfg.DatabaseConfig.Password,
+			cfg.DatabaseConfig.Dbname,
+			cfg.DatabaseConfig.Port,
+		)
+	}
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
@@ -110,6 +128,40 @@ func TestWrappedHelpers(t *testing.T) {
 	}
 	if r, tot, top, beat := dist.EvalInt(10); r != 5 || tot != 5 || top != 100 || beat != 0 {
 		t.Fatalf("EvalInt(10) = (%d,%d,%d,%d), want (5,5,100,0)", r, tot, top, beat)
+	}
+
+	// Spatial hotspot NMS clustering test
+	pts := []wrapped.HeatPoint{
+		{X: 144, Y: 104, Count: 25, TopRole: "Security Officer"},
+		{X: 146, Y: 105, Count: 10, TopRole: "Medical Doctor"},
+		{X: 149, Y: 106, Count: 5, TopRole: "Assistant"},
+		{X: 100, Y: 140, Count: 18, TopRole: "Assistant"},
+		{X: 101, Y: 141, Count: 12, TopRole: "Assistant"},
+	}
+	antags := []wrapped.HeatPoint{
+		{X: 144, Y: 104, Count: 10},
+		{X: 100, Y: 140, Count: 6},
+	}
+	phrases := []wrapped.HeatmapPhraseSample{
+		{X: 145, Y: 104, RoundID: 69000, Author: "Test Crew", Phrase: "Помогите в медбее!"},
+	}
+	zones := wrapped.BuildHotspotZones(pts, 70, antags, phrases)
+	if len(zones) != 2 {
+		t.Fatalf("expected 2 separated hotspot zones, got %d: %+v", len(zones), zones)
+	}
+	if zones[0].X != 144 || zones[0].Y != 104 || zones[0].ZoneCount != 40 || zones[0].PeakCount != 25 {
+		t.Fatalf("unexpected zone[0]: %+v", zones[0])
+	}
+	if zones[0].TopRole != "Security Officer" || zones[0].AntagPct != 25 || zones[0].SampleRound != 69000 {
+		t.Fatalf("unexpected zone[0] metadata: %+v", zones[0])
+	}
+	if zones[1].X != 100 || zones[1].Y != 140 || zones[1].ZoneCount != 30 || zones[1].PeakCount != 18 {
+		t.Fatalf("unexpected zone[1]: %+v", zones[1])
+	}
+	dx := zones[0].X - zones[1].X
+	dy := zones[0].Y - zones[1].Y
+	if dx*dx+dy*dy < 16*16 {
+		t.Fatalf("expected >= 16 tile separation between zones, got dx=%d dy=%d", dx, dy)
 	}
 }
 
@@ -174,6 +226,27 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if len(srv.Heatmap.Maps) == 0 || srv.Heatmap.Maps[0].Title != "Box Station" {
 		t.Errorf("expected Heatmap.Maps non-empty with Box Station first, got %+v", srv.Heatmap.Maps)
+	} else {
+		box := srv.Heatmap.Maps[0]
+		if len(box.DeathHotspots) < 2 {
+			t.Errorf("expected >= 2 Box Station DeathHotspots, got %d", len(box.DeathHotspots))
+		} else {
+			for i := 0; i < len(box.DeathHotspots); i++ {
+				for j := i + 1; j < len(box.DeathHotspots); j++ {
+					dx := box.DeathHotspots[i].X - box.DeathHotspots[j].X
+					dy := box.DeathHotspots[i].Y - box.DeathHotspots[j].Y
+					if dx*dx+dy*dy < 16*16 {
+						t.Errorf("hotspots %d and %d too close: (%d,%d) vs (%d,%d)", i, j, box.DeathHotspots[i].X, box.DeathHotspots[i].Y, box.DeathHotspots[j].X, box.DeathHotspots[j].Y)
+					}
+				}
+			}
+		}
+		if box.TotalAntagDeaths <= 0 || len(box.AntagDeathPoints) == 0 {
+			t.Errorf("expected TotalAntagDeaths > 0 and AntagDeathPoints non-empty, got (%d, %d)", box.TotalAntagDeaths, len(box.AntagDeathPoints))
+		}
+		if box.TotalHeavyExplodes <= 0 || len(box.HeavyExplosionPoints) == 0 {
+			t.Errorf("expected TotalHeavyExplodes > 0 and HeavyExplosionPoints non-empty, got (%d, %d)", box.TotalHeavyExplodes, len(box.HeavyExplosionPoints))
+		}
 	}
 
 	// Omnibox
@@ -205,6 +278,20 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if plr.Deaths.KillsTotal <= 0 {
 		t.Errorf("expected KillsTotal > 0 for Carl Reid, got %d", plr.Deaths.KillsTotal)
+	}
+	if len(plr.Deaths.DeathMaps) == 0 || len(plr.Deaths.DeathMaps[0].Points) == 0 {
+		t.Errorf("expected DeathMaps populated for Carl Reid, got %+v", plr.Deaths.DeathMaps)
+	} else {
+		hasMeta := false
+		for _, pt := range plr.Deaths.DeathMaps[0].Points {
+			if pt.RoundID > 0 {
+				hasMeta = true
+				break
+			}
+		}
+		if !hasMeta {
+			t.Errorf("expected RoundID > 0 on Carl Reid death points")
+		}
 	}
 	if len(plr.Percentiles) == 0 {
 		t.Errorf("expected Percentiles non-empty for Carl Reid")

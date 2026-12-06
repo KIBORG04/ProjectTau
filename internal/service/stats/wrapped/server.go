@@ -688,34 +688,317 @@ func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, next
 	`, dateFrom, nextYear).Scan(&resp.Chronicles)
 }
 
+// HeatmapPhraseSample holds a Z=2 last phrase sample at a map tile for hotspot enrichment.
+type HeatmapPhraseSample struct {
+	X       int
+	Y       int
+	RoundID int32
+	Author  string
+	Phrase  string
+}
+
+func isInformativeHeatmapRole(role string) bool {
+	role = strings.TrimSpace(role)
+	if role == "" {
+		return false
+	}
+	low := strings.ToLower(role)
+	return low != "mode" && low != "default" && low != "unknown"
+}
+
+func isSecOrCommandRole(role string) bool {
+	dept := ClassifyDepartment(strings.TrimSpace(role))
+	return dept == "СБ" || dept == "Командование"
+}
+
+// BuildHotspotZones clusters heat points into top spatially separated hotspot zones using 2D NMS.
+func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases []HeatmapPhraseSample) []HotspotZone {
+	if len(pts) == 0 || total <= 0 {
+		return []HotspotZone{}
+	}
+
+	const (
+		zoneRadius       = 6
+		zoneRadiusSq     = zoneRadius * zoneRadius
+		peakSearchRadius = 4
+		peakRadiusSq     = peakSearchRadius * peakSearchRadius
+		minSepSq         = 16 * 16
+		maxZones         = 5
+	)
+
+	var grid [256][256]int
+	var antagGrid [256][256]int
+	ptByCoord := make(map[int]HeatPoint, len(pts))
+	for _, p := range pts {
+		if p.X < 1 || p.X > 255 || p.Y < 1 || p.Y > 255 || p.Count <= 0 {
+			continue
+		}
+		grid[p.X][p.Y] += p.Count
+		key := (p.X << 8) | p.Y
+		if existing, ok := ptByCoord[key]; ok {
+			existing.Count += p.Count
+			if p.MaxRange > existing.MaxRange {
+				existing.MaxRange = p.MaxRange
+			}
+			if existing.TopRole == "" && p.TopRole != "" {
+				existing.TopRole = p.TopRole
+			}
+			ptByCoord[key] = existing
+		} else {
+			ptByCoord[key] = p
+		}
+	}
+	for _, ap := range antagPts {
+		if ap.X < 1 || ap.X > 255 || ap.Y < 1 || ap.Y > 255 || ap.Count <= 0 {
+			continue
+		}
+		antagGrid[ap.X][ap.Y] += ap.Count
+	}
+
+	type candZone struct {
+		x, y    int
+		zoneSum int
+		peak    int
+	}
+	cands := make([]candZone, 0, len(ptByCoord))
+	for key, p := range ptByCoord {
+		cx, cy := key>>8, key&0xff
+		sum := 0
+		x0, x1 := cx-zoneRadius, cx+zoneRadius
+		if x0 < 1 {
+			x0 = 1
+		}
+		if x1 > 255 {
+			x1 = 255
+		}
+		y0, y1 := cy-zoneRadius, cy+zoneRadius
+		if y0 < 1 {
+			y0 = 1
+		}
+		if y1 > 255 {
+			y1 = 255
+		}
+		for tx := x0; tx <= x1; tx++ {
+			dx := tx - cx
+			for ty := y0; ty <= y1; ty++ {
+				dy := ty - cy
+				if dx*dx+dy*dy <= zoneRadiusSq {
+					sum += grid[tx][ty]
+				}
+			}
+		}
+		if sum > 0 {
+			cands = append(cands, candZone{x: cx, y: cy, zoneSum: sum, peak: p.Count})
+		}
+	}
+
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].zoneSum != cands[j].zoneSum {
+			return cands[i].zoneSum > cands[j].zoneSum
+		}
+		if cands[i].peak != cands[j].peak {
+			return cands[i].peak > cands[j].peak
+		}
+		if cands[i].x != cands[j].x {
+			return cands[i].x < cands[j].x
+		}
+		return cands[i].y < cands[j].y
+	})
+
+	chosen := make([]HotspotZone, 0, maxZones)
+	for _, cand := range cands {
+		if len(chosen) >= maxZones {
+			break
+		}
+
+		// Re-center onto the strongest single tile within peakSearchRadius
+		px, py := cand.x, cand.y
+		bestPeak := grid[px][py]
+		bestDist := 0
+		rx0, rx1 := cand.x-peakSearchRadius, cand.x+peakSearchRadius
+		if rx0 < 1 {
+			rx0 = 1
+		}
+		if rx1 > 255 {
+			rx1 = 255
+		}
+		ry0, ry1 := cand.y-peakSearchRadius, cand.y+peakSearchRadius
+		if ry0 < 1 {
+			ry0 = 1
+		}
+		if ry1 > 255 {
+			ry1 = 255
+		}
+		for tx := rx0; tx <= rx1; tx++ {
+			dx := tx - cand.x
+			for ty := ry0; ty <= ry1; ty++ {
+				dy := ty - cand.y
+				d2 := dx*dx + dy*dy
+				if d2 > peakRadiusSq {
+					continue
+				}
+				v := grid[tx][ty]
+				if v > bestPeak || (v == bestPeak && (d2 < bestDist || (d2 == bestDist && (tx < px || (tx == px && ty < py))))) {
+					bestPeak = v
+					bestDist = d2
+					px, py = tx, ty
+				}
+			}
+		}
+
+		tooClose := false
+		for _, prev := range chosen {
+			dx := px - prev.X
+			dy := py - prev.Y
+			if dx*dx+dy*dy < minSepSq {
+				tooClose = true
+				break
+			}
+		}
+		if tooClose {
+			continue
+		}
+
+		zoneCount := 0
+		antagSum := 0
+		maxRange := 0
+		roleWeights := make(map[string]int)
+		zx0, zx1 := px-zoneRadius, px+zoneRadius
+		if zx0 < 1 {
+			zx0 = 1
+		}
+		if zx1 > 255 {
+			zx1 = 255
+		}
+		zy0, zy1 := py-zoneRadius, py+zoneRadius
+		if zy0 < 1 {
+			zy0 = 1
+		}
+		if zy1 > 255 {
+			zy1 = 255
+		}
+		for tx := zx0; tx <= zx1; tx++ {
+			dx := tx - px
+			for ty := zy0; ty <= zy1; ty++ {
+				dy := ty - py
+				if dx*dx+dy*dy > zoneRadiusSq {
+					continue
+				}
+				cnt := grid[tx][ty]
+				if cnt <= 0 {
+					continue
+				}
+				zoneCount += cnt
+				antagSum += antagGrid[tx][ty]
+				if pt, ok := ptByCoord[(tx<<8)|ty]; ok {
+					if pt.TopRole != "" {
+						roleWeights[pt.TopRole] += cnt
+					}
+					if pt.MaxRange > maxRange {
+						maxRange = pt.MaxRange
+					}
+				}
+			}
+		}
+		if zoneCount <= 0 {
+			continue
+		}
+
+		topRole := ""
+		topRoleWeight := 0
+		for role, w := range roleWeights {
+			if w > topRoleWeight || (w == topRoleWeight && role < topRole) {
+				topRole = role
+				topRoleWeight = w
+			}
+		}
+
+		antagPct := 0
+		if len(antagPts) > 0 && antagSum > 0 {
+			antagPct = int(math.Round(float64(antagSum) * 100.0 / float64(zoneCount)))
+			if antagPct > 100 {
+				antagPct = 100
+			}
+		}
+
+		var samplePhrase, sampleAuthor string
+		var sampleRound int32
+		bestPhraseDist := zoneRadiusSq + 1
+		for _, ph := range phrases {
+			dx := ph.X - px
+			dy := ph.Y - py
+			d2 := dx*dx + dy*dy
+			if d2 <= zoneRadiusSq && d2 < bestPhraseDist {
+				bestPhraseDist = d2
+				samplePhrase = TruncateRunes(CleanText(ph.Phrase), 90)
+				sampleAuthor = CleanText(ph.Author)
+				sampleRound = ph.RoundID
+			}
+		}
+
+		chosen = append(chosen, HotspotZone{
+			Rank:         len(chosen) + 1,
+			X:            px,
+			Y:            py,
+			ZoneCount:    zoneCount,
+			PeakCount:    bestPeak,
+			SharePct:     roundPct(zoneCount, total),
+			TopRole:      topRole,
+			AntagPct:     antagPct,
+			MaxRange:     maxRange,
+			SamplePhrase: samplePhrase,
+			SampleAuthor: sampleAuthor,
+			SampleRound:  sampleRound,
+		})
+	}
+
+	return chosen
+}
+
 func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 	resp.Heatmap.MapName = "Box Station (Z=2)"
 
-	type mapCoordRow struct {
-		MapName string
-		X       int
-		Y       int
-		Count   int
-	}
 	supportedOrder := []string{"Box Station", "Gamma Station", "Falcon Station", "Prometheus Station"}
 	type coordKey struct{ x, y int }
+	type roleCountAcc struct {
+		total   int
+		antag   int
+		sec     int
+		byRole  map[string]int
+	}
+	type expAcc struct {
+		total    int
+		heavy    int
+		maxRange int
+	}
 	type mapAcc struct {
-		deaths map[coordKey]int
-		exps   map[coordKey]int
-		emps   map[coordKey]int
+		deaths  map[coordKey]*roleCountAcc
+		exps    map[coordKey]*expAcc
+		emps    map[coordKey]int
+		phrases []HeatmapPhraseSample
 	}
 	accByMap := make(map[string]*mapAcc, len(supportedOrder))
 	for _, m := range supportedOrder {
 		accByMap[m] = &mapAcc{
-			deaths: make(map[coordKey]int),
-			exps:   make(map[coordKey]int),
+			deaths: make(map[coordKey]*roleCountAcc),
+			exps:   make(map[coordKey]*expAcc),
 			emps:   make(map[coordKey]int),
 		}
 	}
 
-	var deathRows []mapCoordRow
+	var deathRows []struct {
+		MapName    string
+		X          int
+		Y          int
+		Role       string
+		Count      int
+		AntagCount int
+	}
 	r.Database.Raw(`
-		SELECT r.map AS map_name, d.death_x AS x, d.death_y AS y, COUNT(*)::int AS count
+		SELECT r.map AS map_name, d.death_x AS x, d.death_y AS y,
+		       COALESCE(d.assigned_role, '') AS role,
+		       COUNT(*)::int AS count,
+		       SUM(CASE WHEN d.special_role <> '' OR d.assigned_role = 'MODE' THEN 1 ELSE 0 END)::int AS antag_count
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
@@ -723,17 +1006,79 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		  AND d.death_z = 2
 		  AND d.death_x BETWEEN 1 AND 255
 		  AND d.death_y BETWEEN 1 AND 255
-		GROUP BY r.map, d.death_x, d.death_y;
+		GROUP BY r.map, d.death_x, d.death_y, COALESCE(d.assigned_role, '');
 	`, dateFrom, dateTo).Scan(&deathRows)
 	for _, row := range deathRows {
-		if acc, ok := accByMap[NormalizeMapName(row.MapName)]; ok {
-			acc.deaths[coordKey{row.X, row.Y}] += row.Count
+		acc, ok := accByMap[NormalizeMapName(row.MapName)]
+		if !ok {
+			continue
+		}
+		k := coordKey{row.X, row.Y}
+		cell := acc.deaths[k]
+		if cell == nil {
+			cell = &roleCountAcc{byRole: make(map[string]int, 2)}
+			acc.deaths[k] = cell
+		}
+		cell.total += row.Count
+		cell.antag += row.AntagCount
+		role := strings.TrimSpace(row.Role)
+		if isSecOrCommandRole(role) {
+			cell.sec += row.Count
+		}
+		if isInformativeHeatmapRole(role) {
+			cell.byRole[role] += row.Count
 		}
 	}
 
-	var expRows []mapCoordRow
+	var phraseRows []struct {
+		MapName string
+		X       int
+		Y       int
+		RoundID int32
+		Author  string
+		Phrase  string
+	}
 	r.Database.Raw(`
-		SELECT r.map AS map_name, e.epicenter_x AS x, e.epicenter_y AS y, COUNT(*)::int AS count
+		SELECT r.map AS map_name, d.death_x AS x, d.death_y AS y,
+		       d.root_id AS round_id, d.mind_name AS author, d.last_phrase AS phrase
+		FROM deaths d
+		JOIN roots r ON r.round_id = d.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
+		  AND d.death_z = 2
+		  AND d.death_x BETWEEN 1 AND 255
+		  AND d.death_y BETWEEN 1 AND 255
+		  AND char_length(d.last_phrase) BETWEEN 8 AND 110
+		  AND d.mind_name <> ''
+		  AND lower(d.mind_name) <> 'unknown'
+		ORDER BY md5(d.id::text)
+		LIMIT 400;
+	`, dateFrom, dateTo).Scan(&phraseRows)
+	for _, row := range phraseRows {
+		if acc, ok := accByMap[NormalizeMapName(row.MapName)]; ok {
+			acc.phrases = append(acc.phrases, HeatmapPhraseSample{
+				X:       row.X,
+				Y:       row.Y,
+				RoundID: row.RoundID,
+				Author:  row.Author,
+				Phrase:  row.Phrase,
+			})
+		}
+	}
+
+	var expRows []struct {
+		MapName    string
+		X          int
+		Y          int
+		Count      int
+		HeavyCount int
+		MaxRange   int
+	}
+	r.Database.Raw(`
+		SELECT r.map AS map_name, e.epicenter_x AS x, e.epicenter_y AS y,
+		       COUNT(*)::int AS count,
+		       SUM(CASE WHEN e.devastation_range >= 1 OR e.heavy_impact_range >= 3 THEN 1 ELSE 0 END)::int AS heavy_count,
+		       MAX(GREATEST(e.light_impact_range, e.heavy_impact_range, e.devastation_range))::int AS max_range
 		FROM explosions e
 		JOIN roots r ON r.round_id = e.root_id
 		WHERE r.date BETWEEN ? AND ?
@@ -744,12 +1089,29 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		GROUP BY r.map, e.epicenter_x, e.epicenter_y;
 	`, dateFrom, dateTo).Scan(&expRows)
 	for _, row := range expRows {
-		if acc, ok := accByMap[NormalizeMapName(row.MapName)]; ok {
-			acc.exps[coordKey{row.X, row.Y}] += row.Count
+		acc, ok := accByMap[NormalizeMapName(row.MapName)]
+		if !ok {
+			continue
+		}
+		k := coordKey{row.X, row.Y}
+		cell := acc.exps[k]
+		if cell == nil {
+			cell = &expAcc{}
+			acc.exps[k] = cell
+		}
+		cell.total += row.Count
+		cell.heavy += row.HeavyCount
+		if row.MaxRange > cell.maxRange {
+			cell.maxRange = row.MaxRange
 		}
 	}
 
-	var empRows []mapCoordRow
+	var empRows []struct {
+		MapName string
+		X       int
+		Y       int
+		Count   int
+	}
 	r.Database.Raw(`
 		SELECT r.map AS map_name, e.epicenter_x AS x, e.epicenter_y AS y, COUNT(*)::int AS count
 		FROM emp_explosions e
@@ -767,13 +1129,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		}
 	}
 
-	toPoints := func(m map[coordKey]int) ([]HeatPoint, int) {
-		pts := make([]HeatPoint, 0, len(m))
-		total := 0
-		for k, cnt := range m {
-			pts = append(pts, HeatPoint{X: k.x, Y: k.y, Count: cnt})
-			total += cnt
-		}
+	sortHeatPointsDesc := func(pts []HeatPoint) {
 		sort.Slice(pts, func(i, j int) bool {
 			if pts[i].Count == pts[j].Count {
 				if pts[i].X == pts[j].X {
@@ -783,14 +1139,74 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			}
 			return pts[i].Count > pts[j].Count
 		})
+	}
+
+	dominantRole := func(byRole map[string]int) string {
+		best := ""
+		bestCnt := 0
+		for role, cnt := range byRole {
+			if cnt > bestCnt || (cnt == bestCnt && role < best) {
+				best = role
+				bestCnt = cnt
+			}
+		}
+		return best
+	}
+
+	toPoints := func(m map[coordKey]int) ([]HeatPoint, int) {
+		pts := make([]HeatPoint, 0, len(m))
+		total := 0
+		for k, cnt := range m {
+			pts = append(pts, HeatPoint{X: k.x, Y: k.y, Count: cnt})
+			total += cnt
+		}
+		sortHeatPointsDesc(pts)
 		return pts, total
 	}
 
 	resp.Heatmap.Maps = make([]MapHeatLayer, 0, len(supportedOrder))
 	for _, normMap := range supportedOrder {
 		acc := accByMap[normMap]
-		dPts, dTot := toPoints(acc.deaths)
-		exPts, exTot := toPoints(acc.exps)
+
+		dPts := make([]HeatPoint, 0, len(acc.deaths))
+		antagPts := make([]HeatPoint, 0, len(acc.deaths)/3+1)
+		secPts := make([]HeatPoint, 0, len(acc.deaths)/3+1)
+		dTot, antagTot, secTot := 0, 0, 0
+		for k, cell := range acc.deaths {
+			topRole := dominantRole(cell.byRole)
+			if cell.total > 0 {
+				dPts = append(dPts, HeatPoint{X: k.x, Y: k.y, Count: cell.total, TopRole: topRole})
+				dTot += cell.total
+			}
+			if cell.antag > 0 {
+				antagPts = append(antagPts, HeatPoint{X: k.x, Y: k.y, Count: cell.antag, TopRole: topRole})
+				antagTot += cell.antag
+			}
+			if cell.sec > 0 {
+				secPts = append(secPts, HeatPoint{X: k.x, Y: k.y, Count: cell.sec, TopRole: topRole})
+				secTot += cell.sec
+			}
+		}
+		sortHeatPointsDesc(dPts)
+		sortHeatPointsDesc(antagPts)
+		sortHeatPointsDesc(secPts)
+
+		exPts := make([]HeatPoint, 0, len(acc.exps))
+		heavyExPts := make([]HeatPoint, 0, len(acc.exps)/2+1)
+		exTot, heavyExTot := 0, 0
+		for k, cell := range acc.exps {
+			if cell.total > 0 {
+				exPts = append(exPts, HeatPoint{X: k.x, Y: k.y, Count: cell.total, MaxRange: cell.maxRange})
+				exTot += cell.total
+			}
+			if cell.heavy > 0 {
+				heavyExPts = append(heavyExPts, HeatPoint{X: k.x, Y: k.y, Count: cell.heavy, MaxRange: cell.maxRange})
+				heavyExTot += cell.heavy
+			}
+		}
+		sortHeatPointsDesc(exPts)
+		sortHeatPointsDesc(heavyExPts)
+
 		emPts, emTot := toPoints(acc.emps)
 
 		if normMap != "Box Station" && dTot+exTot+emTot == 0 {
@@ -798,15 +1214,27 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		}
 		key, title, imgURL := StationMapImage(normMap)
 		layer := MapHeatLayer{
-			MapKey:          key,
-			Title:           title,
-			ImageURL:        imgURL,
-			TotalDeaths:     dTot,
-			TotalExplodes:   exTot,
-			TotalEMPs:       emTot,
-			DeathPoints:     dPts,
-			ExplosionPoints: exPts,
-			EMPPoints:       emPts,
+			MapKey:               key,
+			Title:                title,
+			ImageURL:             imgURL,
+			TotalDeaths:          dTot,
+			TotalAntagDeaths:     antagTot,
+			TotalSecDeaths:       secTot,
+			TotalExplodes:        exTot,
+			TotalHeavyExplodes:   heavyExTot,
+			TotalEMPs:            emTot,
+			DeathPoints:          dPts,
+			AntagDeathPoints:     antagPts,
+			SecDeathPoints:       secPts,
+			ExplosionPoints:      exPts,
+			HeavyExplosionPoints: heavyExPts,
+			EMPPoints:            emPts,
+			DeathHotspots:        BuildHotspotZones(dPts, dTot, antagPts, acc.phrases),
+			AntagHotspots:        BuildHotspotZones(antagPts, antagTot, nil, acc.phrases),
+			SecHotspots:          BuildHotspotZones(secPts, secTot, nil, acc.phrases),
+			ExplosionHotspots:    BuildHotspotZones(exPts, exTot, nil, nil),
+			HeavyExpHotspots:     BuildHotspotZones(heavyExPts, heavyExTot, nil, nil),
+			EMPHotspots:          BuildHotspotZones(emPts, emTot, nil, nil),
 		}
 		if len(dPts) > 0 {
 			layer.DeadliestTile = dPts[0]

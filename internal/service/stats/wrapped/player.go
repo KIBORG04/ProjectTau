@@ -432,6 +432,7 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 			TopNemesis:    []NameCount{},
 			TopVictims:    []NameCount{},
 			DeathPoints:   []HeatPoint{},
+			DeathMaps:     []PlayerDeathMapLayer{},
 			LastPhrases:   []QuoteItem{},
 			DeathMapTitle: "Box Station",
 			DeathMapImage: "/web/static/images/nanomap_exodus_1.png",
@@ -1098,33 +1099,45 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		resp.Deaths.AvgDeathMin = sumDeathMin / cntDeathMin
 	}
 
-	// Z=2 death points across supported maps (pick map with most deaths, default Box Station)
+	// Z=2 death points across supported maps (grouped with role, killer, round, and phrase metadata)
 	var deathMapRows []struct {
-		MapName string
-		X       int
-		Y       int
-		Count   int
+		MapName          string
+		X                int
+		Y                int
+		AssignedRole     string
+		LastAttackerName string
+		RoundID          int32
+		LastPhrase       string
 	}
 	r.Database.Raw(`
-		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
-				r.map AS map_name, d.death_x, d.death_y
-			FROM deaths d
-			JOIN roots r ON r.round_id = d.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND lower(d.mind_name) IN ?
-			  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
-			  AND d.death_z = 2
-			  AND d.death_x BETWEEN 1 AND 255
-			  AND d.death_y BETWEEN 1 AND 255
-		)
-		SELECT map_name, death_x AS x, death_y AS y, COUNT(*)::int AS count
-		FROM dedup_deaths
-		GROUP BY map_name, death_x, death_y;
+		SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+			r.map AS map_name,
+			d.death_x AS x,
+			d.death_y AS y,
+			COALESCE(d.assigned_role, '') AS assigned_role,
+			COALESCE(d.last_attacker_name, '') AS last_attacker_name,
+			d.root_id AS round_id,
+			COALESCE(d.last_phrase, '') AS last_phrase
+		FROM deaths d
+		JOIN roots r ON r.round_id = d.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND lower(d.mind_name) IN ?
+		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
+		  AND d.death_z = 2
+		  AND d.death_x BETWEEN 1 AND 255
+		  AND d.death_y BETWEEN 1 AND 255
+		ORDER BY d.root_id DESC, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id DESC;
 	`, dateFrom, dateTo, variants).Scan(&deathMapRows)
 
 	type xyKey struct{ x, y int }
-	ptsByMap := make(map[string]map[xyKey]int)
+	type tileMetaAcc struct {
+		count      int
+		roleCounts map[string]int
+		lastKiller string
+		roundID    int32
+		lastPhrase string
+	}
+	ptsByMap := make(map[string]map[xyKey]*tileMetaAcc)
 	totByMap := make(map[string]int)
 	for _, row := range deathMapRows {
 		norm := NormalizeMapName(row.MapName)
@@ -1132,32 +1145,102 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			continue
 		}
 		if ptsByMap[norm] == nil {
-			ptsByMap[norm] = make(map[xyKey]int)
+			ptsByMap[norm] = make(map[xyKey]*tileMetaAcc)
 		}
-		ptsByMap[norm][xyKey{row.X, row.Y}] += row.Count
-		totByMap[norm] += row.Count
-	}
-	bestMap := "Box Station"
-	bestTot := totByMap["Box Station"]
-	for m, tot := range totByMap {
-		if tot > bestTot {
-			bestTot = tot
-			bestMap = m
+		k := xyKey{row.X, row.Y}
+		cell := ptsByMap[norm][k]
+		if cell == nil {
+			cell = &tileMetaAcc{roleCounts: make(map[string]int, 2)}
+			ptsByMap[norm][k] = cell
+		}
+		cell.count++
+		totByMap[norm]++
+
+		role := strings.TrimSpace(row.AssignedRole)
+		if isInformativeHeatmapRole(role) {
+			cell.roleCounts[role]++
+		}
+		if row.RoundID > cell.roundID {
+			cell.roundID = row.RoundID
+		}
+		killer := CleanText(row.LastAttackerName)
+		killerKey := CanonicalKey(killer)
+		if killer != "" && killerKey != "unknown" {
+			if _, isSelf := selfSet[killerKey]; !isSelf && cell.lastKiller == "" {
+				cell.lastKiller = killer
+			}
+		}
+		phrase := CleanText(row.LastPhrase)
+		if phrase != "" && cell.lastPhrase == "" {
+			cell.lastPhrase = TruncateRunes(phrase, 90)
 		}
 	}
-	_, mapTitle, mapImg := StationMapImage(bestMap)
-	resp.Deaths.DeathMapTitle = mapTitle
-	resp.Deaths.DeathMapImage = mapImg
-	if mPts := ptsByMap[bestMap]; len(mPts) > 0 {
+
+	deathMaps := make([]PlayerDeathMapLayer, 0, len(ptsByMap))
+	for norm, mPts := range ptsByMap {
+		mKey, mTitle, mImg := StationMapImage(norm)
+		if mImg == "" || len(mPts) == 0 {
+			continue
+		}
 		pts := make([]HeatPoint, 0, len(mPts))
-		for k, cnt := range mPts {
-			pts = append(pts, HeatPoint{X: k.x, Y: k.y, Count: cnt})
+		for k, cell := range mPts {
+			bestRole := ""
+			bestRoleCnt := 0
+			for role, cnt := range cell.roleCounts {
+				if cnt > bestRoleCnt || (cnt == bestRoleCnt && role < bestRole) {
+					bestRole = role
+					bestRoleCnt = cnt
+				}
+			}
+			pts = append(pts, HeatPoint{
+				X:          k.x,
+				Y:          k.y,
+				Count:      cell.count,
+				TopRole:    bestRole,
+				LastKiller: cell.lastKiller,
+				RoundID:    cell.roundID,
+				LastPhrase: cell.lastPhrase,
+			})
 		}
 		sort.Slice(pts, func(i, j int) bool {
+			if pts[i].Count == pts[j].Count {
+				if pts[i].RoundID != pts[j].RoundID {
+					return pts[i].RoundID > pts[j].RoundID
+				}
+				if pts[i].X != pts[j].X {
+					return pts[i].X < pts[j].X
+				}
+				return pts[i].Y < pts[j].Y
+			}
 			return pts[i].Count > pts[j].Count
 		})
-		resp.Deaths.DeathPoints = pts
+		deathMaps = append(deathMaps, PlayerDeathMapLayer{
+			MapKey:      mKey,
+			Title:       mTitle,
+			ImageURL:    mImg,
+			TotalDeaths: totByMap[norm],
+			Points:      pts,
+		})
 	}
+	sort.Slice(deathMaps, func(i, j int) bool {
+		if deathMaps[i].TotalDeaths == deathMaps[j].TotalDeaths {
+			return deathMaps[i].Title < deathMaps[j].Title
+		}
+		return deathMaps[i].TotalDeaths > deathMaps[j].TotalDeaths
+	})
+	if len(deathMaps) == 0 {
+		mKey, mTitle, mImg := StationMapImage("Box Station")
+		deathMaps = append(deathMaps, PlayerDeathMapLayer{
+			MapKey:   mKey,
+			Title:    mTitle,
+			ImageURL: mImg,
+			Points:   []HeatPoint{},
+		})
+	}
+	resp.Deaths.DeathMaps = deathMaps
+	resp.Deaths.DeathMapTitle = deathMaps[0].Title
+	resp.Deaths.DeathMapImage = deathMaps[0].ImageURL
+	resp.Deaths.DeathPoints = deathMaps[0].Points
 
 	// Player's own last phrases (spread deterministically across the year)
 	var pRows []struct {

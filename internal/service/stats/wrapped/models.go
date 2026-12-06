@@ -46,11 +46,32 @@ type RecordRound struct {
 	SubText string  `json:"sub_text"`
 }
 
-// HeatPoint represents an aggregated tile coordinate on Box Station Z=2.
+// HeatPoint represents an aggregated tile coordinate on a station Z=2 map.
 type HeatPoint struct {
-	X     int `json:"x"`
-	Y     int `json:"y"`
-	Count int `json:"count"`
+	X          int    `json:"x"`
+	Y          int    `json:"y"`
+	Count      int    `json:"count"`
+	TopRole    string `json:"top_role,omitempty"`
+	LastKiller string `json:"last_killer,omitempty"`
+	RoundID    int32  `json:"round_id,omitempty"`
+	LastPhrase string `json:"last_phrase,omitempty"`
+	MaxRange   int    `json:"max_range,omitempty"`
+}
+
+// HotspotZone represents a spatially clustered peak activity zone on a station map.
+type HotspotZone struct {
+	Rank         int     `json:"rank"`
+	X            int     `json:"x"`
+	Y            int     `json:"y"`
+	ZoneCount    int     `json:"zone_count"`
+	PeakCount    int     `json:"peak_count"`
+	SharePct     float64 `json:"share_pct"`
+	TopRole      string  `json:"top_role,omitempty"`
+	AntagPct     int     `json:"antag_pct,omitempty"`
+	MaxRange     int     `json:"max_range,omitempty"`
+	SamplePhrase string  `json:"sample_phrase,omitempty"`
+	SampleAuthor string  `json:"sample_author,omitempty"`
+	SampleRound  int32   `json:"sample_round,omitempty"`
 }
 
 // AntagStat represents winrate & counts for a faction or solo role.
@@ -165,16 +186,28 @@ type ServerChaosEconomy struct {
 
 // MapHeatLayer holds Z=2 death, explosion, and EMP points for a single station map.
 type MapHeatLayer struct {
-	MapKey          string      `json:"map_key"`
-	Title           string      `json:"title"`
-	ImageURL        string      `json:"image_url"`
-	TotalDeaths     int         `json:"total_deaths"`
-	TotalExplodes   int         `json:"total_explodes"`
-	TotalEMPs       int         `json:"total_emps"`
-	DeadliestTile   HeatPoint   `json:"deadliest_tile"`
-	DeathPoints     []HeatPoint `json:"death_points"`
-	ExplosionPoints []HeatPoint `json:"explosion_points"`
-	EMPPoints       []HeatPoint `json:"emp_points"`
+	MapKey               string        `json:"map_key"`
+	Title                string        `json:"title"`
+	ImageURL             string        `json:"image_url"`
+	TotalDeaths          int           `json:"total_deaths"`
+	TotalAntagDeaths     int           `json:"total_antag_deaths"`
+	TotalSecDeaths       int           `json:"total_sec_deaths"`
+	TotalExplodes        int           `json:"total_explodes"`
+	TotalHeavyExplodes   int           `json:"total_heavy_explodes"`
+	TotalEMPs            int           `json:"total_emps"`
+	DeadliestTile        HeatPoint     `json:"deadliest_tile"`
+	DeathPoints          []HeatPoint   `json:"death_points"`
+	AntagDeathPoints     []HeatPoint   `json:"antag_death_points"`
+	SecDeathPoints       []HeatPoint   `json:"sec_death_points"`
+	ExplosionPoints      []HeatPoint   `json:"explosion_points"`
+	HeavyExplosionPoints []HeatPoint   `json:"heavy_explosion_points"`
+	EMPPoints            []HeatPoint   `json:"emp_points"`
+	DeathHotspots        []HotspotZone `json:"death_hotspots"`
+	AntagHotspots        []HotspotZone `json:"antag_hotspots"`
+	SecHotspots          []HotspotZone `json:"sec_hotspots"`
+	ExplosionHotspots    []HotspotZone `json:"explosion_hotspots"`
+	HeavyExpHotspots     []HotspotZone `json:"heavy_exp_hotspots"`
+	EMPHotspots          []HotspotZone `json:"emp_hotspots"`
 }
 
 // ServerHeatmap holds station Z=2 death, explosion, and EMP points across supported maps.
@@ -449,23 +482,33 @@ type DamageBreakdown struct {
 	Brain float64 `json:"brain"`
 }
 
+// PlayerDeathMapLayer holds Z=2 personal death points for a single station map.
+type PlayerDeathMapLayer struct {
+	MapKey      string      `json:"map_key"`
+	Title       string      `json:"title"`
+	ImageURL    string      `json:"image_url"`
+	TotalDeaths int         `json:"total_deaths"`
+	Points      []HeatPoint `json:"points"`
+}
+
 // PlayerDeathDossier holds personal death & Nemesis stats.
 type PlayerDeathDossier struct {
-	TotalDeaths   int             `json:"total_deaths"`
-	RoundsDied    int             `json:"rounds_died"`
-	Suicides      int             `json:"suicides"`
-	SelfKills     int             `json:"self_kills"`
-	KillsTotal    int             `json:"kills_total"`
-	MainCause     string          `json:"main_cause"`
-	Damage        DamageBreakdown `json:"damage"`
-	TopNemesis    []NameCount     `json:"top_nemesis"`
-	TopVictims    []NameCount     `json:"top_victims"`
-	AvgDeathMin   int             `json:"avg_death_min"`
-	FastestDeath  RecordRound     `json:"fastest_death"`
-	DeathMapTitle string          `json:"death_map_title"`
-	DeathMapImage string          `json:"death_map_image"`
-	DeathPoints   []HeatPoint     `json:"death_points"`
-	LastPhrases   []QuoteItem     `json:"last_phrases"`
+	TotalDeaths   int                   `json:"total_deaths"`
+	RoundsDied    int                   `json:"rounds_died"`
+	Suicides      int                   `json:"suicides"`
+	SelfKills     int                   `json:"self_kills"`
+	KillsTotal    int                   `json:"kills_total"`
+	MainCause     string                `json:"main_cause"`
+	Damage        DamageBreakdown       `json:"damage"`
+	TopNemesis    []NameCount           `json:"top_nemesis"`
+	TopVictims    []NameCount           `json:"top_victims"`
+	AvgDeathMin   int                   `json:"avg_death_min"`
+	FastestDeath  RecordRound           `json:"fastest_death"`
+	DeathMapTitle string                `json:"death_map_title"`
+	DeathMapImage string                `json:"death_map_image"`
+	DeathPoints   []HeatPoint           `json:"death_points"`
+	DeathMaps     []PlayerDeathMapLayer `json:"death_maps"`
+	LastPhrases   []QuoteItem           `json:"last_phrases"`
 }
 
 // PlayerTargetedDossier tracks how often antagonists targeted the player's characters.

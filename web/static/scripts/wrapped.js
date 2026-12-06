@@ -13,7 +13,12 @@
         serverData: null,
         playerData: null,
         heatmapMapKey: "box",
-        heatmapMode: "deaths", // "deaths" | "explosions" | "emps"
+        heatmapMode: "deaths",        // "deaths" | "explosions" | "emps"
+        heatmapSubFilter: "all",      // "all" | "antags" | "sec" | "heavy"
+        heatmapStyle: "heat",         // "heat" | "tiles"
+        heatmapShowPins: true,
+        heatmapActiveHotspot: -1,
+        playerHeatmapMapKey: "",
         charts: {},
         nanomapCache: {},
         srvPhraseOffset: 0,
@@ -21,6 +26,16 @@
         plrPhraseOffset: 0,
         recalcTimer: null,
     };
+
+    const STATION_CROP_BOUNDS = {
+        box: { x: 44, y: 176, size: 780 },
+        gamma: { x: 56, y: 74, size: 896 },
+        falcon: { x: 185, y: 215, size: 750 },
+        prometheus: { x: 145, y: 155, size: 700 },
+    };
+
+    const srvCam = createHeatmapCam("srv");
+    const plrCam = createHeatmapCam("plr");
 
     const rootEl = document.getElementById("wrapped-app");
     if (!rootEl) return;
@@ -320,11 +335,13 @@
             await runPlayerLookup(ckey, []);
         });
 
-        // Heatmap map & layer switches
+        // Heatmap map, layer, sub-filter & style switches
         $(document).on("click", ".hm-map-pill", function () {
             const key = $(this).data("map-key");
             if (!key || key === state.heatmapMapKey) return;
             state.heatmapMapKey = key;
+            state.heatmapActiveHotspot = -1;
+            srvCam.setMap(key, true);
             if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
         });
 
@@ -332,23 +349,84 @@
         $("#btn-hm-explosions").on("click", () => setHeatmapLayer("explosions"));
         $("#btn-hm-emps").on("click", () => setHeatmapLayer("emps"));
 
-        // Heatmap coordinate hover tooltips
-        bindHeatmapTooltip("#srv-heatmap-canvas", "#srv-hm-tooltip", () => {
-            if (!state.serverData) return [];
-            const layer = getActiveHeatmapLayer(state.serverData.heatmap);
-            if (!layer) return [];
-            if (state.heatmapMode === "explosions") return layer.explosion_points || [];
-            if (state.heatmapMode === "emps") return layer.emp_points || [];
-            return layer.death_points || [];
-        }, () => {
-            if (state.heatmapMode === "explosions") return "взрывов";
-            if (state.heatmapMode === "emps") return "ЭМИ";
-            return "смертей";
+        $(document).on("click", ".hm-subfilter-btn", function () {
+            const sf = $(this).data("subfilter");
+            if (!sf || sf === state.heatmapSubFilter) return;
+            state.heatmapSubFilter = sf;
+            state.heatmapActiveHotspot = -1;
+            if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
         });
 
-        bindHeatmapTooltip("#plr-deathmap-canvas", "#plr-hm-tooltip", () => {
-            return state.playerData ? (state.playerData.deaths.death_points || []) : [];
-        }, () => "смертей");
+        $("#btn-hm-style-heat").on("click", () => setHeatmapStyle("heat"));
+        $("#btn-hm-style-tiles").on("click", () => setHeatmapStyle("tiles"));
+        $("#btn-hm-pins").on("click", function () {
+            state.heatmapShowPins = !state.heatmapShowPins;
+            $(this).toggleClass("active", state.heatmapShowPins);
+            if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+        });
+
+        $(document).on("click", ".hm-hotspot-card", function () {
+            const idx = parseInt($(this).data("hotspot-idx"), 10);
+            if (isNaN(idx) || !state.serverData) return;
+            const ctxData = getServerHeatmapViewData(state.serverData.heatmap);
+            const h = ctxData.hotspots[idx];
+            if (!h) return;
+            state.heatmapActiveHotspot = idx;
+            srvCam.zoomToTile(h.x, h.y, 240);
+            renderServerHeatmap(state.serverData.heatmap);
+        });
+
+        $(document).on("click", ".plr-hm-map-pill", function () {
+            const key = $(this).data("map-key");
+            if (!key || key === state.playerHeatmapMapKey) return;
+            state.playerHeatmapMapKey = key;
+            plrCam.setMap(key, true);
+            if (state.playerData) {
+                const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                $("#plr-deathmap-title").text(pm.title || "Box Station");
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+            }
+        });
+
+        $(document).on("click", ".hm-personal-spot-btn", function () {
+            const x = parseInt($(this).data("x"), 10);
+            const y = parseInt($(this).data("y"), 10);
+            if (!x || !y || !state.playerData) return;
+            plrCam.zoomToTile(x, y, 220);
+            const pm = getActivePlayerDeathMap(state.playerData.deaths);
+            renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+        });
+
+        bindHeatmapCameraControls("srv", srvCam, () => {
+            if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+        });
+        bindHeatmapCameraControls("plr", plrCam, () => {
+            if (state.playerData) {
+                const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+            }
+        });
+
+        bindHeatmapCanvasInteraction("#srv-heatmap-canvas", "#srv-hm-wrap", "#srv-hm-tooltip", srvCam, () => {
+            if (!state.serverData) return { pts: [], unit: "смертей", redraw: null };
+            const view = getServerHeatmapViewData(state.serverData.heatmap);
+            return {
+                pts: view.pts,
+                unit: view.unit,
+                redraw: () => drawServerHeatmapFrame(view),
+            };
+        });
+
+        bindHeatmapCanvasInteraction("#plr-deathmap-canvas", "#plr-hm-wrap", "#plr-hm-tooltip", plrCam, () => {
+            if (!state.playerData) return { pts: [], unit: "смертей", redraw: null };
+            const pm = getActivePlayerDeathMap(state.playerData.deaths);
+            return {
+                pts: pm.points || [],
+                unit: "смертей",
+                isPersonal: true,
+                redraw: () => drawPlayerDeathMapFrame(pm.points || [], pm.image_url, pm.title, pm.map_key),
+            };
+        });
 
         // Shuffle quotes / achievements
         $("#btn-shuffle-srv-phrases").on("click", () => {
@@ -393,9 +471,18 @@
 
     function setHeatmapLayer(mode) {
         state.heatmapMode = mode;
+        state.heatmapSubFilter = "all";
+        state.heatmapActiveHotspot = -1;
         $("#btn-hm-deaths").toggleClass("btn-danger active", mode === "deaths").toggleClass("btn-outline-danger", mode !== "deaths");
         $("#btn-hm-explosions").toggleClass("btn-warning active", mode === "explosions").toggleClass("btn-outline-warning", mode !== "explosions");
         $("#btn-hm-emps").toggleClass("btn-info active", mode === "emps").toggleClass("btn-outline-info", mode !== "emps");
+        if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+    }
+
+    function setHeatmapStyle(style) {
+        state.heatmapStyle = style;
+        $("#btn-hm-style-heat").toggleClass("active", style === "heat");
+        $("#btn-hm-style-tiles").toggleClass("active", style === "tiles");
         if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
     }
 
@@ -637,6 +724,8 @@
             const data = await $.getJSON(`/api/wrapped/${year}/server`);
             state.serverData = data;
             state.heatmapMapKey = (data.heatmap.maps && data.heatmap.maps[0]) ? data.heatmap.maps[0].map_key : "box";
+            state.heatmapActiveHotspot = -1;
+            srvCam.setMap(state.heatmapMapKey, true);
             renderServerDashboard(data);
             setLoading(false);
             $("#server-dashboard").removeClass("d-none");
@@ -658,6 +747,8 @@
             const data = await $.getJSON(`/api/wrapped/${state.year}/player`, params);
             state.playerData = data;
             state.plrPhraseOffset = 0;
+            state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
+            plrCam.setMap(state.playerHeatmapMapKey, true);
             renderPlayerDashboard(data);
             setLoading(false);
             $("#player-dashboard").removeClass("d-none");
@@ -1040,6 +1131,470 @@
         $("#srv-medals-achievements").html(maHtml || '<div class="text-muted small">Нет данных</div>');
     }
 
+    // ==================== TACTICAL HEATMAP ENGINE & CAMERA ====================
+    function buildPaletteLUT(stops) {
+        const lut = new Uint8ClampedArray(256 * 4);
+        for (let i = 0; i < 256; i++) {
+            const t = i / 255;
+            let s0 = stops[0];
+            let s1 = stops[stops.length - 1];
+            for (let k = 0; k < stops.length - 1; k++) {
+                if (t >= stops[k][0] && t <= stops[k + 1][0]) {
+                    s0 = stops[k];
+                    s1 = stops[k + 1];
+                    break;
+                }
+            }
+            const span = Math.max(1e-6, s1[0] - s0[0]);
+            const u = (t - s0[0]) / span;
+            const o = i * 4;
+            lut[o] = Math.round(s0[1] + (s1[1] - s0[1]) * u);
+            lut[o + 1] = Math.round(s0[2] + (s1[2] - s0[2]) * u);
+            lut[o + 2] = Math.round(s0[3] + (s1[3] - s0[3]) * u);
+            lut[o + 3] = Math.round(s0[4] + (s1[4] - s0[4]) * u);
+        }
+        return lut;
+    }
+
+    const HEATMAP_LUTS = {
+        deaths: buildPaletteLUT([
+            [0.00, 0, 0, 0, 0],
+            [0.08, 42, 11, 56, 78],
+            [0.24, 122, 18, 50, 148],
+            [0.48, 204, 34, 36, 200],
+            [0.72, 246, 102, 24, 224],
+            [0.89, 253, 194, 48, 240],
+            [1.00, 255, 252, 218, 250],
+        ]),
+        explosions: buildPaletteLUT([
+            [0.00, 0, 0, 0, 0],
+            [0.10, 64, 18, 10, 82],
+            [0.30, 156, 34, 14, 162],
+            [0.56, 232, 84, 16, 206],
+            [0.82, 252, 174, 28, 236],
+            [1.00, 255, 254, 230, 250],
+        ]),
+        emps: buildPaletteLUT([
+            [0.00, 0, 0, 0, 0],
+            [0.10, 10, 34, 86, 82],
+            [0.30, 18, 86, 184, 162],
+            [0.58, 28, 154, 242, 208],
+            [0.84, 64, 228, 255, 236],
+            [1.00, 242, 255, 255, 250],
+        ]),
+    };
+
+    function buildGaussianKernel(radius, sigma) {
+        const size = radius * 2 + 1;
+        const weights = new Float32Array(size * size);
+        const denom = 2 * sigma * sigma;
+        for (let dy = -radius; dy <= radius; dy++) {
+            for (let dx = -radius; dx <= radius; dx++) {
+                const d2 = dx * dx + dy * dy;
+                if (d2 <= radius * radius) {
+                    weights[(dy + radius) * size + (dx + radius)] = Math.exp(-d2 / denom);
+                }
+            }
+        }
+        return { radius, size, weights };
+    }
+
+    const GAUSS_DENSE = buildGaussianKernel(9, 3.8);
+    const GAUSS_SPARSE = buildGaussianKernel(11, 4.4);
+    const heatmapOverlayCache = new WeakMap();
+
+    function createHeatmapCam(prefix) {
+        return {
+            prefix,
+            frameMode: "station",
+            mapKey: "box",
+            viewX: 44,
+            viewY: 176,
+            viewSize: 780,
+            baseSize: 780,
+            hoverTile: null,
+            dragging: false,
+            dragMoved: false,
+            getBaseCrop(mapKey) {
+                return STATION_CROP_BOUNDS[mapKey] || { x: 0, y: 0, size: 1024 };
+            },
+            clamp() {
+                this.viewSize = Math.max(128, Math.min(1024, this.viewSize));
+                this.viewX = Math.max(0, Math.min(1024 - this.viewSize, this.viewX));
+                this.viewY = Math.max(0, Math.min(1024 - this.viewSize, this.viewY));
+            },
+            setMap(mapKey, resetView) {
+                this.mapKey = mapKey || "box";
+                const crop = this.getBaseCrop(this.mapKey);
+                this.baseSize = this.frameMode === "full" ? 1024 : crop.size;
+                if (resetView) {
+                    if (this.frameMode === "full") {
+                        this.viewX = 0;
+                        this.viewY = 0;
+                        this.viewSize = 1024;
+                    } else {
+                        this.viewX = crop.x;
+                        this.viewY = crop.y;
+                        this.viewSize = crop.size;
+                    }
+                    this.hoverTile = null;
+                    this.syncUI();
+                }
+            },
+            setFrameMode(mode) {
+                this.frameMode = mode;
+                this.setMap(this.mapKey, true);
+            },
+            zoomToTile(tileX, tileY, targetSize) {
+                const cx = tileX * 4 - 3;
+                const cy = 1027 - tileY * 4;
+                this.viewSize = Math.max(128, Math.min(1024, targetSize || 240));
+                this.viewX = cx - this.viewSize / 2;
+                this.viewY = cy - this.viewSize / 2;
+                this.clamp();
+                this.syncUI();
+            },
+            zoomAt(normX, normY, factor) {
+                const nextSize = Math.max(128, Math.min(1024, this.viewSize * factor));
+                const anchorX = this.viewX + normX * this.viewSize;
+                const anchorY = this.viewY + normY * this.viewSize;
+                this.viewSize = nextSize;
+                this.viewX = anchorX - normX * nextSize;
+                this.viewY = anchorY - normY * nextSize;
+                this.clamp();
+                this.syncUI();
+            },
+            panBy(dxNorm, dyNorm) {
+                this.viewX -= dxNorm * this.viewSize;
+                this.viewY -= dyNorm * this.viewSize;
+                this.clamp();
+                this.syncUI();
+            },
+            syncUI() {
+                const zoom = this.baseSize / Math.max(1, this.viewSize);
+                $(`#${this.prefix}-hm-zoom-label`).text(`${zoom.toFixed(1)}×`);
+                $(`#btn-${this.prefix}-hm-focus`).toggleClass("active", this.frameMode === "station");
+                $(`#btn-${this.prefix}-hm-full`).toggleClass("active", this.frameMode === "full");
+            },
+        };
+    }
+
+    function bindHeatmapCameraControls(prefix, cam, onRedraw) {
+        $(`#btn-${prefix}-hm-zoom-in`).on("click", () => {
+            cam.zoomAt(0.5, 0.5, 0.72);
+            onRedraw();
+        });
+        $(`#btn-${prefix}-hm-zoom-out`).on("click", () => {
+            cam.zoomAt(0.5, 0.5, 1.38);
+            onRedraw();
+        });
+        $(`#btn-${prefix}-hm-focus`).on("click", () => {
+            if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            cam.setFrameMode("station");
+            onRedraw();
+        });
+        $(`#btn-${prefix}-hm-full`).on("click", () => {
+            if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            cam.setFrameMode("full");
+            onRedraw();
+        });
+    }
+
+    function getOrBuildHeatmapOverlay(pts, mode, style) {
+        if (!pts || pts.length === 0) return null;
+        let byStyle = heatmapOverlayCache.get(pts);
+        const cacheKey = `${mode}:${style}`;
+        if (byStyle && byStyle[cacheKey]) {
+            return byStyle[cacheKey];
+        }
+        if (!byStyle) {
+            byStyle = {};
+            heatmapOverlayCache.set(pts, byStyle);
+        }
+
+        const off = document.createElement("canvas");
+        off.width = 1024;
+        off.height = 1024;
+        const octx = off.getContext("2d");
+        const lut = HEATMAP_LUTS[mode] || HEATMAP_LUTS.deaths;
+
+        if (style === "tiles") {
+            const sorted = pts.slice().sort((a, b) => a.count - b.count);
+            const p985 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.985))].count;
+            const refCnt = Math.max(p985, 4);
+            const logRef = Math.log2(1 + refCnt);
+            const logMax = Math.log2(1 + sorted[sorted.length - 1].count);
+
+            for (const p of sorted) {
+                const v = Math.log2(1 + p.count);
+                let t;
+                if (v <= logRef) {
+                    t = Math.pow(v / logRef, 0.82) * 0.86;
+                } else {
+                    const span = Math.max(logRef * 0.7, logMax - logRef);
+                    t = 0.86 + 0.14 * (1 - Math.exp(-((v - logRef) / span) * 2.4));
+                }
+                const idx = Math.max(1, Math.min(255, Math.round(t * 255))) * 4;
+                octx.fillStyle = `rgba(${lut[idx]}, ${lut[idx + 1]}, ${lut[idx + 2]}, ${(lut[idx + 3] / 255).toFixed(3)})`;
+                octx.fillRect(p.x * 4 - 5, 1025 - p.y * 4, 4, 4);
+            }
+            const res = { canvas: off };
+            byStyle[cacheKey] = res;
+            return res;
+        }
+
+        const density = new Float32Array(1024 * 1024);
+        const kernel = pts.length <= 50 ? GAUSS_SPARSE : GAUSS_DENSE;
+        const R = kernel.radius;
+        const kSize = kernel.size;
+        const kWeights = kernel.weights;
+
+        for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            if (p.x < 1 || p.x > 255 || p.y < 1 || p.y > 255 || p.count <= 0) continue;
+            const cx = p.x * 4 - 3;
+            const cy = 1027 - p.y * 4;
+            const w = Math.log2(1 + p.count);
+
+            const x0 = Math.max(0, cx - R);
+            const x1 = Math.min(1023, cx + R);
+            const y0 = Math.max(0, cy - R);
+            const y1 = Math.min(1023, cy + R);
+            for (let py = y0; py <= y1; py++) {
+                const kRow = (py - cy + R) * kSize;
+                const dRow = py * 1024;
+                for (let px = x0; px <= x1; px++) {
+                    const kw = kWeights[kRow + (px - cx + R)];
+                    if (kw > 0) {
+                        density[dRow + px] += w * kw;
+                    }
+                }
+            }
+
+            // Crisp tile core boost so exact corridors and doorways stay legible
+            const tx0 = Math.max(0, p.x * 4 - 5);
+            const ty0 = Math.max(0, 1025 - p.y * 4);
+            const tx1 = Math.min(1023, tx0 + 3);
+            const ty1 = Math.min(1023, ty0 + 3);
+            const coreBoost = 0.38 * w;
+            for (let py = ty0; py <= ty1; py++) {
+                const dRow = py * 1024;
+                for (let px = tx0; px <= tx1; px++) {
+                    density[dRow + px] += coreBoost;
+                }
+            }
+        }
+
+        const samples = [];
+        let maxVal = 0;
+        for (let py = 0; py < 1024; py += 2) {
+            const row = py * 1024;
+            for (let px = 0; px < 1024; px += 2) {
+                const v = density[row + px];
+                if (v > 0.02) {
+                    samples.push(v);
+                    if (v > maxVal) maxVal = v;
+                }
+            }
+        }
+        // Ensure true maxVal is accurate across odd pixels too
+        for (let i = 0; i < density.length; i++) {
+            if (density[i] > maxVal) maxVal = density[i];
+        }
+
+        if (samples.length > 0 && maxVal > 0) {
+            samples.sort((a, b) => a - b);
+            const pHigh = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.988))];
+            const minClusterRef = pts.length > 80 ? 3.2 : 2.5;
+            const ref = Math.max(pHigh, minClusterRef);
+            const shoulderSpan = Math.max(ref * 0.8, maxVal - ref);
+
+            const imgData = octx.createImageData(1024, 1024);
+            const pix = imgData.data;
+            for (let i = 0; i < density.length; i++) {
+                const v = density[i];
+                if (v <= 0.025) continue;
+                let t;
+                if (v <= ref) {
+                    t = Math.pow(v / ref, 0.82) * 0.86;
+                } else {
+                    t = 0.86 + 0.14 * (1 - Math.exp(-((v - ref) / shoulderSpan) * 2.4));
+                }
+                const lutIdx = Math.max(1, Math.min(255, Math.round(t * 255))) * 4;
+                const pIdx = i * 4;
+                pix[pIdx] = lut[lutIdx];
+                pix[pIdx + 1] = lut[lutIdx + 1];
+                pix[pIdx + 2] = lut[lutIdx + 2];
+                pix[pIdx + 3] = lut[lutIdx + 3];
+            }
+            octx.putImageData(imgData, 0, 0);
+        }
+
+        const res = { canvas: off };
+        byStyle[cacheKey] = res;
+        return res;
+    }
+
+    function computeClientHotspots(pts, total) {
+        if (!pts || pts.length === 0 || total <= 0) return [];
+        const grid = new Map();
+        const ptMap = new Map();
+        for (const p of pts) {
+            const k = (p.x << 8) | p.y;
+            grid.set(k, (grid.get(k) || 0) + p.count);
+            ptMap.set(k, p);
+        }
+        const cands = [];
+        for (const [k, p] of ptMap.entries()) {
+            const cx = k >> 8;
+            const cy = k & 0xff;
+            let sum = 0;
+            for (let dx = -6; dx <= 6; dx++) {
+                for (let dy = -6; dy <= 6; dy++) {
+                    if (dx * dx + dy * dy > 36) continue;
+                    const nx = cx + dx;
+                    const ny = cy + dy;
+                    if (nx >= 1 && nx <= 255 && ny >= 1 && ny <= 255) {
+                        sum += grid.get((nx << 8) | ny) || 0;
+                    }
+                }
+            }
+            cands.push({ x: cx, y: cy, zoneSum: sum, peak: p.count });
+        }
+        cands.sort((a, b) => (b.zoneSum - a.zoneSum) || (b.peak - a.peak));
+
+        const chosen = [];
+        for (const c of cands) {
+            if (chosen.length >= 5) break;
+            let px = c.x, py = c.y, bestPeak = grid.get((px << 8) | py) || 0;
+            for (let dx = -4; dx <= 4; dx++) {
+                for (let dy = -4; dy <= 4; dy++) {
+                    if (dx * dx + dy * dy > 16) continue;
+                    const nx = c.x + dx, ny = c.y + dy;
+                    const v = grid.get((nx << 8) | ny) || 0;
+                    if (v > bestPeak) {
+                        bestPeak = v;
+                        px = nx;
+                        py = ny;
+                    }
+                }
+            }
+            if (chosen.some(prev => (px - prev.x) ** 2 + (py - prev.y) ** 2 < 256)) continue;
+            let zoneCount = 0;
+            for (let dx = -6; dx <= 6; dx++) {
+                for (let dy = -6; dy <= 6; dy++) {
+                    if (dx * dx + dy * dy > 36) continue;
+                    zoneCount += grid.get(((px + dx) << 8) | (py + dy)) || 0;
+                }
+            }
+            chosen.push({
+                rank: chosen.length + 1,
+                x: px,
+                y: py,
+                zone_count: zoneCount,
+                peak_count: bestPeak,
+                share_pct: Math.round((zoneCount * 1000) / total) / 10,
+                top_role: (ptMap.get((px << 8) | py) || {}).top_role || "",
+            });
+        }
+        return chosen;
+    }
+
+    function drawTacticalGrid(ctx, cam) {
+        const scale = 1024 / cam.viewSize;
+        ctx.save();
+        ctx.strokeStyle = "rgba(119, 205, 255, 0.10)";
+        ctx.lineWidth = 1;
+        ctx.fillStyle = "rgba(147, 197, 253, 0.45)";
+        ctx.font = "600 13px Consolas, monospace";
+        const step = cam.viewSize <= 360 ? 10 : 25;
+        for (let t = step; t <= 250; t += step) {
+            const mx = t * 4 - 3;
+            const sx = (mx - cam.viewX) * scale;
+            if (sx >= 0 && sx <= 1024) {
+                ctx.beginPath();
+                ctx.moveTo(sx, 0);
+                ctx.lineTo(sx, 1024);
+                ctx.stroke();
+                ctx.textAlign = "center";
+                ctx.fillText(String(t), sx, 16);
+            }
+            const my = 1027 - t * 4;
+            const sy = (my - cam.viewY) * scale;
+            if (sy >= 0 && sy <= 1024) {
+                ctx.beginPath();
+                ctx.moveTo(0, sy);
+                ctx.lineTo(1024, sy);
+                ctx.stroke();
+                ctx.textAlign = "left";
+                ctx.fillText(String(t), 6, sy - 4);
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx) {
+        if (!hotspots || hotspots.length === 0) return;
+        const scale = 1024 / cam.viewSize;
+        const accent = mode === "explosions" ? "#fbbf24" : (mode === "emps" ? "#38bdf8" : "#f87171");
+        ctx.save();
+        hotspots.forEach((h, idx) => {
+            const mx = h.x * 4 - 3;
+            const my = 1027 - h.y * 4;
+            const sx = (mx - cam.viewX) * scale;
+            const sy = (my - cam.viewY) * scale;
+            if (sx < -30 || sx > 1054 || sy < -30 || sy > 1054) return;
+
+            const isActive = idx === activeIdx;
+            const ringR = isActive ? 22 : 16;
+
+            ctx.strokeStyle = isActive ? "#ffffff" : accent;
+            ctx.lineWidth = isActive ? 3 : 2;
+            ctx.beginPath();
+            ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Crosshair ticks
+            ctx.beginPath();
+            ctx.moveTo(sx - ringR - 5, sy); ctx.lineTo(sx - ringR + 4, sy);
+            ctx.moveTo(sx + ringR - 4, sy); ctx.lineTo(sx + ringR + 5, sy);
+            ctx.moveTo(sx, sy - ringR - 5); ctx.lineTo(sx, sy - ringR + 4);
+            ctx.moveTo(sx, sy + ringR - 4); ctx.lineTo(sx, sy + ringR + 5);
+            ctx.stroke();
+
+            // Badge pill with rank number
+            const bx = sx + ringR - 2;
+            const by = sy - ringR - 14;
+            const bw = 24;
+            const bh = 20;
+            ctx.fillStyle = isActive ? accent : "rgba(6, 14, 24, 0.92)";
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = isActive ? "#ffffff" : accent;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(bx, by, bw, bh);
+
+            ctx.fillStyle = isActive ? "#050a10" : "#ffffff";
+            ctx.font = "bold 13px Consolas, monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(h.rank || idx + 1), bx + bw / 2, by + bh / 2 + 0.5);
+        });
+        ctx.restore();
+    }
+
+    function drawHoverTileHighlight(ctx, cam) {
+        if (!cam.hoverTile) return;
+        const scale = 1024 / cam.viewSize;
+        const tx = (cam.hoverTile.x * 4 - 5 - cam.viewX) * scale;
+        const ty = (1025 - cam.hoverTile.y * 4 - cam.viewY) * scale;
+        const size = Math.max(4, 4 * scale);
+        ctx.save();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(tx, ty, size, size);
+        ctx.restore();
+    }
+
     function getActiveHeatmapLayer(hm) {
         const maps = hm.maps || [];
         if (maps.length > 0) {
@@ -1057,6 +1612,179 @@
             explosion_points: hm.explosion_points || [],
             emp_points: hm.emp_points || [],
         };
+    }
+
+    function getServerHeatmapViewData(hm) {
+        const layer = getActiveHeatmapLayer(hm);
+        const mode = state.heatmapMode;
+        let subFilter = state.heatmapSubFilter;
+        let pts = layer.death_points || [];
+        let hotspots = layer.death_hotspots || [];
+        let total = layer.total_deaths || 0;
+        let unit = "смертей";
+
+        if (mode === "deaths") {
+            if (subFilter === "antags" && (layer.antag_death_points || []).length > 0) {
+                pts = layer.antag_death_points;
+                hotspots = layer.antag_hotspots || [];
+                total = layer.total_antag_deaths || 0;
+            } else if (subFilter === "sec" && (layer.sec_death_points || []).length > 0) {
+                pts = layer.sec_death_points;
+                hotspots = layer.sec_hotspots || [];
+                total = layer.total_sec_deaths || 0;
+            } else {
+                state.heatmapSubFilter = "all";
+                subFilter = "all";
+            }
+        } else if (mode === "explosions") {
+            unit = "взрывов";
+            if (subFilter === "heavy" && (layer.heavy_explosion_points || []).length > 0) {
+                pts = layer.heavy_explosion_points;
+                hotspots = layer.heavy_exp_hotspots || [];
+                total = layer.total_heavy_explodes || 0;
+            } else {
+                state.heatmapSubFilter = "all";
+                subFilter = "all";
+                pts = layer.explosion_points || [];
+                hotspots = layer.explosion_hotspots || [];
+                total = layer.total_explodes || 0;
+            }
+        } else if (mode === "emps") {
+            unit = "ЭМИ";
+            state.heatmapSubFilter = "all";
+            subFilter = "all";
+            pts = layer.emp_points || [];
+            hotspots = layer.emp_hotspots || [];
+            total = layer.total_emps || 0;
+        }
+
+        if ((!hotspots || hotspots.length === 0) && pts.length > 0) {
+            hotspots = computeClientHotspots(pts, total);
+        }
+
+        return { layer, mode, subFilter, pts, hotspots, total, unit };
+    }
+
+    function renderServerHeatmapControls(view) {
+        const { layer, mode, subFilter, pts, hotspots, total, unit } = view;
+        let sfHtml = "";
+        if (mode === "deaths") {
+            const opts = [
+                { key: "all", label: `Все (${fmtNum(layer.total_deaths)})` },
+                { key: "antags", label: `Антаги (${fmtNum(layer.total_antag_deaths || 0)})` },
+                { key: "sec", label: `СБ и Главы (${fmtNum(layer.total_sec_deaths || 0)})` },
+            ];
+            for (const o of opts) {
+                const active = subFilter === o.key ? "active" : "";
+                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
+            }
+        } else if (mode === "explosions") {
+            const opts = [
+                { key: "all", label: `Все (${fmtNum(layer.total_explodes)})` },
+                { key: "heavy", label: `Мощные (${fmtNum(layer.total_heavy_explodes || 0)})` },
+            ];
+            for (const o of opts) {
+                const active = subFilter === o.key ? "active" : "";
+                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
+            }
+        }
+        $("#hm-subfilter-pills").html(sfHtml).toggleClass("d-none", !sfHtml);
+
+        const gradEl = $("#srv-hm-legend-grad");
+        gradEl.removeClass("hm-grad-deaths hm-grad-explosions hm-grad-emps").addClass(`hm-grad-${mode}`);
+        const maxTile = pts.length > 0 ? pts[0].count : 0;
+        $("#srv-hm-legend-min").text(`Редко (1)`);
+        $("#srv-hm-legend-mid").text(mode === "emps" ? "Зона импульсов" : (mode === "explosions" ? "Зона взрывов" : "Горячая зона"));
+        $("#srv-hm-legend-max").text(maxTile > 0 ? `Пик тайла: ${fmtNum(maxTile)}` : "Пик");
+
+        const topTile = pts.length > 0 ? pts[0] : null;
+        $("#srv-hm-kpis").html(`
+            <div class="hm-kpi-cell">
+                <div class="hm-kpi-label">Событий</div>
+                <div class="hm-kpi-val">${fmtNum(total)}</div>
+            </div>
+            <div class="hm-kpi-cell">
+                <div class="hm-kpi-label">Тайлов</div>
+                <div class="hm-kpi-val">${fmtNum(pts.length)}</div>
+            </div>
+            <div class="hm-kpi-cell">
+                <div class="hm-kpi-label">Макс / тайл</div>
+                <div class="hm-kpi-val">${topTile ? fmtNum(topTile.count) : "0"}</div>
+            </div>
+        `);
+
+        if (!hotspots || hotspots.length === 0) {
+            $("#srv-hm-hotspots").html('<div class="text-muted small">На выбранном слое событий не зафиксировано.</div>');
+            return;
+        }
+
+        let hsHtml = "";
+        hotspots.forEach((h, idx) => {
+            const active = idx === state.heatmapActiveHotspot ? "active" : "";
+            const metaParts = [`Тайл (${h.x}, ${h.y})`, `пик ${fmtNum(h.peak_count)}`];
+            if (h.top_role) metaParts.push(esc(h.top_role));
+            if (mode === "deaths" && h.antag_pct > 0) metaParts.push(`${h.antag_pct}% антаги`);
+            if (mode === "explosions" && h.max_range > 0) metaParts.push(`радиус до ${h.max_range}`);
+
+            const quoteHtml = h.sample_phrase
+                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="text-muted">(#${h.sample_round})</span>` : ""}</div>`
+                : "";
+
+            hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}">
+                <div class="hm-hotspot-head">
+                    <span><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span> <b>${fmtNum(h.zone_count)}</b> ${esc(unit)}</span>
+                    <span class="text-info">${h.share_pct}% сектора</span>
+                </div>
+                <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                ${quoteHtml}
+            </button>`;
+        });
+        $("#srv-hm-hotspots").html(hsHtml);
+    }
+
+    function drawServerHeatmapFrame(view) {
+        const canvas = document.getElementById("srv-heatmap-canvas");
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const { layer, mode, pts, hotspots } = view;
+
+        loadNanomap(layer.image_url, img => {
+            ctx.fillStyle = "#050a10";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            ctx.save();
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
+            ctx.restore();
+
+            ctx.fillStyle = "rgba(4, 9, 16, 0.24)";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            drawTacticalGrid(ctx, srvCam);
+
+            if (pts.length === 0) {
+                ctx.fillStyle = "rgba(255,255,255,0.82)";
+                ctx.font = "bold 28px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText("Нет данных для этого слоя", 512, 512);
+                srvCam.syncUI();
+                return;
+            }
+
+            const overlay = getOrBuildHeatmapOverlay(pts, mode, state.heatmapStyle);
+            if (overlay) {
+                ctx.save();
+                ctx.imageSmoothingEnabled = state.heatmapStyle === "heat";
+                ctx.drawImage(overlay.canvas, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
+                ctx.restore();
+            }
+
+            drawHoverTileHighlight(ctx, srvCam);
+            if (state.heatmapShowPins) {
+                drawHotspotPins(ctx, srvCam, hotspots, mode, state.heatmapActiveHotspot);
+            }
+            srvCam.syncUI();
+        });
     }
 
     function renderServerHeatmap(hm) {
@@ -1080,67 +1808,54 @@
 
         if (layer.deadliest_tile && layer.deadliest_tile.count > 0) {
             const dt = layer.deadliest_tile;
-            $("#hm-deadliest-info").text(`Самая смертоносная точка: (${dt.x}, ${dt.y}) — ${dt.count} смертей`);
+            const roleNote = dt.top_role ? ` (${dt.top_role})` : "";
+            $("#hm-deadliest-info").text(`Пиковый тайл: (${dt.x}, ${dt.y}) — ${fmtNum(dt.count)} смертей${roleNote}`);
         } else {
             $("#hm-deadliest-info").text("");
         }
 
-        const canvas = document.getElementById("srv-heatmap-canvas");
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        let pts = layer.death_points || [];
-        if (state.heatmapMode === "explosions") pts = layer.explosion_points || [];
-        if (state.heatmapMode === "emps") pts = layer.emp_points || [];
-
-        loadNanomap(layer.image_url, img => {
-            ctx.clearRect(0, 0, 1024, 1024);
-            ctx.drawImage(img, 0, 0, 1024, 1024);
-            ctx.fillStyle = "rgba(5, 10, 18, 0.34)";
-            ctx.fillRect(0, 0, 1024, 1024);
-
-            if (pts.length === 0) {
-                ctx.fillStyle = "rgba(255,255,255,0.8)";
-                ctx.font = "bold 28px sans-serif";
-                ctx.textAlign = "center";
-                ctx.fillText("Нет данных для этого слоя", 512, 512);
-                return;
-            }
-            const maxCnt = Math.max(...pts.map(p => p.count), 1);
-            const logMax = Math.log(maxCnt + 1);
-            for (const p of pts) {
-                const px = p.x * 4 - 5;
-                const py = 1025 - p.y * 4;
-                const ratio = Math.sqrt(Math.log(p.count + 1) / logMax);
-                let hue = 220 - 220 * ratio;
-                if (state.heatmapMode === "explosions") hue = 55 - 55 * ratio;
-                if (state.heatmapMode === "emps") hue = 195 - 45 * ratio;
-                const radius = 5 + ratio * 7;
-                ctx.fillStyle = `hsla(${hue}, 100%, 54%, ${0.38 + ratio * 0.5})`;
-                ctx.beginPath();
-                ctx.arc(px, py, radius, 0, Math.PI * 2);
-                ctx.fill();
-            }
-        });
+        const view = getServerHeatmapViewData(hm);
+        renderServerHeatmapControls(view);
+        drawServerHeatmapFrame(view);
     }
 
-    function bindHeatmapTooltip(canvasSel, tipSel, getPointsFn, getUnitLabelFn) {
+    function bindHeatmapCanvasInteraction(canvasSel, wrapSel, tipSel, cam, getContextFn) {
         const canvas = document.querySelector(canvasSel);
+        const wrap = $(wrapSel);
         const tip = $(tipSel);
         if (!canvas || !tip.length) return;
 
-        $(canvas).on("mousemove", function (e) {
+        let activePtrId = null;
+        let lastX = 0;
+        let lastY = 0;
+        let totalDragPx = 0;
+
+        function updateTooltip(e) {
             const rect = canvas.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) return;
-            const cx = ((e.clientX - rect.left) / rect.width) * 1024;
-            const cy = ((e.clientY - rect.top) / rect.height) * 1024;
-            const tileX = Math.max(1, Math.min(255, Math.round((cx + 5) / 4)));
-            const tileY = Math.max(1, Math.min(255, Math.round((1025 - cy) / 4)));
+            const normX = (e.clientX - rect.left) / rect.width;
+            const normY = (e.clientY - rect.top) / rect.height;
+            const mx = cam.viewX + normX * cam.viewSize;
+            const my = cam.viewY + normY * cam.viewSize;
+            const tileX = Math.max(1, Math.min(255, Math.floor((mx + 5) / 4)));
+            const tileY = Math.max(1, Math.min(255, Math.floor((1028 - my) / 4)));
 
-            const pts = getPointsFn();
+            const prevTile = cam.hoverTile;
+            const ctxInfo = getContextFn();
+            if (!prevTile || prevTile.x !== tileX || prevTile.y !== tileY) {
+                cam.hoverTile = { x: tileX, y: tileY };
+                if (ctxInfo.redraw) ctxInfo.redraw();
+            }
+
+            const pts = ctxInfo.pts || [];
+            let exactPt = null;
             let nearSum = 0;
             let bestPt = null;
             let bestDist = 999;
             for (const p of pts) {
+                if (p.x === tileX && p.y === tileY) {
+                    exactPt = p;
+                }
                 const dx = Math.abs(p.x - tileX);
                 const dy = Math.abs(p.y - tileY);
                 if (dx <= 2 && dy <= 2) {
@@ -1152,24 +1867,123 @@
                     }
                 }
             }
-            const relLeft = e.clientX - rect.left;
-            const relTop = e.clientY - rect.top;
-            let msg = `Тайл (${tileX}, ${tileY})`;
-            if (bestPt) {
-                msg = `Тайл (${bestPt.x}, ${bestPt.y}): <b>${bestPt.count}</b> ${getUnitLabelFn()}`;
-                if (nearSum > bestPt.count) {
-                    msg += ` · рядом: ${nearSum}`;
+
+            const targetPt = exactPt || bestPt;
+            const lines = [];
+            if (targetPt) {
+                const header = exactPt
+                    ? `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`
+                    : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`;
+                lines.push(header);
+                if (nearSum > targetPt.count) {
+                    lines.push(`В зоне 5×5 рядом: <b>${fmtNum(nearSum)}</b>`);
+                }
+                if (targetPt.top_role) {
+                    lines.push(`Роль: <span class="text-info">${esc(targetPt.top_role)}</span>`);
+                }
+                if (targetPt.max_range > 0) {
+                    lines.push(`Макс. радиус: <b>${targetPt.max_range}</b> тайл.`);
+                }
+                if (targetPt.last_killer) {
+                    lines.push(`Убийца: <span class="text-danger">${esc(targetPt.last_killer)}</span>`);
+                }
+                if (targetPt.round_id > 0) {
+                    lines.push(`Раунд: <span class="text-warning">#${targetPt.round_id}</span>`);
+                }
+                if (targetPt.last_phrase) {
+                    lines.push(`<span class="fst-italic text-muted">«${esc(targetPt.last_phrase)}»</span>`);
                 }
             } else {
-                msg += ` — пусто`;
+                lines.push(`Тайл (${tileX}, ${tileY}) — пусто`);
             }
-            tip.html(msg)
-                .css({ left: `${relLeft}px`, top: `${relTop}px` })
+
+            const relLeft = e.clientX - rect.left;
+            const relTop = e.clientY - rect.top;
+            const flipX = relLeft > rect.width * 0.62 ? "-105%" : "12px";
+            const flipY = relTop < 92 ? "16px" : "-105%";
+            tip.html(lines.join("<br>"))
+                .css({
+                    left: `${relLeft}px`,
+                    top: `${relTop}px`,
+                    transform: `translate(${flipX}, ${flipY})`,
+                })
                 .removeClass("d-none");
+        }
+
+        canvas.addEventListener("wheel", function (e) {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+            const factor = e.deltaY < 0 ? 0.8 : 1.25;
+            cam.zoomAt(normX, normY, factor);
+            const ctxInfo = getContextFn();
+            if (ctxInfo.redraw) ctxInfo.redraw();
+        }, { passive: false });
+
+        canvas.addEventListener("pointerdown", function (e) {
+            if (e.button !== 0) return;
+            activePtrId = e.pointerId;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            totalDragPx = 0;
+            cam.dragging = true;
+            wrap.addClass("is-panning");
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
         });
 
-        $(canvas).on("mouseleave", function () {
+        canvas.addEventListener("pointermove", function (e) {
+            if (cam.dragging && e.pointerId === activePtrId) {
+                const rect = canvas.getBoundingClientRect();
+                const dx = e.clientX - lastX;
+                const dy = e.clientY - lastY;
+                lastX = e.clientX;
+                lastY = e.clientY;
+                totalDragPx += Math.abs(dx) + Math.abs(dy);
+                if (totalDragPx > 3 && rect.width > 0 && rect.height > 0) {
+                    tip.addClass("d-none");
+                    cam.panBy(dx / rect.width, dy / rect.height);
+                    const ctxInfo = getContextFn();
+                    if (ctxInfo.redraw) ctxInfo.redraw();
+                }
+                return;
+            }
+            updateTooltip(e);
+        });
+
+        function endDrag(e) {
+            if (!cam.dragging || e.pointerId !== activePtrId) return;
+            cam.dragging = false;
+            activePtrId = null;
+            wrap.removeClass("is-panning");
+            try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+        }
+
+        canvas.addEventListener("pointerup", endDrag);
+        canvas.addEventListener("pointercancel", endDrag);
+
+        canvas.addEventListener("dblclick", function (e) {
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            if (cam.viewSize <= 220) {
+                cam.setFrameMode("station");
+            } else {
+                const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                cam.zoomAt(normX, normY, 0.55);
+            }
+            const ctxInfo = getContextFn();
+            if (ctxInfo.redraw) ctxInfo.redraw();
+        });
+
+        canvas.addEventListener("mouseleave", function () {
             tip.addClass("d-none");
+            if (cam.hoverTile) {
+                cam.hoverTile = null;
+                const ctxInfo = getContextFn();
+                if (ctxInfo.redraw) ctxInfo.redraw();
+            }
         });
     }
 
@@ -1347,8 +2161,10 @@
         renderPlayerLastPhrases();
 
         // Personal Death Map (multi-map)
-        $("#plr-deathmap-title").text(d.deaths.death_map_title || "Box Station");
-        renderPlayerDeathMap(d.deaths.death_points || [], d.deaths.death_map_image, d.deaths.death_map_title);
+        const activePlrMap = getActivePlayerDeathMap(d.deaths);
+        $("#plr-deathmap-title").text(activePlrMap.title || "Box Station");
+        renderPlayerDeathMapControls(d.deaths, activePlrMap);
+        renderPlayerDeathMap(activePlrMap.points || [], activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key);
 
         // Syndicate Dossier
         if (d.has_antag_data) {
@@ -1495,34 +2311,115 @@
         ).join(""));
     }
 
-    function renderPlayerDeathMap(pts, imgUrl, mapTitle) {
+    function getActivePlayerDeathMap(deaths) {
+        const maps = (deaths && deaths.death_maps) || [];
+        if (maps.length > 0) {
+            return maps.find(m => m.map_key === state.playerHeatmapMapKey) || maps[0];
+        }
+        return {
+            map_key: "box",
+            title: (deaths && deaths.death_map_title) || "Box Station",
+            image_url: (deaths && deaths.death_map_image) || "/web/static/images/nanomap_exodus_1.png",
+            total_deaths: (deaths && deaths.total_deaths) || 0,
+            points: (deaths && deaths.death_points) || [],
+        };
+    }
+
+    function renderPlayerDeathMapControls(deaths, activeMap) {
+        const maps = (deaths && deaths.death_maps) || [];
+        if (maps.length > 1) {
+            let html = "";
+            for (const m of maps) {
+                const active = m.map_key === activeMap.map_key ? "btn-primary active" : "btn-outline-secondary";
+                html += `<button type="button" class="btn ${active} hm-map-pill plr-hm-map-pill" data-map-key="${esc(m.map_key)}">${esc(m.title)} (${m.total_deaths})</button>`;
+            }
+            $("#plr-hm-map-pills").html(html).removeClass("d-none");
+        } else {
+            $("#plr-hm-map-pills").addClass("d-none").empty();
+        }
+
+        const pts = activeMap.points || [];
+        if (pts.length === 0) {
+            $("#plr-hm-topspots").empty();
+            return;
+        }
+        const top = pts.slice(0, 4);
+        let spotsHtml = `<div class="text-muted" style="font-size:0.7rem;">Частые точки гибели (клик — приблизить):</div>`;
+        for (const p of top) {
+            const extra = [];
+            if (p.top_role) extra.push(esc(p.top_role));
+            if (p.last_killer) extra.push(`от ${esc(p.last_killer)}`);
+            if (p.round_id) extra.push(`#${p.round_id}`);
+            spotsHtml += `<button type="button" class="hm-personal-spot-btn" data-x="${p.x}" data-y="${p.y}">
+                <span class="text-truncate">(${p.x}, ${p.y})${extra.length ? ` · ${extra.join(" · ")}` : ""}</span>
+                <span class="text-danger fw-bold text-nowrap">${p.count}×</span>
+            </button>`;
+        }
+        $("#plr-hm-topspots").html(spotsHtml);
+    }
+
+    function drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey) {
         const canvas = document.getElementById("plr-deathmap-canvas");
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
         loadNanomap(imgUrl, img => {
-            ctx.clearRect(0, 0, 1024, 1024);
-            ctx.drawImage(img, 0, 0, 1024, 1024);
-            ctx.fillStyle = "rgba(5, 10, 18, 0.38)";
+            ctx.fillStyle = "#050a10";
             ctx.fillRect(0, 0, 1024, 1024);
-            for (const p of pts) {
-                const px = p.x * 4 - 5;
-                const py = 1025 - p.y * 4;
-                const r = 10 + Math.min(p.count, 5) * 3;
-                ctx.strokeStyle = "#00f0ff";
-                ctx.lineWidth = 3;
-                ctx.fillStyle = "rgba(239, 68, 68, 0.78)";
-                ctx.beginPath();
-                ctx.arc(px, py, r, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.stroke();
-            }
-            if (pts.length === 0) {
+
+            ctx.save();
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img, plrCam.viewX, plrCam.viewY, plrCam.viewSize, plrCam.viewSize, 0, 0, 1024, 1024);
+            ctx.restore();
+
+            ctx.fillStyle = "rgba(4, 9, 16, 0.28)";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            drawTacticalGrid(ctx, plrCam);
+
+            if (!pts || pts.length === 0) {
                 ctx.fillStyle = "rgba(255,255,255,0.85)";
                 ctx.font = "bold 28px sans-serif";
                 ctx.textAlign = "center";
                 ctx.fillText(`Нет зафиксированных смертей на ${mapTitle || "станции"}`, 512, 512);
+                plrCam.syncUI();
+                return;
             }
+
+            const overlay = getOrBuildHeatmapOverlay(pts, "deaths", "heat");
+            if (overlay) {
+                ctx.save();
+                ctx.imageSmoothingEnabled = true;
+                ctx.drawImage(overlay.canvas, plrCam.viewX, plrCam.viewY, plrCam.viewSize, plrCam.viewSize, 0, 0, 1024, 1024);
+                ctx.restore();
+            }
+
+            // Crisp tactical markers sorted ascending so repeat death spots sit on top
+            const scale = 1024 / plrCam.viewSize;
+            const sortedAsc = pts.slice().sort((a, b) => a.count - b.count);
+            for (const p of sortedAsc) {
+                const sx = (p.x * 4 - 3 - plrCam.viewX) * scale;
+                const sy = (1027 - p.y * 4 - plrCam.viewY) * scale;
+                if (sx < -20 || sx > 1044 || sy < -20 || sy > 1044) continue;
+                const r = Math.max(5.5, Math.min(13, 4.5 + Math.min(p.count, 6) * 0.95 + Math.sqrt(scale) * 1.1));
+                ctx.fillStyle = p.count > 1 ? "rgba(251, 191, 36, 0.92)" : "rgba(239, 68, 68, 0.86)";
+                ctx.strokeStyle = p.count > 1 ? "#ffffff" : "#38bdf8";
+                ctx.lineWidth = p.count > 1 ? 2.4 : 1.6;
+                ctx.beginPath();
+                ctx.arc(sx, sy, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            drawHoverTileHighlight(ctx, plrCam);
+            plrCam.syncUI();
         });
+    }
+
+    function renderPlayerDeathMap(pts, imgUrl, mapTitle, mapKey) {
+        if (mapKey && plrCam.mapKey !== mapKey) {
+            plrCam.setMap(mapKey, true);
+        }
+        drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey);
     }
 
     // ==================== POSTER CANVAS (1200x630) ====================
