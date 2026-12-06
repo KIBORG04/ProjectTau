@@ -1,8 +1,15 @@
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Журнал раундов</h1>
+    </header>
+    {{ template "filters.html" . }}
+
+
 <div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Пояснение к информации!</h4>
+    <h4 class="alert-heading">Примечание</h4>
     * - формат даты в гггг-мм-дд.
     <br>
     ** - время по МСК.
@@ -25,7 +32,7 @@
         </div>
         <div class="row" id="titles-block" style="display: none">
             <button id="close-titles" class="btn btn-primary btn-lg btn-sm" role="button">Закрыть</button>
-            <iframe id="titles"></iframe>
+            <iframe id="titles" title="Титры раунда"></iframe>
         </div>
         <div class="row">
             <div class="table-responsive">
@@ -56,11 +63,7 @@
                             <td><a class="btn btn-primary btn-lg btn-sm" role="button"
                                    href="/round/{{.RoundID}}">{{ .RoundID }}</a></td>
                             <td>
-                                <a href="#last-rounds-label">
-                                    <button id="{{.RoundID}}" class="btn btn-primary btn-lg btn-sm open-titles" role="button">
-                                    Титры
-                                    </button>
-                                </a>
+                                <a href="#last-rounds-label" id="{{.RoundID}}" class="btn btn-outline-secondary btn-sm open-titles">Титры</a>
                             </td>
                         </tr>
                     {{ end }}
@@ -70,9 +73,8 @@
         </div>
     </div>
 </div>
+</section>
 
-<!--Embed the footer.html template at this location-->
-{{ template "footer.html" .}}
 <script>
     $(function () {
         $(".open-titles").on("click", function () {
@@ -112,3 +114,5 @@
     var replaced = $("#rounds").html().replace(/T00:00:00Z/g, '');
     $("#rounds").html(replaced);
 </script>
+
+{{ template "footer.html" . }}

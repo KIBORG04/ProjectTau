@@ -1,8 +1,15 @@
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Игровые режимы</h1>
+    </header>
+    {{ template "filters.html" . }}
+
+
 <div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Пояснение к информации!</h4>
+    <h4 class="alert-heading">Примечание</h4>
     <p>Всё разделено на два блока: фракций и ролей. Цифра рядом с названием группы - сколько всего было обработано штук.</p>
     <hr>
     <p>Винрейт определяется по довольно сложной схеме. Если у фракции есть задачи, типо культа и шедоулингов, то выполнение задачи является победой фракции.
@@ -135,9 +142,7 @@
         </div>
     </div>
 </div>
-
-<!--Embed the footer.html template at this location-->
-{{ template "footer.html" .}}
+</section>
 
 <script>
     $(function () {
@@ -223,3 +228,5 @@
         $('#myChart').replaceWith('<canvas id="myChart"></canvas>');
     })
 </script>
+
+{{ template "footer.html" . }}

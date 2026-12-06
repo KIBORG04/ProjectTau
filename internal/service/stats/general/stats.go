@@ -15,7 +15,10 @@ import (
 )
 
 func BasicGET(c *gin.Context, f func(*gin.Context) (int, string, gin.H)) {
+	dateStart, dateEnd, _ := stats.GetValidDates(c)
 	baseContext := gin.H{
+		"dateStart":        dateStart,
+		"dateEnd":          dateEnd,
 		"baseUrl":          config.Config.BaseUrl,
 		"serverCheckboxes": stats.GetCheckboxStates(c),
 	}

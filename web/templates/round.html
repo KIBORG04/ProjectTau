@@ -1,10 +1,16 @@
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Раунд № {{ .root.RoundID }}</h1>
+    </header>
+
+
 <div class="container mt-4">
     <div class="row">
         <div class="fs-5 badge bg-primary text-wrap" style="width: 100%">
-            {{ .root.RoundID }} - {{ .root.Duration }} - {{ .root.Map }} - {{ .root.Mode }} - {{ .root.ModeResult }}
+            {{ .root.Duration }} - {{ .root.Map }} - {{ .root.Mode }} - {{ .root.ModeResult }}
             - {{ .root.ServerAddress }}
         </div>
         {{ $l := len .root.Factions }}
@@ -169,11 +175,11 @@
                         <th scope="col">Профессия</th>
                         <th scope="col">Роль</th>
                         <th scope="col">Время смерти</th>
-                        <th scope="col" style="color: red">BRUTE</th>
-                        <th scope="col" style="color: orange">BURN</th>
-                        <th scope="col" style="color: green">TOXIN</th>
-                        <th scope="col" style="color: blue">OXY</th>
-                        <th scope="col" style="color: pink">BRAIN</th>
+                        <th scope="col" class="damage-danger">BRUTE</th>
+                        <th scope="col" class="damage-fire">BURN</th>
+                        <th scope="col" class="damage-success">TOXIN</th>
+                        <th scope="col" class="damage-oxygen">OXY</th>
+                        <th scope="col" class="damage-brain">BRAIN</th>
                     </tr>
                     </thead>
                     <tbody>
@@ -183,11 +189,11 @@
                             <td>{{ .AssignedRole }}</td>
                             <td>{{ .SpecialRole }}</td>
                             <td>{{ .TimeOfDeath }}</td>
-                            <td style="color: red">{{ .Damage.Brute }}</td>
-                            <td style="color: orange">{{ .Damage.Fire }}</td>
-                            <td style="color: green">{{ .Damage.Toxin }}</td>
-                            <td style="color: blue">{{ .Damage.Oxy }}</td>
-                            <td style="color: pink">{{ .Damage.Brain }}</td>
+                            <td class="damage-danger">{{ .Damage.Brute }}</td>
+                            <td class="damage-fire">{{ .Damage.Fire }}</td>
+                            <td class="damage-success">{{ .Damage.Toxin }}</td>
+                            <td class="damage-oxygen">{{ .Damage.Oxy }}</td>
+                            <td class="damage-brain">{{ .Damage.Brain }}</td>
                         </tr>
                     {{ end }}
                     </tbody>
@@ -196,9 +202,8 @@
         </div>
     </div>
 </div>
+</section>
 
-<!--Embed the footer.html template at this location-->
-{{ template "footer.html" .}}
 <script>
     $(function () {
         $('#deaths').DataTable({
@@ -211,3 +216,5 @@
         });
     });
 </script>
+
+{{ template "footer.html" . }}

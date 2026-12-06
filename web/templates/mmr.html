@@ -1,11 +1,18 @@
- {{ template "header.html" .}}
+{{ template "header.html" .}}
+
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Рейтинг MMR</h1>
+    </header>
+    {{ template "filters.html" . }}
+
 
 <div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Пояснение к информации!</h4>
-    Изначально к каждому присвоено значение в <span style="color: darkblue">1000 ММР</span>.
+    <h4 class="alert-heading">Примечание</h4>
+    Изначально к каждому присвоено значение в <strong>1000 ММР</strong>.
     <br>
-    При победе на соло антагонисте или командой вам начисляется <span style="color: limegreen">25 очков</span>.
-    При поражении снимается <span style="color: red">30 очков</span>.
+    При победе на соло антагонисте или командой вам начисляется <span class="text-success">25 очков</span>.
+    При поражении снимается <span class="text-danger">30 очков</span>.
 </div>
 
 
@@ -20,8 +27,8 @@
         </div>
     </div>
 </div>
+</section>
 
-{{ template "footer.html" .}}
 <script>
     function getRankImage(ckey, mmrPosition, totalPositions) {
         let img = "";
@@ -66,7 +73,7 @@
         row += `<th class='text-end'>${num}</th>`
         row += `<th class='text-start' >${img}</th>`
         if(ckey[0] !== "<")
-            row += `<td class='text-start'><a class="text-black text-decoration-none" href="/player/${ckey}">${ckey} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:12px;"></i></a></td>`
+            row += `<td class='text-start'><a href="/player/${ckey}">${ckey} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:12px;"></i></a></td>`
         else
             row += `<td>${ckey}</td>`
         row += `<td class='text-end'>${mmr}</td>`
@@ -103,7 +110,7 @@
 
         html += getRow("<hr>", "<hr>", "<hr>", "<hr>")
 
-        html += getRow("", "", "<input type='text' name='ckey_finder' id='ckey_finder' placeholder='ckey' />", "", "mmr_input")
+        html += getRow("", "", "<input type='text' name='ckey_finder' id='ckey_finder' class='form-control' aria-label='Найти игрока по ckey' placeholder='ckey' />", "", "mmr_input")
 
         html += getRow("<hr>", "<hr>", "<hr>", "<hr>")
 
@@ -179,3 +186,5 @@
     });
 
 </script>
+
+{{ template "footer.html" . }}

@@ -1,0 +1,30 @@
+{{ define "date-fields" }}
+<label>С <input id="date_start" name="date_start" type="date" value="{{ or .dateStart "2022-02-27" }}" min="2022-02-27"></label>
+<label>По <input id="date_end" name="date_end" type="date" value="{{ .dateEnd }}" min="2022-02-27"></label>
+<script>
+    (() => {
+        const today = new Date();
+        const localDate = new Date(today - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+        const start = document.getElementById('date_start');
+        const end = document.getElementById('date_end');
+        start.max = end.max = localDate;
+        if (!end.value) end.value = localDate;
+    })();
+</script>
+{{ end }}
+
+<form class="archive-filters" method="post" aria-label="Фильтры статистики">
+    <div class="filter-dates">{{ template "date-fields" . }}</div>
+    {{ if .serverCheckboxes }}
+        <fieldset class="filter-servers">
+            <legend class="visually-hidden">Серверы</legend>
+            {{ range $server, $state := .serverCheckboxes }}
+                <label>
+                    <input type="checkbox" class="form-check-input" value="{{ $server }}" name="server[]" {{ if $state }}checked{{ end }}>
+                    {{ $server }}
+                </label>
+            {{ end }}
+        </fieldset>
+    {{ end }}
+    <button type="submit" class="btn btn-primary">Применить</button>
+</form>
