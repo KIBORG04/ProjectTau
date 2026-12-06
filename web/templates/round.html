@@ -1,146 +1,102 @@
-<!--Embed the header.html template at this location-->
-{{ template "header.html" .}}
+{{ define "round-objectives" }}
+<ul class="round-objectives">
+    {{ range . }}
+        <li>
+            <span>{{ .ExplanationText }}</span>
+            {{ if .Completed }}
+                <strong class="objective-status{{ if or (eq .Completed "SUCCESS") (eq .Completed "УСПЕХ") }} objective-success{{ end }}">{{ .Completed }}</strong>
+            {{ end }}
+        </li>
+    {{ end }}
+</ul>
+{{ end }}
 
-<section class="page-file">
-    <header class="page-heading">
-        <h1>Раунд № {{ .root.RoundID }}</h1>
+{{ template "header.html" . }}
+
+<article class="round-file">
+    <a class="round-back" href="/rounds"><i class="fa-solid fa-arrow-left me-1" aria-hidden="true"></i> К журналу раундов</a>
+    <header class="round-clipboard round-summary">
+        <div>
+            <h1>Раунд № {{ .root.RoundID }}</h1>
+            <dl class="round-facts">
+                <div><dt>Карта</dt><dd>{{ or .root.Map "—" }}</dd></div>
+                <div><dt>Режим</dt><dd>{{ or .root.Mode "—" }}</dd></div>
+                <div><dt>Длительность</dt><dd>{{ or .root.Duration "—" }}</dd></div>
+                <div><dt>Сервер</dt><dd>{{ or .root.ServerAddress "—" }}</dd></div>
+            </dl>
+        </div>
+        <div class="field-note round-result">
+            <h2>Итог раунда</h2>
+            <p>{{ or .root.ModeResult "Нет данных об исходе." }}</p>
+        </div>
     </header>
 
+    <nav class="round-tabs" aria-label="Материалы раунда">
+        {{ if .root.Factions }}<a href="#factions">Фракции</a>{{ end }}
+        <a href="#crew-sheet">Экипаж</a>
+        <a href="#casualties">Смерти</a>
+    </nav>
 
-<div class="container mt-4">
-    <div class="row">
-        <div class="fs-5 badge bg-primary text-wrap" style="width: 100%">
-            {{ .root.Duration }} - {{ .root.Map }} - {{ .root.Mode }} - {{ .root.ModeResult }}
-            - {{ .root.ServerAddress }}
-        </div>
-        {{ $l := len .root.Factions }}
-        {{ if ne $l 0 }}
-            <div class="col">
+    <div class="round-materials{{ if .root.Factions }} round-materials-split{{ end }}">
+        {{ if .root.Factions }}
+            <section id="factions" class="round-factions" aria-labelledby="factions-title">
+                <h2 id="factions-title">Фракции</h2>
                 {{ range .root.Factions }}
-                    <div class="fs-5 badge bg-secondary text-wrap mt-2" style="width: 100%">
-                        {{ .Name }}
-                    </div>
-                    {{ $l = len .FactionObjectives }}
-                    {{ if ne $l 0 }}
-                        <ul class="list-group">
-                            {{ range .FactionObjectives }}
-                                {{ $isWin := .Completed }}
-                                {{ if eq $isWin "SUCCESS" }}
-                                    {{ $isWin = "success" }}
-                                 {{ else if eq $isWin "УСПЕХ" }}
-                                    {{ $isWin = "success" }}
-                                {{ else }}
-                                    {{ $isWin = "danger" }}
-                                {{ end }}
-                                <li class="list-group-item list-group-item-{{ $isWin }} ps-3 pt-0 pb-0">
-                                    {{ .ExplanationText }} <span style="font-weight: bold">{{ .Completed }}</span>
-                                </li>
-                            {{ end }}
-                        </ul>
-                    {{ end }}
-                    {{ $l = len .Members }}
-                    {{ if ne $l 0 }}
-                        <button class="btn btn-outline-secondary mt-1" style="width: 100%;font-weight: bold"
-                                type="button"
-                                data-bs-toggle="collapse"
-                                data-bs-target="#members{{ .ID }}"
-                                aria-expanded="false" aria-controls="members{{ .ID }}">
-                            Open Members
-                        </button>
-                        <div class="collapse" id="members{{ .ID }}">
-                            <ul class="list-group">
-                                {{ range .Members }}
-                                {{ $l = len .RoleObjectives }}
-                                <ul class="list-group list-group-horizontal">
-                                    <li class="list-group-item" style="width: 100%">{{ .RoleName }}</li>
-                                    <li class="list-group-item" style="width: 100%">{{ .MindName }}</li>
-                                    <li class="list-group-item" style="width: 100%">
-                                        <a class="btn btn-primary btn-lg btn-sm" role="button" href="/player/{{ .MindCkey }}">{{ .MindCkey }}</a>
-                                    </li>
-                                    {{ if ne $l 0}}
-                                        <button class="btn btn-outline-secondary"
-                                                style="width: 80%" type="button"
-                                                data-bs-toggle="collapse"
-                                                data-bs-target="#role{{ .ID }}"
-                                                aria-expanded="false" aria-controls="role{{ .ID }}">
-                                            Open Info
-                                        </button>
-                                    {{ else if ne .UplinkInfo.ID 0 }}
-                                        <button class="btn btn-outline-secondary"
-                                                style="width: 80%" type="button"
-                                                data-bs-toggle="collapse"
-                                                data-bs-target="#role{{ .ID }}"
-                                                aria-expanded="false" aria-controls="role{{ .ID }}">
-                                            Open Info
-                                        </button>
+                    <section class="case-card evidence-slip round-faction">
+                        <h3>{{ or .Name "Фракция" }}</h3>
+                        {{ if .FactionObjectives }}{{ template "round-objectives" .FactionObjectives }}{{ end }}
+                        {{ if .Members }}
+                            <details class="round-reveal">
+                                <summary>Участники <span>({{ len .Members }})</span></summary>
+                                <ul class="round-members">
+                                    {{ range .Members }}
+                                        <li>
+                                            <div class="round-member">
+                                                <div>
+                                                    <strong>{{ or .MindName .MindCkey "—" }}</strong>
+                                                    {{ if .RoleName }}<span>{{ .RoleName }}</span>{{ end }}
+                                                </div>
+                                                {{ if .MindCkey }}<a href="/player/{{ .MindCkey }}">{{ .MindCkey }}</a>{{ end }}
+                                            </div>
+                                            {{ if or .RoleObjectives .UplinkInfo.ID }}
+                                                <details class="round-reveal">
+                                                    <summary>Подробности роли</summary>
+                                                    {{ if .RoleObjectives }}{{ template "round-objectives" .RoleObjectives }}{{ end }}
+                                                    {{ with .UplinkInfo }}
+                                                        {{ if .ID }}
+                                                            <p class="round-uplink">Телекристаллы · потрачено <strong>{{ .SpentTC }}</strong> из <strong>{{ .TotalTC }}</strong></p>
+                                                            {{ if .UplinkPurchases }}
+                                                                <div class="table-responsive" tabindex="0" role="region" aria-label="Покупки в аплинке">
+                                                                    <table class="table table-sm table-striped">
+                                                                        <thead><tr><th scope="col">Предмет</th><th scope="col">Стоимость</th></tr></thead>
+                                                                        <tbody>
+                                                                            {{ range .UplinkPurchases }}
+                                                                                <tr><td>{{ .Bundlename }}</td><td>{{ .Cost }}</td></tr>
+                                                                            {{ end }}
+                                                                        </tbody>
+                                                                    </table>
+                                                                </div>
+                                                            {{ end }}
+                                                        {{ end }}
+                                                    {{ end }}
+                                                </details>
+                                            {{ end }}
+                                        </li>
                                     {{ end }}
                                 </ul>
-                                <div class="collapse mt-2 mb-2" id="role{{ .ID }}">
-                                    {{ if ne $l 0 }}
-                                        <ul class="list-group">
-                                            {{ range .RoleObjectives }}
-                                                {{ $isWin := .Completed }}
-                                                {{ if eq $isWin "SUCCESS" }}
-                                                    {{ $isWin = "success" }}
-                                                {{ else if eq $isWin "УСПЕХ" }}
-                                                    {{ $isWin = "success" }}
-                                                {{ else }}
-                                                    {{ $isWin = "danger" }}
-                                                {{ end }}
-                                                <li class="list-group-item list-group-item-{{ $isWin }} ps-3 pt-0 pb-0">
-                                                    {{ .ExplanationText }} <span
-                                                            style="font-weight: bold">{{ .Completed }}</span>
-                                                </li>
-                                            {{ end }}
-                                        </ul>
-                                    {{ end }}
-                                    {{ if ne .UplinkInfo.ID 0 }}
-                                        <ul class="list-group list-group-horizontal">
-                                            <li class="list-group-item"
-                                                style="width: 100%;font-weight: bold;">
-                                                Всего ТК - {{ .UplinkInfo.TotalTC }}
-                                            </li>
-                                            <li class="list-group-item"
-                                                style="width: 100%;font-weight: bold;">
-                                                Потрачено ТК - {{ .UplinkInfo.SpentTC }}
-                                            </li>
-                                        </ul>
-                                        {{ $l = len .UplinkInfo.UplinkPurchases }}
-                                        {{ if ne $l 0 }}
-                                            <div class="table-responsive">
-                                                <table class="table table-sm table-bordered table-striped">
-                                                    <thead>
-                                                    <tr>
-                                                        <th scope="col">Предмет</th>
-                                                        <th scope="col">Стоимость</th>
-                                                    </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                    {{ range .UplinkInfo.UplinkPurchases }}
-                                                        <tr>
-                                                            <td>{{ .Bundlename }}</td>
-                                                            <td>{{ .Cost }}</td>
-                                                        </tr>
-                                                    {{ end }}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                        {{ end }}
-                                    {{ end }}
-                                </div>
-                            </ul>
-                            {{ end }}
-                        </div>
-                        <br>
-                    {{ end }}
+                            </details>
+                        {{ else if not .FactionObjectives }}
+                            <p class="round-empty">Нет записей о целях и участниках.</p>
+                        {{ end }}
+                    </section>
                 {{ end }}
-            </div>
+            </section>
         {{ end }}
-        <div class="col">
-            <div class="fs-5 badge bg-secondary text-wrap mt-2" style="width: 100%">
-                Экипаж
-            </div>
-            <div class="table-responsive">
+
+        <section id="crew-sheet" class="case-card evidence-slip round-sheet round-crew" aria-labelledby="crew-title">
+            <h2 id="crew-title">Экипаж <span>{{ len .root.ManifestEntries }}</span></h2>
+            {{ if .root.ManifestEntries }}
+                <div class="table-responsive" tabindex="0" role="region" aria-labelledby="crew-title">
                 <table id="manifest" class="table table-sm table-hover table-striped">
                     <thead>
                     <tr>
@@ -159,15 +115,17 @@
                     {{ end }}
                     </tbody>
                 </table>
-            </div>
-        </div>
-    </div>
-    <div class="row">
-        <div class="col">
-            <div class="fs-5 badge bg-secondary text-wrap mt-2" style="width: 100%">
-                Смерти
-            </div>
-            <div class="table-responsive">
+                </div>
+            {{ else }}
+                <p class="round-empty">Нет записей об экипаже.</p>
+            {{ end }}
+        </section>
+
+        <section id="casualties" class="case-card evidence-slip round-sheet round-casualties" aria-labelledby="casualties-title">
+            <h2 id="casualties-title">Смерти <span>{{ len .root.Deaths }}</span></h2>
+            {{ if .root.Deaths }}
+                <p class="round-table-hint">Урон указан в правых колонках. Таблицу можно пролистать.</p>
+                <div class="table-responsive" tabindex="0" role="region" aria-labelledby="casualties-title">
                 <table id="deaths" class="table table-sm table-hover table-striped">
                     <thead>
                     <tr>
@@ -198,11 +156,13 @@
                     {{ end }}
                     </tbody>
                 </table>
-            </div>
-        </div>
+                </div>
+            {{ else }}
+                <p class="round-empty">Нет записей о смертях.</p>
+            {{ end }}
+        </section>
     </div>
-</div>
-</section>
+</article>
 
 <script>
     $(function () {
@@ -213,6 +173,15 @@
         });
         $('#manifest').DataTable({
             lengthChange: false,
+            language: {
+                search: 'Поиск по экипажу',
+                emptyTable: 'Нет записей об экипаже.',
+                zeroRecords: 'Совпадений нет.',
+                info: '_START_–_END_ из _TOTAL_',
+                infoEmpty: '0 записей',
+                infoFiltered: '',
+                paginate: { previous: 'Назад', next: 'Далее' },
+            },
         });
     });
 </script>
