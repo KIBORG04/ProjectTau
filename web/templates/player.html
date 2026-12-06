@@ -1,5 +1,11 @@
 {{ template "header.html" . }}
 
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Досье игрока{{ if .ckey }} · {{ .ckey }}{{ end }}</h1>
+    </header>
+
+
 <div class="container">
     <div class="row mt-2 mb-3">
         <ul class="nav nav-tabs nav-fill" role="tablist" aria-orientation="horizontal">
@@ -50,42 +56,30 @@
     <div class="row tab-content">
         <div class="tab-pane fade show active" id="main" role="tabpanel" aria-labelledby="main-tab">
             <div class="row">
-                <div id="playerInfo">
+                <div id="playerInfo" class="mb-2">
                 </div>
                 <div id="playerWrappedLink" class="mt-2 mb-2"></div>
             </div>
-            <div class="row mt-2">
-                <div class="col">
-                    <ul class="list-group list-group-flush">
-                        <div class="fs-5 badge bg-secondary text-wrap nav-fill">
-                            Персонажи
-                        </div>
-                    </ul>
+            <div class="case-card-grid">
+                <section class="case-card evidence-slip">
+                    <h2>Персонажи</h2>
                     <div id="characters">
                         <div class="spinner-border" role="status"></div>
                     </div>
-                </div>
-                <div class="col">
-                    <ul class="list-group list-group-flush">
-                        <div class="fs-5 badge bg-secondary text-wrap nav-fill">
-                            Рольки
-                        </div>
-                    </ul>
-                    <div id="roles" class="col">
+                </section>
+                <section class="case-card evidence-slip">
+                    <h2>Роли</h2>
+                    <div id="roles">
                         <div class="spinner-border" role="status"></div>
                     </div>
-                </div>
+                </section>
             </div>
-            <div class="col">
-                <ul class="list-group list-group-flush mb-2">
-                    <div class="fs-5 badge bg-secondary text-wrap nav-fill">
-                        Раунды на рольках
-                    </div>
-                </ul>
-                <div id="lastRounds" class="row">
+            <section class="case-card mt-3">
+                <h2>Раунды за особые роли</h2>
+                <div class="table-responsive" id="lastRounds">
                     <div class="spinner-border" role="status"></div>
                 </div>
-            </div>
+            </section>
         </div>
         <div class="tab-pane fade" id="buys" role="tabpanel" aria-labelledby="buys-tab">
             <div id="role-buys-data">
@@ -108,16 +102,15 @@
         </div>
     </div>
 </div>
-
-{{ template "footer.html" . }}
+</section>
 
 <script>
     const playerCkey = window.location.pathname.split("/").pop();
     if (playerCkey) {
         const safeText = $("<div>").text(playerCkey).html();
         $("#playerWrappedLink").html(
-            `<a href="/wrapped?ckey=${encodeURIComponent(playerCkey)}" class="btn btn-sm btn-danger fw-semibold">` +
-            `<i class="fa-solid fa-wand-magic-sparkles me-1"></i>Итоги года для ${safeText}</a>`
+            `<a href="/wrapped?ckey=${encodeURIComponent(playerCkey)}" class="btn btn-sm btn-primary">` +
+            `<i class="fa-solid fa-folder-open me-1" aria-hidden="true"></i>Итоги года для ${safeText}</a>`
         );
     }
     $("#characters").ready(function () {
@@ -474,3 +467,5 @@
     }
 
 </script>
+
+{{ template "footer.html" . }}

@@ -3,10 +3,11 @@
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
-<h1>
-    {{ .error }}
-</h1>
+<section class="page-file">
+    <header class="page-heading">
+        <h1>{{ .error }}</h1>
+    </header>
+    <a class="btn btn-primary" href="/">Вернуться к сводке</a>
+</section>
 
-
-<!--Embed the footer.html template at this location-->
-{{ template "footer.html" .}}
+{{ template "footer.html" . }}

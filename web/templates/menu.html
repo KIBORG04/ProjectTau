@@ -1,78 +1,35 @@
-<!--menu.html-->
-
-<nav class="navbar navbar-expand-lg navbar-light bg-light py-1">
-    <div class="container-fluid">
-        <a class="navbar-brand display-1" href="/"><b>SS13 Statistics</b></a>
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarTogglerDemo02"
-                aria-controls="navbarTogglerDemo02" aria-expanded="false" aria-label="Toggle navigation">
-            <span class="navbar-toggler-icon"></span>
+<header class="station-header">
+    <nav class="archive-width navbar navbar-expand-lg" aria-label="Разделы архива">
+        <a class="station-brand" href="/">
+            <img src="/web/static/images/logo.png" width="233" height="76" alt="SSStatistics — главная">
+        </a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#archive-navigation"
+                aria-controls="archive-navigation" aria-expanded="false" aria-label="Открыть меню">
+            <i class="fa-solid fa-bars" aria-hidden="true"></i>
         </button>
-        <div class="collapse navbar-collapse" id="navbarTogglerDemo02">
-            <ul class="navbar-nav me-auto mb-2 mb-lg-0">
+        <div class="collapse navbar-collapse" id="archive-navigation">
+            <ul class="navbar-nav">
+                <li class="nav-item"><a class="nav-link" href="/">Сводка</a></li>
                 <li class="nav-item dropdown">
-                    <a class="nav-link dropdown-toggle" href="#" id="navbarDropdown" role="button"
-                       data-bs-toggle="dropdown" aria-expanded="false">
-                        Statistics
-                    </a>
-                    <ul class="dropdown-menu" aria-labelledby="navbarDropdown">
-                        <li><a class="dropdown-item" href="/gamemodes">Gamemodes</a></li>
-                        <li><a class="dropdown-item" href="/cult">Cult</a></li>
-                        <li><a class="dropdown-item" href="/uplink">Uplink</a></li>
-                        <li><a class="dropdown-item" href="/changeling">Changelings</a></li>
-                        <li><a class="dropdown-item" href="/objectives">Objectives</a></li>
-                        <li><a class="dropdown-item" href="/maps">Maps</a></li>
-                        <li>
-                            <hr class="dropdown-divider">
-                        </li>
-                        <li><a class="dropdown-item" href="/feedback">Feedback</a></li>
+                    <button class="nav-link dropdown-toggle" type="button" id="statistics-menu"
+                            data-bs-toggle="dropdown" aria-expanded="false">Статистика</button>
+                    <ul class="dropdown-menu" aria-labelledby="statistics-menu">
+                        <li><a class="dropdown-item" href="/gamemodes">Игровые режимы</a></li>
+                        <li><a class="dropdown-item" href="/cult">Культ</a></li>
+                        <li><a class="dropdown-item" href="/uplink">Аплинк</a></li>
+                        <li><a class="dropdown-item" href="/changeling">Генокрады</a></li>
+                        <li><a class="dropdown-item" href="/objectives">Цели</a></li>
+                        <li><a class="dropdown-item" href="/maps">Карты</a></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><a class="dropdown-item" href="/feedback">Обратная связь</a></li>
                     </ul>
                 </li>
-                <li class="nav-item">
-                    <a class="nav-link" aria-current="page" href="/rounds">Rounds</a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link" aria-current="page" href="/tops">Tops</a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link" aria-current="page" href="/mmr">MMR</a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link" aria-current="page" href="/finder">Finder</a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link fw-bold text-danger" aria-current="page" href="/wrapped"><i class="fa-solid fa-wand-magic-sparkles me-1"></i>Итоги года</a>
-                </li>
+                <li class="nav-item"><a class="nav-link" href="/rounds">Раунды</a></li>
+                <li class="nav-item"><a class="nav-link" href="/tops">Рейтинги</a></li>
+                <li class="nav-item"><a class="nav-link" href="/mmr">MMR</a></li>
+                <li class="nav-item"><a class="nav-link" href="/finder"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Поиск</a></li>
+                <li class="nav-item"><a class="nav-link" href="/wrapped">Итоги года</a></li>
             </ul>
-
-            <form class="d-flex" method="post">
-                <div class="mt-2 me-2">
-                    <input id="date_start" name="date_start" type="date" value="2022-02-27" min="2022-02-27"/>
-                    -
-                    <input id="date_end" name="date_end" type="date" min="2022-02-27"/>
-                </div>
-                {{ $l := not .serverCheckboxes }}
-                {{ if ne $l true }}
-                    {{ $l = len .serverCheckboxes }}
-                    {{ if ne $l 0 }}
-                        <div class="mt-2">
-                            {{ range $k, $checkboxState := .serverCheckboxes }}
-                                <span class="form-check-inline">
-                                <input type="checkbox" class="form-check-input" id="{{ $k }}" value="{{ $k }}"
-                                       name="server[]" {{ $checkboxState }}>
-                                <label class="form-check-label" for="{{ $k }}">{{ $k }}</label>
-                                </span>
-                            {{ end }}
-                        </div>
-                    {{ end }}
-                {{ end }}
-                <button type="submit" class="btn btn-outline-primary">Update</button>
-            </form>
         </div>
-    </div>
-</nav>
-<script>
-    const date = new Date();
-    document.getElementById('date_end').valueAsDate = date;
-    document.getElementById('date_end').max = date.toISOString().split("T")[0];
-    document.getElementById('date_start').max = date.toISOString().split("T")[0];
-</script>
+    </nav>
+</header>

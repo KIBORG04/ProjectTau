@@ -10,7 +10,7 @@ func FinderGET(c *gin.Context) (int, string, gin.H) {
 }
 
 func PlayerStatisticGET(c *gin.Context) (int, string, gin.H) {
-	return 200, "player.html", gin.H{}
+	return 200, "player.html", gin.H{"ckey": c.Param("name")}
 }
 
 func NotAPlayerGET(c *gin.Context) (int, string, gin.H) {

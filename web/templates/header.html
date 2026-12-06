@@ -1,10 +1,9 @@
-<!--header.html-->
-
 <!doctype html>
-<html lang="en">
+<html lang="ru">
 
 <head>
-    <title>{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SSStatistics{{ end }}</title>
+    <title>{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SSStatistics — статистика Tau Ceti Station{{ end }}</title>
+    <meta name="theme-color" content="#091422">
 
     <!-- Yandex.Metrika counter -->
     <script type="text/javascript" >
@@ -19,7 +18,6 @@
             accurateTrackBounce:true
        });
     </script>
-    <noscript><div><img src="https://mc.yandex.ru/watch/89674003" style="position:absolute; left:-9999px;" alt="" /></div></noscript>
     <!-- /Yandex.Metrika counter -->
 
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -34,16 +32,19 @@
     <link rel="stylesheet" href="/web/static/styles/fontawesome.min.css">
     <link rel="stylesheet" href="/web/static/styles/solid.min.css">
     <link rel="stylesheet" href="/web/static/styles/regular.min.css">
+    <link rel="stylesheet" href="/web/static/styles/archive.css">
     <script src="/web/static/scripts/bootstrap.bundle.min.js"></script>
 
     <!-- jQuery -->
     <script src="/web/static/scripts/jquery.min.js"></script>
     <script src="/web/static/scripts/js.cookie.min.js"></script>
+    <script src="/web/static/scripts/datatables.min.js"></script>
 
     <!-- Scripts -->
     <script src="/web/static/scripts/chart.js"></script>
+    <script src="/web/static/scripts/archive.js"></script>
 
-    <meta property="og:title" content="{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SS13 Statistics{{ end }}" />
+    <meta property="og:title" content="{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SSStatistics{{ end }}" />
     <meta property="og:type" content="website" />
     <meta property="og:description" content="{{ if .ogDescription }}{{ .ogDescription }}{{ else }}Самая актуальная статистика TauCetiStation.{{ end }}" />
     <meta property="og:url" content="https://{{ .baseUrl }}{{ if .ogUrlPath }}{{ .ogUrlPath }}{{ end }}" />
@@ -56,6 +57,8 @@
 
 </head>
 
-<body class="container mt-1">
-<!--Embed the menu.html template at this location-->
+<body>
+<noscript><img src="https://mc.yandex.ru/watch/89674003" style="position:absolute; left:-9999px;" alt=""></noscript>
+<a class="skip-link" href="#main-content">Перейти к содержимому</a>
 {{ template "menu.html" . }}
+<main class="archive-main archive-width" id="main-content">

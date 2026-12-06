@@ -3,7 +3,7 @@
  */
 function resetWeeksZoom() {
     const chart = Chart.getChart('online-stat-all-weeks');
-    if (chart) chart.resetZoom();
+    chart?.resetZoom?.();
 }
 
 /**
@@ -18,6 +18,13 @@ function getSeason(week) {
     return 'winter';
 }
 
+const onlineChartInk = {
+    average: '#136596',
+    averageFill: '#1365961c',
+    maximum: '#903e4c',
+    maximumFill: '#903e4c18',
+};
+
 const seasonsPlugin = {
     id: 'seasonsPlugin',
     beforeDraw: (chart) => {
@@ -30,10 +37,10 @@ const seasonsPlugin = {
         ctx.save();
 
         const seasonColors = {
-            winter: 'rgba(173, 216, 230, 0.15)',
-            spring: 'rgba(255, 182, 193, 0.15)',
-            summer: 'rgba(144, 238, 144, 0.15)',
-            autumn: 'rgba(255, 165, 0, 0.1)'
+            winter: '#307aab1a',
+            spring: '#976f5c13',
+            summer: '#6d946019',
+            autumn: '#a981421b'
         };
 
         let lastYear = null;
@@ -51,7 +58,7 @@ const seasonsPlugin = {
             ctx.fillRect(xStart, top, width, bottom - top);
 
             if (lastYear !== null && year > lastYear) {
-                const lineColor = 'rgba(70, 130, 180, 0.7)';
+                const lineColor = '#5a6e7d75';
 
                 ctx.beginPath();
                 ctx.moveTo(xStart, top);
@@ -77,74 +84,54 @@ function unescape(str) {
         .replace(/&#039;/g, "'")
 }
 
-function get_announce() {
-    fetch("/api/random_announce")
-        .then(response => response.json())
-        .then(data => {
-            const author = data.Author ? `<figcaption class="blockquote-footer">${data.Author}</figcaption>` : ""
-            const button = `<button id="update_announce" class="btn btn-outline-secondary btn-sm fa-solid fa-arrow-rotate-right float-md-end ms-2"></button>`
-            document.getElementById("random_announce").innerHTML = `
-             <figure class="text-end">
-                        <p class="h5">${button}${data.Title}</p>
-                        <p id="announce_contents" class="fs-6"></p>
-                         ${author}
-             </figure>`;
-            document.getElementById("announce_contents").textContent = unescape(data.Content);
-            document.getElementById("update_announce").addEventListener('click', get_announce);
-        });
-}
+function createDispatchLoader(id, label, describe) {
+    const note = document.getElementById(id);
+    const heading = document.createElement('h3');
+    heading.textContent = label;
+    const refresh = document.createElement('button');
+    refresh.type = 'button';
+    refresh.className = 'btn btn-outline-secondary btn-sm';
+    refresh.setAttribute('aria-label', 'Обновить запись: ' + label);
+    refresh.innerHTML = '<i class="fa-solid fa-arrow-rotate-right" aria-hidden="true"></i>';
 
-function get_achievement() {
-    fetch("/api/random_achievement")
-        .then(response => response.json())
-        .then(data => {
-            const button = `<button id="update_achievement" class="btn btn-outline-secondary btn-sm fa-solid fa-arrow-rotate-right float-md-end ms-2"></button>`
-            document.getElementById("random_achievement").innerHTML = `
-             <figure class="text-end">
-                        <p class="h5">${button}${data.Title}</p>
-                        <p id="achievement_contents" class="fs-6"></p>
-                        <figcaption class="blockquote-footer">
-                            ${data.Key} as ${data.Name}
-                        </figcaption>
-             </figure>`;
-            document.getElementById("achievement_contents").textContent = unescape(data.Desc);
-            document.getElementById("update_achievement").addEventListener('click', get_achievement);
-        });
-}
+    const header = document.createElement('div');
+    header.className = 'dispatch-header';
+    header.append(heading, refresh);
+    const details = document.createElement('div');
+    details.setAttribute('aria-live', 'polite');
 
-function get_flavor() {
-    fetch("/api/random_flavor")
-        .then(response => response.json())
-        .then(data => {
-            const button = `<button id="update_flavor" class="btn btn-outline-secondary btn-sm fa-solid fa-arrow-rotate-right float-md-end ms-2"></button>`
-            document.getElementById("random_flavor").innerHTML = `
-             <figure class="text-end">
-                        <p class="h5">${button}${data.Name}</p>
-                        <p id="flavor_contents" class="fs-6"></p>
-                        <figcaption class="blockquote-footer" style="text-transform:capitalize;">
-                            ${data.Gender}, ${data.Age}, ${data.Species}
-                        </figcaption>
-             </figure>`;
-            document.getElementById("flavor_contents").textContent = unescape(data.Flavor);
-            document.getElementById("update_flavor").addEventListener('click', get_flavor);
-        });
-}
+    async function load() {
+        refresh.disabled = true;
+        note.setAttribute('aria-busy', 'true');
+        try {
+            const response = await fetch('/api/' + id);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const { title, body, source } = describe(await response.json());
+            const titleLine = document.createElement('p');
+            titleLine.className = 'dispatch-title';
+            titleLine.textContent = title;
+            const bodyLine = document.createElement('p');
+            bodyLine.className = 'dispatch-body';
+            bodyLine.textContent = body;
+            const sourceLine = document.createElement('p');
+            sourceLine.className = 'dispatch-source';
+            sourceLine.textContent = source;
+            details.replaceChildren(titleLine, bodyLine);
+            if (source) details.append(sourceLine);
+        } catch (error) {
+            const message = document.createElement('p');
+            message.className = 'dispatch-source';
+            message.textContent = 'Не удалось загрузить запись.';
+            details.replaceChildren(message);
+        } finally {
+            if (!header.isConnected) note.replaceChildren(header, details);
+            refresh.disabled = false;
+            note.removeAttribute('aria-busy');
+        }
+    }
 
-function get_last_phrase() {
-    fetch("/api/random_last_phrase")
-        .then(response => response.json())
-        .then(data => {
-            const button = `<button id="update_last_phrase" class="btn btn-outline-secondary btn-sm fa-solid fa-arrow-rotate-right float-md-end ms-2"></button>`
-            document.getElementById("random_last_phrase").innerHTML = `
-             <figure class="text-end">
-                        <p class="h5">${button}Перед смертью в ${data.TimeOfDeath}</p>
-                        <p class="fs-6"><span style='font-weight: 500;'>${data.Name}</span>: "${data.Phrase}"</p>
-                        <figcaption class="blockquote-footer">
-                            Round #${data.RoundID}
-                        </figcaption>
-             </figure>`;
-            document.getElementById("update_last_phrase").addEventListener('click', get_last_phrase);
-        });
+    refresh.addEventListener('click', load);
+    load();
 }
 
 // ---- Global state ----
@@ -174,10 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById("date_start").addEventListener('change', onDatesChanged);
     document.getElementById("date_end").addEventListener('change', onDatesChanged);
 
-    let showChronicles = true;
     document.getElementById("toggleChronicles").addEventListener('change', function () {
-        showChronicles = this.checked;
-
         ['online-stat-all-weeks', 'online-stat-daytime', 'online-stat-month'].forEach(id => {
             const chart = Chart.getChart(id);
             if (chart) {
@@ -189,6 +173,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const triggerWeeksChange = async (source) => {
         if (currentDataSourceWeeks !== source) {
             currentDataSourceWeeks = source;
+            if (!onlineStatsData) return;
             const chart = Chart.getChart('online-stat-all-weeks');
             if (chart) chart.destroy();
             await buildWeeksChart();
@@ -198,6 +183,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const trigger90DaysChange = async (source) => {
         if (currentDataSource90Days !== source) {
             currentDataSource90Days = source;
+            if (!onlineStatsData) return;
             const chart = Chart.getChart('online-stat-month');
             if (chart) chart.destroy();
             await buildLast90DaysChart();
@@ -209,10 +195,18 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById("monthConcurrent").addEventListener('change', () => trigger90DaysChange('concurrent'));
     document.getElementById("monthCrew").addEventListener('change', () => trigger90DaysChange('crew'));
 
-    get_announce();
-    get_achievement();
-    get_last_phrase();
-    get_flavor();
+    createDispatchLoader('random_announce', 'Объявление', data => ({
+        title: data.Title, body: unescape(data.Content), source: data.Author,
+    }));
+    createDispatchLoader('random_achievement', 'Достижение', data => ({
+        title: data.Title, body: unescape(data.Desc), source: data.Key + ' / ' + data.Name,
+    }));
+    createDispatchLoader('random_flavor', 'Персонаж', data => ({
+        title: data.Name, body: unescape(data.Flavor), source: [data.Gender, data.Age, data.Species].join(', '),
+    }));
+    createDispatchLoader('random_last_phrase', 'Последние слова', data => ({
+        title: data.Name, body: '«' + data.Phrase + '»', source: 'Раунд № ' + data.RoundID + ' · ' + data.TimeOfDeath,
+    }));
 
     loadOnlineStats();
 });
@@ -227,10 +221,9 @@ async function loadOnlineStats() {
         onlineStatsData = await response.json();
     } catch (err) {
         console.error('Failed to load online stats JSON:', err);
-        const canvas = document.getElementById('online-stat-all-weeks');
-        if (canvas && canvas.parentElement) {
-            canvas.parentElement.insertAdjacentHTML('beforebegin',
-                '<div class="alert alert-warning text-center">Не удалось загрузить данные онлайн-статистики</div>');
+        for (const plot of document.querySelectorAll('.chart-plot')) {
+            plot.insertAdjacentHTML('beforebegin',
+                '<p class="chart-status alert alert-warning">Не удалось загрузить данные онлайн-статистики.</p>');
         }
         return;
     }
@@ -319,9 +312,10 @@ function calculateSMA(data, windowSize) {
 }
 
 async function buildWeeksChart() {
+    const source = currentDataSourceWeeks;
     let accuDataRaw, pccuDataRaw, labels;
 
-    if (currentDataSourceWeeks === 'concurrent') {
+    if (source === 'concurrent') {
         const weeksData = onlineStatsData.weeks;
         const accuLabels = Object.keys(weeksData.accu);
         const pccuLabels = Object.keys(weeksData.pccu);
@@ -353,7 +347,7 @@ async function buildWeeksChart() {
     }
 
     let accuData, pccuData;
-    if (currentDataSourceWeeks === 'concurrent') {
+    if (source === 'concurrent') {
         accuData = calculateSMA(accuDataRaw, 4);
         pccuData = pccuDataRaw; // No SMA on peak — smoothing would distort the peak meaning
     } else {
@@ -363,21 +357,23 @@ async function buildWeeksChart() {
 
 
 
+    if (source !== currentDataSourceWeeks) return;
     const chroniclesInRange = getChroniclesForWeeks(labels);
 
     const canvas = document.getElementById('online-stat-all-weeks');
 
+    Chart.getChart(canvas)?.destroy();
     new Chart(canvas, {
         type: 'line',
         data: {
             labels: labels,
             datasets: [
                 {
-                    label: 'avg',
+                    label: 'Среднее',
                     data: accuData,
                     borderWidth: 2,
-                    borderColor: 'rgba(54, 162, 235, 1)',
-                    backgroundColor: 'rgba(54, 162, 235, 0.1)',
+                    borderColor: onlineChartInk.average,
+                    backgroundColor: onlineChartInk.averageFill,
                     fill: true,
                     tension: 0.3,
                     pointRadius: 0,
@@ -385,11 +381,11 @@ async function buildWeeksChart() {
                     hoverRadius: 4,
                 },
                 {
-                    label: 'max',
+                    label: 'Максимум',
                     data: pccuData,
                     borderWidth: 2,
-                    borderColor: 'rgba(255, 99, 132, 1)',
-                    backgroundColor: 'rgba(255, 99, 132, 0.1)',
+                    borderColor: onlineChartInk.maximum,
+                    backgroundColor: onlineChartInk.maximumFill,
                     fill: true,
                     tension: 0.3,
                     pointRadius: 0,
@@ -400,17 +396,12 @@ async function buildWeeksChart() {
         },
         options: {
             responsive: true,
+            maintainAspectRatio: false,
             interaction: {
                 mode: 'index',
                 intersect: false,
             },
             plugins: {
-                colors: { forceOverride: true },
-                tooltip: {
-                    callbacks: {
-                        // Custom callbacks can be added here
-                    }
-                },
                 zoom: {
                     pan: {
                         enabled: true,
@@ -432,7 +423,8 @@ async function buildWeeksChart() {
                     beginAtZero: true
                 },
                 x: {
-                    grid: { display: false }
+                    grid: { display: false },
+                    ticks: { maxRotation: 0, autoSkipPadding: 8 }
                 }
             }
         },
@@ -458,26 +450,29 @@ function buildDaytimeChart() {
 
     const canvas = document.getElementById('online-stat-daytime');
 
+    Chart.getChart(canvas)?.destroy();
     new Chart(canvas, {
         type: 'line',
         data: {
             labels: labels,
             datasets: [{
-                label: 'players, avg',
+                label: 'Среднее число игроков',
                 data: data,
-                borderWidth: 1,
+                borderColor: onlineChartInk.average,
+                backgroundColor: onlineChartInk.averageFill,
+                borderWidth: 2,
+                fill: true,
             }]
         },
         options: {
-            plugins: {
-                colors: { forceOverride: true },
-            },
+            maintainAspectRatio: false,
             scales: {
                 y: {
                     beginAtZero: true
                 },
                 x: {
-                    grid: { display: false }
+                    grid: { display: false },
+                    ticks: { maxRotation: 0, autoSkipPadding: 8 }
                 }
             }
         }
@@ -489,9 +484,10 @@ function buildDaytimeChart() {
 // ======================================================================
 
 async function buildLast90DaysChart() {
+    const source = currentDataSource90Days;
     let accuData, pccuData, labels;
 
-    if (currentDataSource90Days === 'concurrent') {
+    if (source === 'concurrent') {
         const last90 = onlineStatsData.last_90_days;
         const accuLabels = Object.keys(last90.accu);
         const pccuLabels = Object.keys(last90.pccu);
@@ -516,42 +512,44 @@ async function buildLast90DaysChart() {
     }
 
 
+    if (source !== currentDataSource90Days) return;
     const chroniclesInRange = getChroniclesInRange(labels);
 
     const canvas = document.getElementById('online-stat-month');
 
+    Chart.getChart(canvas)?.destroy();
     new Chart(canvas, {
         type: 'line',
         data: {
             labels: labels,
             datasets: [
                 {
-                    label: 'avg',
+                    label: 'Среднее',
                     data: accuData,
-                    borderWidth: 1,
+                    borderColor: onlineChartInk.average,
+                    backgroundColor: onlineChartInk.average,
+                    borderWidth: 2,
+                    pointRadius: 0,
                 },
                 {
-                    label: 'max',
+                    label: 'Максимум',
                     data: pccuData,
-                    borderWidth: 1,
+                    borderColor: onlineChartInk.maximum,
+                    backgroundColor: onlineChartInk.maximum,
+                    borderWidth: 2,
+                    pointRadius: 0,
                 }
             ]
         },
         options: {
-            plugins: {
-                colors: { forceOverride: true },
-                tooltip: {
-                    callbacks: {
-                        // Custom callbacks can be added here
-                    }
-                }
-            },
+            maintainAspectRatio: false,
             scales: {
                 y: {
                     beginAtZero: true
                 },
                 x: {
-                    grid: { display: false }
+                    grid: { display: false },
+                    ticks: { maxRotation: 0, autoSkipPadding: 8 }
                 }
             }
         },
@@ -695,10 +693,10 @@ function createChroniclesPlugin(chroniclesInRange) {
 
                 if (hoveredX.includes(xPos)) {
                     ctx.lineWidth = 3;
-                    ctx.strokeStyle = 'rgba(255, 0, 0, 0.7)';
+                    ctx.strokeStyle = '#903e4ccc';
                 } else {
                     ctx.lineWidth = 2;
-                    ctx.strokeStyle = 'rgba(128, 128, 128, 0.3)';
+                    ctx.strokeStyle = '#903e4c3d';
                 }
 
                 ctx.stroke();
@@ -753,20 +751,19 @@ function createChroniclesPlugin(chroniclesInRange) {
             if (closeChronicles.length > 0) {
                 closeChronicles.sort((a, b) => a.xPos - b.xPos);
 
-                let groupedHTML = '';
-                closeChronicles.forEach(item => {
-                    const events = item.chronicle.text.split('|');
-                    groupedHTML += `<div style="font-weight: bold; color: #ffc107; margin-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.2); padding-bottom: 2px;">${item.chronicle.date}</div>`;
-                    groupedHTML += `<ul style="padding-left: 20px; list-style-type: disc; margin-bottom: 8px;">`;
-                    events.forEach(ev => {
-                        groupedHTML += `<li style="margin-bottom: 3px;">${ev.trim()}</li>`;
-                    });
-                    groupedHTML += `</ul>`;
-                });
-
-                groupedHTML = groupedHTML.replace(/margin-bottom: 8px;">(?!.*margin-bottom)/, 'margin-bottom: 0;">');
-
-                tooltipEl.innerHTML = groupedHTML;
+                const details = document.createDocumentFragment();
+                for (const { chronicle } of closeChronicles) {
+                    const date = document.createElement('strong');
+                    date.textContent = chronicle.date;
+                    const events = document.createElement('ul');
+                    for (const event of chronicle.text.split('|')) {
+                        const item = document.createElement('li');
+                        item.textContent = event.trim();
+                        events.append(item);
+                    }
+                    details.append(date, events);
+                }
+                tooltipEl.replaceChildren(details);
                 tooltipEl.classList.remove('d-none');
 
                 const canvasRect = chart.canvas.getBoundingClientRect();
@@ -789,7 +786,7 @@ function createChroniclesPlugin(chroniclesInRange) {
                     targetTop = window.scrollY + 20;
                 }
 
-                tooltipEl.style.left = targetLeft + 'px';
+                tooltipEl.style.left = Math.max(window.scrollX + 8, targetLeft) + 'px';
                 tooltipEl.style.top = targetTop + 'px';
 
                 const currentHoverIds = closeChronicles.map(c => c.chronicle.date).join(',');

@@ -3,13 +3,18 @@
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Статистика культа</h1>
+    </header>
+
+
 {{ range $i, $json := .charts }}
   <div>
     <canvas id="chart-{{ $i }}"></canvas>
   </div>
 {{ end }}
-
-
+</section>
 
 <script>
   {{ range $i, $json := .charts }}
@@ -21,6 +26,4 @@
 
 </script>
 
-
-<!--Embed the footer.html template at this location-->
-{{ template "footer.html" .}}
+{{ template "footer.html" . }}

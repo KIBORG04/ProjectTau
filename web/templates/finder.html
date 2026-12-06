@@ -1,57 +1,40 @@
 {{ template "header.html" .}}
 
-<div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Пояснение к информации!</h4>
-    Пара персонаж-сикей попадает в статистику только при наличии у игрока роли антагониста.
-    <br>
-    Это значит, что учитываются только сыгранные раунды за антагонистов. Если игрок ни разу не был ролькой, он сюда не
-    попадёт.
-</div>
+<section class="page-file">
+    <header class="page-heading">
+        <h1>Поиск игроков</h1>
+    </header>
 
 
-<div class="container">
-    <div class="row">
-        <div class="col-md">
-            <h3 class="text-center">Ckey2Char</h3>
-            <label for="by_ckey" class="form-label">Введите ckey игрока</label>
-            <div class="row">
-                <div class="col">
-                    <input type='text' class="form-control" name='by_ckey' id='by_ckey' placeholder='ckey'/>
-                </div>
-                <div class="col">
-                    <button type="submit" class="btn btn-primary" id="find_by_ckey">Найти!</button>
-                </div>
-            </div>
-            <hr>
-            <div>
-                <span id="found_ckey"></span>
-                <div id="ckey_info">
-                    ...
-                </div>
-            </div>
-        </div>
-        <div class="col-md">
-            <h3 class="text-center">Char2Ckey</h3>
-            <label for="by_char" class="form-label">Введите имя персонажа</label>
-            <div class="row">
-                <div class="col">
-                    <input type='text' class="form-control" name='by_char' id='by_char' placeholder='name'/>
-                </div>
-                <div class="col">
-                    <button type="submit" class="btn btn-primary" id="find_by_char">Найти!</button>
-                </div>
-            </div>
-            <hr>
-            <div>
-                <div id="char_info">
-                    ...
-                </div>
-            </div>
-        </div>
+    <div class="alert alert-info" role="note">
+        Учитываются персонажи из раундов, где игрок был антагонистом.
     </div>
-</div>
 
-{{ template "footer.html" . }}
+    <div class="case-card-grid">
+        <section class="case-card evidence-slip">
+            <h2>По ckey игрока</h2>
+            <div class="case-search-fields">
+                <label for="by_ckey" class="visually-hidden">Введите ckey игрока</label>
+                <input type="text" class="form-control" name="by_ckey" id="by_ckey" placeholder="ckey">
+                <button type="button" class="btn btn-primary" id="find_by_ckey">Найти</button>
+            </div>
+            <div class="case-search-results" aria-live="polite">
+                <div id="found_ckey"></div>
+                <div id="ckey_info"></div>
+            </div>
+        </section>
+        <section class="case-card evidence-slip">
+            <h2>По имени персонажа</h2>
+            <div class="case-search-fields">
+                <label for="by_char" class="visually-hidden">Введите имя персонажа</label>
+                <input type="text" class="form-control" name="by_char" id="by_char" placeholder="Имя персонажа">
+                <button type="button" class="btn btn-primary" id="find_by_char">Найти</button>
+            </div>
+            <div class="case-search-results" id="char_info" aria-live="polite"></div>
+        </section>
+    </div>
+</section>
+
 <script>
     $('#by_ckey').keypress(function (e) {
         var key = e.which;
@@ -204,3 +187,5 @@
         });
     }
 </script>
+
+{{ template "footer.html" . }}
