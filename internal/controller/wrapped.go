@@ -1,9 +1,11 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"ssstatistics/internal/service/stats/wrapped"
@@ -15,7 +17,7 @@ func parseWrappedYear(c *gin.Context) (int, bool) {
 		raw = c.Query("year")
 	}
 	if raw == "" {
-		return 2026, true
+		return wrapped.DefaultYear(), true
 	}
 	yr, err := strconv.Atoi(raw)
 	if err != nil || yr < 2010 || yr > 2100 {
@@ -27,17 +29,32 @@ func parseWrappedYear(c *gin.Context) (int, bool) {
 func WrappedGET(c *gin.Context) (int, string, gin.H) {
 	year, ok := parseWrappedYear(c)
 	if !ok {
-		year = 2026
+		year = wrapped.DefaultYear()
 	}
-	ckey := c.Param("ckey")
+	ckey := strings.TrimSpace(c.Param("ckey"))
 	if ckey == "" {
-		ckey = c.Query("ckey")
+		ckey = strings.TrimSpace(c.Query("ckey"))
 	}
-	chars := c.Query("chars")
+	chars := strings.TrimSpace(c.Query("chars"))
+
+	ogTitle := fmt.Sprintf("Досье Центкома: Итоги %d года — Tau Ceti Station", year)
+	ogDescription := fmt.Sprintf("Сводка смен, катастроф, смертей, голосований и спецопераций Синдиката за %d год на Tau Ceti Station.", year)
+	if ckey != "" {
+		ogTitle = fmt.Sprintf("Личное досье %s — Итоги %d | Tau Ceti", ckey, year)
+		ogDescription = fmt.Sprintf("Персональный отчёт Центкома для %s за %d год: архетип, смены, боевые товарищи, Немезис и статистика антагониста.", ckey, year)
+	} else if chars != "" {
+		firstChar := strings.Split(chars, "|")[0]
+		ogTitle = fmt.Sprintf("Личное досье %s — Итоги %d | Tau Ceti", firstChar, year)
+		ogDescription = fmt.Sprintf("Персональная статистика персонажа %s за %d год на Tau Ceti Station.", firstChar, year)
+	}
+
 	return http.StatusOK, "wrapped.html", gin.H{
-		"initialYear":  year,
-		"initialCkey":  strings.TrimSpace(ckey),
-		"initialChars": strings.TrimSpace(chars),
+		"initialYear":   year,
+		"initialCkey":   ckey,
+		"initialChars":  chars,
+		"ogTitle":       ogTitle,
+		"ogDescription": ogDescription,
+		"ogUrlPath":     c.Request.URL.RequestURI(),
 	}
 }
 
@@ -94,7 +111,7 @@ func WrappedSearchCharacterAPIGET(c *gin.Context) {
 		return
 	}
 	q := strings.TrimSpace(c.Query("q"))
-	if len([]rune(q)) < 2 {
+	if utf8.RuneCountInString(q) < 2 {
 		c.JSON(http.StatusOK, []wrapped.CharacterSearchItem{})
 		return
 	}
@@ -104,6 +121,28 @@ func WrappedSearchCharacterAPIGET(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, items)
+}
+
+func WrappedOmniboxAPIGET(c *gin.Context) {
+	year, ok := parseWrappedYear(c)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
+		return
+	}
+	q := strings.TrimSpace(c.Query("q"))
+	if utf8.RuneCountInString(q) < 2 {
+		c.JSON(http.StatusOK, wrapped.OmniboxResponse{
+			Ckeys:      []wrapped.OmniboxCkeyItem{},
+			Characters: []wrapped.CharacterSearchItem{},
+		})
+		return
+	}
+	res, err := wrapped.SearchOmnibox(year, q)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 func WrappedPlayerAPIGET(c *gin.Context) {

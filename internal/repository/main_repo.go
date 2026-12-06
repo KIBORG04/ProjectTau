@@ -75,8 +75,13 @@ func createWrappedIndexes() {
 	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_roles_mind_ckey ON roles (mind_ckey);`)
 	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_manifest_name_lower ON manifest_entries (lower(name));`)
 	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_deaths_mind_name_lower ON deaths (lower(mind_name));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_deaths_attacker_lower ON deaths (lower(last_attacker_name));`)
 	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_leave_name_lower ON leave_stats (lower(name));`)
 	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_role_obj_target_lower ON role_objectives (lower(target_name));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_achievements_key_norm ON achievements (regexp_replace(lower(key), '[^a-z0-9]', '', 'g'));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_medals_key_norm ON medals (regexp_replace(lower(key), '[^a-z0-9]', '', 'g'));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_scores_richkey_norm ON scores (regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g'));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_scores_dmgkey_norm ON scores (regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g'));`)
 }
 
 func dropViews() {

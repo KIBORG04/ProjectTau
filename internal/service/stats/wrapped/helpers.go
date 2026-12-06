@@ -3,9 +3,12 @@ package wrapped
 import (
 	"fmt"
 	"html"
+	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/exp/slices"
 	"ssstatistics/internal/service/stats"
@@ -31,7 +34,104 @@ func CleanText(s string) string {
 	return strings.TrimSpace(html.UnescapeString(s))
 }
 
-// BuildNameVariants returns unique lowercase name variants accounting for HTML-escaped apostrophes.
+// CanonicalKey unescapes HTML entities, trims, and lowercases a character or entity name.
+func CanonicalKey(s string) string {
+	return strings.ToLower(CleanText(s))
+}
+
+// TruncateRunes truncates UTF-8 text cleanly by rune count, appending "…" if truncated.
+func TruncateRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	runes := []rune(s)
+	return strings.TrimSpace(string(runes[:max])) + "…"
+}
+
+// CrewPositions returns a deduplicated slice of station crew positions including Assistant and Blueshield Officer.
+func CrewPositions() []string {
+	seen := make(map[string]struct{}, len(stats.StationPositions)+2)
+	out := make([]string, 0, len(stats.StationPositions)+2)
+	for _, pos := range stats.StationPositions {
+		if _, ok := seen[pos]; !ok {
+			seen[pos] = struct{}{}
+			out = append(out, pos)
+		}
+	}
+	for _, extra := range []string{"Assistant", "Blueshield Officer"} {
+		if _, ok := seen[extra]; !ok {
+			seen[extra] = struct{}{}
+			out = append(out, extra)
+		}
+	}
+	return out
+}
+
+// ScoredSoloRoles returns a deduplicated slice of solo antagonist roles including Shadowling.
+func ScoredSoloRoles() []string {
+	seen := make(map[string]struct{}, len(stats.SoloRoles)+1)
+	out := make([]string, 0, len(stats.SoloRoles)+1)
+	for _, role := range stats.SoloRoles {
+		if _, ok := seen[role]; !ok {
+			seen[role] = struct{}{}
+			out = append(out, role)
+		}
+	}
+	if _, ok := seen["Shadowling"]; !ok {
+		out = append(out, "Shadowling")
+	}
+	return out
+}
+
+// StationMapImage maps normalized map names to heatmap layer key, title, and static nanomap path.
+func StationMapImage(normMap string) (key, title, imgURL string) {
+	switch normMap {
+	case "Box Station":
+		return "box", "Box Station", "/web/static/images/nanomap_exodus_1.png"
+	case "Gamma Station":
+		return "gamma", "Gamma Station", "/web/static/images/nanomap_gamma_1.png"
+	case "Falcon Station":
+		return "falcon", "Falcon Station", "/web/static/images/nanomap_falcon_1.png"
+	case "Prometheus Station":
+		return "prometheus", "Prometheus Station", "/web/static/images/nanomap_prometheus_1.png"
+	default:
+		return "", "", ""
+	}
+}
+
+// ParseShiftMinute converts SS13 station IC clock (starting at 12:00) into elapsed minutes in [0, 480].
+func ParseShiftMinute(clock string) (int, bool) {
+	clock = strings.TrimSpace(clock)
+	if clock == "" {
+		return 0, false
+	}
+	parts := strings.Split(clock, ":")
+	if len(parts) < 2 {
+		return 0, false
+	}
+	h, err1 := strconv.Atoi(parts[0])
+	m, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	var mins int
+	if h >= 12 {
+		mins = (h-12)*60 + m
+	} else if h < 6 {
+		mins = (h+12)*60 + m
+	} else {
+		return 0, false
+	}
+	if mins < 0 || mins > 480 {
+		return 0, false
+	}
+	return mins, true
+}
+
+// BuildNameVariants returns unique lowercase name variants accounting for HTML-escaped apostrophes and quotes.
 func BuildNameVariants(names []string) []string {
 	seen := make(map[string]struct{}, len(names)*2)
 	variants := make([]string, 0, len(names)*2)
@@ -95,6 +195,7 @@ var jobDepartmentMap = map[string]string{
 	"Chief Engineer":         "Командование",
 	"Research Director":      "Командование",
 	"Chief Medical Officer":  "Командование",
+	"Blueshield Officer":     "Командование",
 	"Warden":                 "СБ",
 	"Detective":              "СБ",
 	"Security Officer":       "СБ",
@@ -134,6 +235,9 @@ var jobDepartmentMap = map[string]string{
 	"Test Subject":           "Сервис и Гражданские",
 	"Clown":                  "Сервис и Гражданские",
 	"Mime":                   "Сервис и Гражданские",
+	"Waiter":                 "Сервис и Гражданские",
+	"Prisoner":               "Сервис и Гражданские",
+	"Tourist":                "Сервис и Гражданские",
 }
 
 // ClassifyDepartment maps an assigned_role to an SS13 station department.
@@ -150,6 +254,26 @@ func ClassifyDepartment(role string) string {
 // TranslateObjectiveType converts BYOND datum paths to concise Russian labels.
 func TranslateObjectiveType(datum string) string {
 	switch {
+	case strings.Contains(datum, "download_telecommunications_data"):
+		return "Кража данных телекомов"
+	case strings.Contains(datum, "research_sabotage"):
+		return "Саботаж РнД"
+	case strings.Contains(datum, "bomb"):
+		return "Подрыв станции"
+	case strings.Contains(datum, "spider_evolve"):
+		return "Эволюция паука"
+	case strings.Contains(datum, "spider_reproduce"):
+		return "Кладбище коконов"
+	case strings.Contains(datum, "borer_survive"):
+		return "Выживание борера"
+	case strings.Contains(datum, "borer_reproduce"):
+		return "Размножение бореров"
+	case strings.Contains(datum, "nuclear"):
+		return "Ядерный удар"
+	case strings.Contains(datum, "custom"):
+		return "Особый приказ"
+	case strings.Contains(datum, "block"):
+		return "Блокировка шаттла"
 	case strings.Contains(datum, "assassinate"):
 		return "Убийство"
 	case strings.Contains(datum, "dehead"):
@@ -177,6 +301,56 @@ func TranslateObjectiveType(datum string) string {
 		}
 		return "Другая цель"
 	}
+}
+
+// TranslateStealTarget maps steal objective explanation text to a concise Russian label.
+func TranslateStealTarget(expl string) string {
+	clean := CleanText(expl)
+	low := strings.ToLower(clean)
+	switch {
+	case strings.Contains(low, "golden fire extinguisher"):
+		return "Золотой огнетушитель"
+	case strings.Contains(low, "antique laser gun"):
+		return "Антикварный лазер капитана"
+	case strings.Contains(low, "ian's meat"):
+		return "Кусок мяса корги Яна"
+	case strings.Contains(low, "hand teleporter"):
+		return "Ручной телепортер"
+	case strings.Contains(low, "hypospray"):
+		return "Гипоспрей Главврача"
+	case strings.Contains(low, "captain's jetpack"):
+		return "Джетпак капитана"
+	case strings.Contains(low, "binary decoder"):
+		return "Бинарный декодер ДН"
+	case strings.Contains(low, "station blueprints"):
+		return "Чертежи станции"
+	case strings.Contains(low, "teleport armor"):
+		return "Телепорт-броня ДН"
+	case strings.Contains(low, "pinpointer"):
+		return "Пинпоинтер капитана"
+	case strings.Contains(low, "augmented shades"):
+		return "Очки ГСБ"
+	case strings.Contains(low, "functional ai"):
+		return "Функционирующий ИИ"
+	case strings.Contains(low, "nuclear authentication disk"):
+		return "Диск ядерной авторизации"
+	case strings.Contains(low, "ablative"):
+		return "Абляционная броня"
+	case strings.Contains(low, "slime extract"):
+		return "Экстракт слайма"
+	default:
+		res := strings.TrimSpace(strings.TrimSuffix(clean, "."))
+		res = strings.TrimPrefix(res, "Steal ")
+		res = strings.TrimPrefix(res, "steal ")
+		return TruncateRunes(res, 56)
+	}
+}
+
+func signedDeltaPct(cur, prev int) float64 {
+	if prev <= 0 {
+		return 0
+	}
+	return math.Round(float64(cur-prev)*1000.0/float64(prev)) / 10.0
 }
 
 func isObjectiveSuccess(completed string) bool {

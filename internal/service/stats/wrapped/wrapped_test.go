@@ -1,0 +1,267 @@
+package wrapped_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gopkg.in/yaml.v3"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"ssstatistics/internal/controller"
+	r "ssstatistics/internal/repository"
+	"ssstatistics/internal/service/stats"
+	"ssstatistics/internal/service/stats/wrapped"
+)
+
+type testConfig struct {
+	DatabaseConfig struct {
+		User     string `yaml:"user"`
+		Password string `yaml:"password"`
+		Host     string `yaml:"host"`
+		Port     string `yaml:"port"`
+		Dbname   string `yaml:"dbname"`
+	} `yaml:"db"`
+}
+
+func setupReadOnlyDB(t *testing.T) bool {
+	t.Helper()
+	cfgPath := filepath.Join("..", "..", "..", "..", "config", "config.yaml")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Skipf("config.yaml not found (%v), skipping live DB integration tests", err)
+		return false
+	}
+
+	var cfg testConfig
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("failed to parse config.yaml: %v", err)
+	}
+
+	dsn := fmt.Sprintf(
+		"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable connect_timeout=10",
+		cfg.DatabaseConfig.Host,
+		cfg.DatabaseConfig.User,
+		cfg.DatabaseConfig.Password,
+		cfg.DatabaseConfig.Dbname,
+		cfg.DatabaseConfig.Port,
+	)
+
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Skipf("database unreachable (%v), skipping live DB integration tests", err)
+		return false
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(2)
+
+	if err := db.Exec("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY").Error; err != nil {
+		t.Fatalf("failed to set read-only session: %v", err)
+	}
+
+	if len(stats.StationPositions) == 0 {
+		stats.PopulatePositions()
+	}
+	r.Database = db
+	return true
+}
+
+func TestWrappedHelpers(t *testing.T) {
+	if m, ok := wrapped.ParseShiftMinute("12:45:10"); !ok || m != 45 {
+		t.Fatalf("expected 45 min for 12:45:10, got (%d, %v)", m, ok)
+	}
+	if _, ok := wrapped.ParseShiftMinute("08:30"); ok {
+		t.Fatalf("expected out-of-range for 08:30")
+	}
+	if m, ok := wrapped.ParseShiftMinute("14:15"); !ok || m != 135 {
+		t.Fatalf("expected 135 min for 14:15, got (%d, %v)", m, ok)
+	}
+	if got := wrapped.TranslateStealTarget("Steal a piece of Ian's meat."); got != "Кусок мяса корги Яна" {
+		t.Fatalf("unexpected steal label: %q", got)
+	}
+	if got := wrapped.CanonicalKey("Ra&#39;arsh Jar&#39;shir"); got != "ra'arsh jar'shir" {
+		t.Fatalf("unexpected canonical key: %q", got)
+	}
+}
+
+func TestWrappedReadOnlyIntegration(t *testing.T) {
+	if !setupReadOnlyDB(t) {
+		return
+	}
+
+	years, err := wrapped.GetAvailableYears()
+	if err != nil {
+		t.Fatalf("GetAvailableYears failed: %v", err)
+	}
+	if len(years) < 3 {
+		t.Fatalf("expected >= 3 years, got %d", len(years))
+	}
+	defYear := wrapped.DefaultYear()
+	if defYear != years[0].Year {
+		t.Fatalf("expected DefaultYear=%d, got %d", years[0].Year, defYear)
+	}
+	t.Logf("Available years: %d..%d (default %d)", years[len(years)-1].Year, years[0].Year, defYear)
+
+	// Server Wrapped 2026
+	t0 := time.Now()
+	srv, err := wrapped.GetServerWrapped(2026)
+	if err != nil {
+		t.Fatalf("GetServerWrapped(2026) failed: %v", err)
+	}
+	t.Logf("GetServerWrapped(2026) computed in %v", time.Since(t0))
+
+	if srv.Overview.TotalRounds <= 1000 {
+		t.Errorf("expected TotalRounds > 1000, got %d", srv.Overview.TotalRounds)
+	}
+	if !srv.Overview.HasPrevYear || srv.Overview.PrevYear != 2025 {
+		t.Errorf("expected HasPrevYear=true PrevYear=2025, got (%v, %d)", srv.Overview.HasPrevYear, srv.Overview.PrevYear)
+	}
+	if srv.Overview.UniqueCharacters <= 1000 {
+		t.Errorf("expected UniqueCharacters > 1000, got %d", srv.Overview.UniqueCharacters)
+	}
+	if srv.ChaosEconomy.FaxesSent <= 0 || srv.ChaosEconomy.BloodiestRound.RoundID <= 0 {
+		t.Errorf("expected FaxesSent > 0 and BloodiestRound > 0, got (%d, %d)", srv.ChaosEconomy.FaxesSent, srv.ChaosEconomy.BloodiestRound.RoundID)
+	}
+	if len(srv.AntagMeta.TopStealTargets) == 0 || srv.AntagMeta.IanMeatCount <= 0 {
+		t.Errorf("expected TopStealTargets non-empty and IanMeatCount > 0, got (%d, %d)", len(srv.AntagMeta.TopStealTargets), srv.AntagMeta.IanMeatCount)
+	}
+	if srv.Democracy.TransferTotal <= 0 || len(srv.Democracy.Ratings) == 0 || len(srv.Democracy.CustomPolls) == 0 {
+		t.Errorf("expected Democracy data populated, got transfer=%d ratings=%d polls=%d", srv.Democracy.TransferTotal, len(srv.Democracy.Ratings), len(srv.Democracy.CustomPolls))
+	}
+	if len(srv.HallOfFame.CentcommVerdicts) == 0 || len(srv.HallOfFame.TopCaptains) == 0 || len(srv.HallOfFame.DeadliestJobs) == 0 {
+		t.Errorf("expected verdicts=%d captains=%d deadliest=%d", len(srv.HallOfFame.CentcommVerdicts), len(srv.HallOfFame.TopCaptains), len(srv.HallOfFame.DeadliestJobs))
+	}
+	hasHuman := false
+	for _, sp := range srv.HallOfFame.Species {
+		if sp.Name == "Human (не указано)" {
+			t.Errorf("unexpected unmerged species label: %q", sp.Name)
+		}
+		if sp.Name == "Human" {
+			hasHuman = true
+		}
+	}
+	if !hasHuman {
+		t.Errorf("expected Human in Species")
+	}
+	if len(srv.Heatmap.Maps) == 0 || srv.Heatmap.Maps[0].Title != "Box Station" {
+		t.Errorf("expected Heatmap.Maps non-empty with Box Station first, got %+v", srv.Heatmap.Maps)
+	}
+
+	// Omnibox
+	omni, err := wrapped.SearchOmnibox(2026, "carl")
+	if err != nil {
+		t.Fatalf("SearchOmnibox failed: %v", err)
+	}
+	if len(omni.Characters) == 0 && len(omni.Ckeys) == 0 {
+		t.Errorf("expected SearchOmnibox('carl') to return matches")
+	}
+
+	// Character-based Player Wrapped: Carl Reid
+	plr, err := wrapped.GetPlayerWrapped(2026, "", []string{"Carl Reid"})
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(Carl Reid) failed: %v", err)
+	}
+	if plr.Crew.TotalShifts <= 0 || len(plr.Crew.CombatBuddies) == 0 {
+		t.Errorf("expected TotalShifts > 0 and CombatBuddies non-empty, got (%d, %d)", plr.Crew.TotalShifts, len(plr.Crew.CombatBuddies))
+	}
+	for _, j := range plr.Crew.TopJobs {
+		if j.Name == "MODE" {
+			t.Errorf("synthetic MODE role leaked into TopJobs")
+		}
+	}
+	for _, nem := range plr.Deaths.TopNemesis {
+		if wrapped.CanonicalKey(nem.Name) == "carl reid" {
+			t.Errorf("self-kill leaked into TopNemesis: %+v", nem)
+		}
+	}
+	if plr.Deaths.KillsTotal <= 0 {
+		t.Errorf("expected KillsTotal > 0 for Carl Reid, got %d", plr.Deaths.KillsTotal)
+	}
+	if len(plr.Percentiles) == 0 {
+		t.Errorf("expected Percentiles non-empty for Carl Reid")
+	}
+
+	// Antagonist ckey lookup & cache timing
+	if len(srv.HallOfFame.MostActiveAntag) == 0 {
+		t.Fatalf("expected MostActiveAntag non-empty")
+	}
+	topAntag := srv.HallOfFame.MostActiveAntag[0].Name
+	disc, err := wrapped.DiscoverPlayerCharacters(2026, topAntag)
+	if err != nil {
+		t.Fatalf("DiscoverPlayerCharacters(%s) failed: %v", topAntag, err)
+	}
+	if disc.ResolvedCkey == "" {
+		t.Errorf("expected resolved ckey for %s", topAntag)
+	}
+
+	antagPlr, err := wrapped.GetPlayerWrapped(2026, topAntag, nil)
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(%s) failed: %v", topAntag, err)
+	}
+	if !antagPlr.HasAntagData {
+		t.Errorf("expected HasAntagData=true for %s", topAntag)
+	}
+
+	cachedStart := time.Now()
+	_, err = wrapped.GetPlayerWrapped(2026, topAntag, nil)
+	cachedElapsed := time.Since(cachedStart)
+	if err != nil {
+		t.Fatalf("cached GetPlayerWrapped failed: %v", err)
+	}
+	if cachedElapsed >= 5*time.Millisecond {
+		t.Errorf("expected cached GetPlayerWrapped < 5ms, took %v", cachedElapsed)
+	}
+
+	// HTTP routes via httptest
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	api := router.Group("/api/wrapped")
+	api.GET("/years", controller.WrappedYearsAPIGET)
+	api.GET("/:year/server", controller.WrappedServerAPIGET)
+	api.GET("/:year/omnibox", controller.WrappedOmniboxAPIGET)
+	api.GET("/:year/player", controller.WrappedPlayerAPIGET)
+
+	for _, path := range []string{
+		"/api/wrapped/years",
+		"/api/wrapped/2026/server",
+		"/api/wrapped/2026/omnibox?q=carl",
+		"/api/wrapped/2026/player?chars=Carl%20Reid",
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s returned status %d: %s", path, rec.Code, rec.Body.String())
+			continue
+		}
+		if !json.Valid(rec.Body.Bytes()) {
+			t.Errorf("GET %s returned invalid JSON", path)
+		}
+	}
+
+	// Verify WrappedGET OG context
+	ctxRec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(ctxRec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/wrapped/2026/thelone", nil)
+	c.Params = gin.Params{{Key: "year", Value: "2026"}, {Key: "ckey", Value: "thelone"}}
+	code, tpl, data := controller.WrappedGET(c)
+	if code != http.StatusOK || tpl != "wrapped.html" {
+		t.Errorf("WrappedGET returned (%d, %s)", code, tpl)
+	}
+	if data["ogTitle"] == nil || data["ogDescription"] == nil || data["initialCkey"] != "thelone" {
+		t.Errorf("unexpected WrappedGET context: %+v", data)
+	}
+}

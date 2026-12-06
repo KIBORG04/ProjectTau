@@ -15,7 +15,7 @@
                     <i class="fa-solid fa-satellite-dish me-2"></i>ДОСЬЕ ЦЕНТКОМА: ИТОГИ <span id="header-year-badge">{{ .initialYear }}</span>
                 </h2>
                 <div class="wrapped-subtitle">
-                    Аналитика смен, катастроф, смертей и спецопераций Синдиката на Tau Ceti Station
+                    Аналитика смен, катастроф, демократии, смертей и спецопераций Синдиката на Tau Ceti Station
                 </div>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
@@ -25,7 +25,7 @@
             </div>
         </div>
 
-        <!-- Mode Switcher -->
+        <!-- Mode Switcher & Actions -->
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
             <div class="btn-group" role="group" aria-label="Режим итогов">
                 <button type="button" class="btn wrapped-mode-btn active" id="btn-mode-server">
@@ -35,35 +35,36 @@
                     <i class="fa-solid fa-id-card-clip me-1"></i> Личное Досье
                 </button>
             </div>
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-sm btn-warning fw-semibold d-none" id="btn-open-story">
+                    <i class="fa-solid fa-play me-1"></i> История года (Слайды)
+                </button>
                 <button type="button" class="btn btn-sm btn-outline-info d-none" id="btn-copy-share-link">
                     <i class="fa-solid fa-link me-1"></i> Скопировать ссылку
                 </button>
+                <button type="button" class="btn btn-sm btn-outline-success d-none" id="btn-copy-poster-top">
+                    <i class="fa-regular fa-copy me-1"></i> Копировать PNG
+                </button>
                 <a href="#poster-section" class="btn btn-sm btn-outline-warning d-none" id="btn-jump-poster">
-                    <i class="fa-solid fa-image me-1"></i> Карточка PNG
+                    <i class="fa-solid fa-image me-1"></i> Постер
                 </a>
             </div>
         </div>
 
-        <!-- Personal Lookup Bar -->
+        <!-- Unified Omnibox Lookup Bar -->
         <div id="player-search-panel" class="mt-3 p-3 rounded border border-secondary bg-dark bg-opacity-50 d-none">
             <div class="row g-2 align-items-end">
-                <div class="col-md-3">
-                    <label class="form-label small text-info mb-1">Способ поиска</label>
-                    <select class="form-select form-select-sm bg-dark text-light border-secondary" id="player-search-type">
-                        <option value="ckey" selected>По ckey игрока (автоподбор персонажей)</option>
-                        <option value="char">Только по имени персонажа (для мирных)</option>
-                    </select>
-                </div>
-                <div class="col-md-6 position-relative">
-                    <label class="form-label small text-info mb-1" id="player-search-label">Введите ckey (например: thelone, kristalniiork)</label>
+                <div class="col-md-9 position-relative">
+                    <label class="form-label small text-info mb-1" id="player-search-label">
+                        <i class="fa-solid fa-magnifying-glass me-1"></i>Единый поиск: введите <b>ckey</b> (например: <code>thelone</code>) или <b>имя персонажа</b> (<code>Carl Reid</code>)
+                    </label>
                     <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
-                           id="player-search-input" placeholder="Введите ckey..." autocomplete="off">
-                    <div id="char-search-dropdown" class="autocomplete-list d-none"></div>
+                           id="player-search-input" placeholder="Введите ckey или имя персонажа..." autocomplete="off">
+                    <div id="omnibox-dropdown" class="autocomplete-list d-none"></div>
                 </div>
                 <div class="col-md-3 d-grid">
-                    <button type="button" class="btn btn-sm btn-primary" id="btn-load-player">
-                        <i class="fa-solid fa-magnifying-glass me-1"></i> Открыть досье
+                    <button type="button" class="btn btn-sm btn-primary fw-semibold" id="btn-load-player">
+                        <i class="fa-solid fa-id-badge me-1"></i> Открыть досье
                     </button>
                 </div>
             </div>
@@ -74,11 +75,14 @@
                     <div class="small text-light">
                         <i class="fa-solid fa-users text-info me-1"></i>
                         <span id="chars-bar-title">Персонажи в досье:</span>
-                        <span class="text-muted ms-1">(нажмите, чтобы включить/исключить)</span>
+                        <span class="text-muted ms-1">(клик по чипу сразу пересчитает статистику)</span>
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-primary" id="btn-recalc-chars">
-                        <i class="fa-solid fa-rotate me-1"></i> Пересчитать с выбранными
-                    </button>
+                    <div class="d-flex align-items-center gap-2">
+                        <span id="chars-sync-status" class="small text-muted"></span>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="btn-recalc-chars">
+                            <i class="fa-solid fa-rotate me-1"></i> Обновить
+                        </button>
+                    </div>
                 </div>
                 <div id="player-chars-chips" class="d-flex flex-wrap gap-2 mb-2"></div>
                 <div class="row g-2 align-items-center mt-1">
@@ -108,19 +112,48 @@
 
     <!-- ==================== SERVER DASHBOARD ==================== -->
     <div id="server-dashboard" class="d-none">
+        <!-- Personal Dossier CTA Banner -->
+        <div id="srv-personal-cta" class="cta-banner mb-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <div class="fw-bold text-white">
+                        <i class="fa-solid fa-user-astronaut text-warning me-1"></i>
+                        Хотите увидеть свои личные итоги <span id="cta-year-span">{{ .initialYear }}</span> года?
+                    </div>
+                    <div class="small text-light opacity-75">
+                        Узнайте ваш архетип, боевых товарищей, главного Немезиса, перцентили и получите карточку для Discord.
+                    </div>
+                </div>
+                <div class="d-flex gap-2 align-items-center position-relative" style="min-width: 290px; flex: 0 1 380px;">
+                    <input type="text" class="form-control form-control-sm bg-dark text-light border-info"
+                           id="cta-player-input" placeholder="Ваш ckey или имя персонажа..." autocomplete="off">
+                    <button type="button" class="btn btn-sm btn-danger fw-semibold text-nowrap" id="btn-cta-open-player">
+                        Моё досье <i class="fa-solid fa-arrow-right ms-1"></i>
+                    </button>
+                    <div id="cta-omnibox-dropdown" class="autocomplete-list d-none"></div>
+                </div>
+            </div>
+        </div>
+
         <!-- KPI Row -->
         <div class="row g-3">
             <div class="col-6 col-lg-3">
                 <div class="nt-card">
                     <div class="kpi-label"><i class="fa-solid fa-clock-rotate-left me-1"></i>Смен за год</div>
-                    <div class="kpi-value" id="srv-total-rounds">0</div>
+                    <div class="d-flex align-items-baseline gap-2 flex-wrap">
+                        <div class="kpi-value" id="srv-total-rounds">0</div>
+                        <span id="srv-rounds-delta" class="delta-pill d-none"></span>
+                    </div>
                     <div class="kpi-sub" id="srv-total-hours">0 часов в космосе</div>
                 </div>
             </div>
             <div class="col-6 col-lg-3">
                 <div class="nt-card">
                     <div class="kpi-label"><i class="fa-solid fa-users me-1"></i>Выходов экипажа</div>
-                    <div class="kpi-value" id="srv-total-crew">0</div>
+                    <div class="d-flex align-items-baseline gap-2 flex-wrap">
+                        <div class="kpi-value" id="srv-total-crew">0</div>
+                        <span id="srv-crew-delta" class="delta-pill d-none"></span>
+                    </div>
                     <div class="kpi-sub" id="srv-peak-crew">Пик: 0 чел.</div>
                 </div>
             </div>
@@ -143,6 +176,7 @@
         <!-- Activity Charts -->
         <div class="section-heading">
             <i class="fa-solid fa-chart-line text-info"></i> Пульс станции за год
+            <span class="ms-auto small text-muted fw-normal" id="srv-unique-entities"></span>
         </div>
         <div class="row g-3">
             <div class="col-lg-7">
@@ -159,7 +193,7 @@
             </div>
         </div>
 
-        <!-- Servers, Maps, Modes, Chronicles -->
+        <!-- Servers, Maps, Modes, Chronicles/YoY -->
         <div class="row g-3 mt-1">
             <div class="col-md-4">
                 <div class="nt-card">
@@ -177,39 +211,86 @@
             </div>
             <div class="col-md-4">
                 <div class="nt-card">
-                    <h6 class="text-info mb-2"><i class="fa-solid fa-scroll me-1"></i>События и вехи года</h6>
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-scroll me-1"></i>Вехи года и динамика</h6>
+                    <div id="srv-yoy-summary" class="mb-2"></div>
                     <div id="srv-chronicles-list"></div>
                     <hr class="border-secondary my-2">
-                    <div class="small text-muted mb-1">Расы и Отделы:</div>
+                    <div class="small text-muted mb-1">Лидеры населения:</div>
                     <div id="srv-depts-summary" class="small"></div>
                 </div>
             </div>
         </div>
 
-        <!-- Chaos & Economy -->
+        <!-- Chaos, Economy & Bureaucracy -->
         <div class="section-heading">
-            <i class="fa-solid fa-radiation text-warning"></i> Будни и разрушения NanoTrasen
+            <i class="fa-solid fa-radiation text-warning"></i> Будни, разрушения и бюрократия NanoTrasen
         </div>
         <div class="row g-2" id="srv-chaos-grid"></div>
 
-        <!-- Box Station Heatmap -->
+        <!-- Democracy, Ratings & Verdicts -->
         <div class="section-heading">
-            <i class="fa-solid fa-fire text-danger"></i> Интерактивная карта боли: Box Station (Z=2)
+            <i class="fa-solid fa-check-to-slot text-info"></i> Глас народа, Демократия и Вердикты ЦК
+        </div>
+        <div class="row g-3">
+            <div class="col-lg-4">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-star text-warning me-1"></i>Оценки смен игроками</h6>
+                    <div id="srv-ratings-bars" class="small mb-3"></div>
+                    <div id="srv-mode-ratings" class="small mb-3"></div>
+                    <div class="small text-muted mb-1">Лучшие раунды по рейтингу:</div>
+                    <div id="srv-top-rated-rounds" class="small"></div>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-scale-balanced me-1"></i>Демократия станции</h6>
+                    <div id="srv-transfer-bar" class="small mb-3"></div>
+                    <div class="small text-muted mb-1">Выбор режима голосованием:</div>
+                    <div id="srv-mode-votes" class="mb-3"></div>
+                    <div class="small text-muted mb-1">Золотой фонд админ-опросов:</div>
+                    <div id="srv-custom-polls" class="small"></div>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="gold-card">
+                    <h6 class="text-warning mb-2"><i class="fa-solid fa-stamp me-1"></i>Вердикты Центкома и Капитаны</h6>
+                    <div class="small text-muted mb-1">Итоги смены по отчёту ЦК:</div>
+                    <div id="srv-centcomm-verdicts" class="mb-3"></div>
+                    <hr class="border-warning border-opacity-25 my-2">
+                    <div class="small text-muted mb-1">Топ Капитанов года (по финишу смены):</div>
+                    <table class="wrapped-table" id="srv-top-captains"></table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Multi-Map Interactive Heatmap -->
+        <div class="section-heading">
+            <i class="fa-solid fa-fire text-danger"></i> Интерактивная карта боли: <span id="hm-map-title" class="text-info">Box Station (Z=2)</span>
         </div>
         <div class="nt-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <div class="btn-group btn-group-sm" role="group">
-                    <button type="button" class="btn btn-danger active" id="btn-hm-deaths">
-                        <i class="fa-solid fa-skull me-1"></i> Смерти (<span id="hm-deaths-cnt">0</span>)
-                    </button>
-                    <button type="button" class="btn btn-outline-warning" id="btn-hm-explosions">
-                        <i class="fa-solid fa-bomb me-1"></i> Взрывы (<span id="hm-exp-cnt">0</span>)
-                    </button>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <div class="btn-group btn-group-sm" role="group" id="hm-map-pills"></div>
+                    <div class="btn-group btn-group-sm" role="group">
+                        <button type="button" class="btn btn-danger active" id="btn-hm-deaths">
+                            <i class="fa-solid fa-skull me-1"></i> Смерти (<span id="hm-deaths-cnt">0</span>)
+                        </button>
+                        <button type="button" class="btn btn-outline-warning" id="btn-hm-explosions">
+                            <i class="fa-solid fa-bomb me-1"></i> Взрывы (<span id="hm-exp-cnt">0</span>)
+                        </button>
+                        <button type="button" class="btn btn-outline-info" id="btn-hm-emps">
+                            <i class="fa-solid fa-bolt me-1"></i> ЭМИ (<span id="hm-emp-cnt">0</span>)
+                        </button>
+                    </div>
                 </div>
                 <div class="small text-warning" id="hm-deadliest-info"></div>
             </div>
             <div class="heatmap-canvas-wrap">
                 <canvas id="srv-heatmap-canvas" width="1024" height="1024"></canvas>
+                <div id="srv-hm-tooltip" class="hm-tooltip d-none"></div>
+            </div>
+            <div class="text-center small text-muted mt-2">
+                Наведите курсор на станцию, чтобы увидеть координаты (X, Y) и число событий в ближайших тайлах.
             </div>
         </div>
 
@@ -231,25 +312,27 @@
                         <table class="wrapped-table" id="srv-solo-table"></table>
                     </div>
                 </div>
-                <div class="col-lg-5">
+                <div class="col-lg-4">
                     <div class="syndie-card">
                         <h6 class="text-danger fw-bold mb-2">Топ закупов Аплинка</h6>
                         <table class="wrapped-table" id="srv-uplink-table"></table>
                     </div>
                 </div>
-                <div class="col-lg-3">
+                <div class="col-lg-4">
                     <div class="syndie-card">
-                        <h6 class="text-danger fw-bold mb-2">Генокрады и Маги</h6>
-                        <div class="small text-muted mb-1">Способности генокрада:</div>
-                        <div id="srv-ling-list" class="small mb-2"></div>
-                        <div class="small text-muted mb-1">Заклинания мага:</div>
-                        <div id="srv-wizard-list" class="small"></div>
+                        <h6 class="text-danger fw-bold mb-2">Охота за трофеями (Кражи)</h6>
+                        <div id="srv-ian-callout" class="small mb-2"></div>
+                        <table class="wrapped-table" id="srv-steal-table"></table>
                     </div>
                 </div>
                 <div class="col-lg-4">
                     <div class="syndie-card">
-                        <h6 class="text-danger fw-bold mb-2">Сводка Культа Крови</h6>
-                        <div id="srv-cult-summary" class="small"></div>
+                        <h6 class="text-danger fw-bold mb-2">Сводка Культа Крови, Генокрадов и Магов</h6>
+                        <div id="srv-cult-summary" class="small mb-2"></div>
+                        <div class="small text-muted mb-1">Генокрад:</div>
+                        <div id="srv-ling-list" class="small mb-2"></div>
+                        <div class="small text-muted mb-1">Маг:</div>
+                        <div id="srv-wizard-list" class="small"></div>
                     </div>
                 </div>
             </div>
@@ -258,6 +341,7 @@
         <!-- Hall of Fame & Records -->
         <div class="section-heading">
             <i class="fa-solid fa-trophy text-warning"></i> Зал Славы и Золотые Цитаты
+            <span class="ms-auto small text-muted fw-normal">Нажмите на имя или ckey, чтобы открыть личное досье</span>
         </div>
         <div class="row g-3">
             <div class="col-md-6 col-lg-3">
@@ -287,20 +371,23 @@
         </div>
 
         <div class="row g-3 mt-1">
-            <div class="col-md-6">
+            <div class="col-lg-4">
                 <div class="gold-card" id="srv-rich-dmg-records"></div>
             </div>
-            <div class="col-md-6">
+            <div class="col-lg-4">
+                <div class="medbay-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-skull me-1"></i>Самые опасные профессии</h6>
+                    <div class="small text-muted mb-2">Доля смертей относительно выходов в манифесте</div>
+                    <table class="wrapped-table" id="srv-hof-deadliest-jobs"></table>
+                </div>
+            </div>
+            <div class="col-lg-4">
                 <div class="nt-card">
-                    <h6 class="text-info mb-2">Распределение по расам и отделам</h6>
-                    <div class="row">
-                        <div class="col-6">
-                            <div class="chart-box" style="height:210px;"><canvas id="chart-srv-species"></canvas></div>
-                        </div>
-                        <div class="col-6">
-                            <div class="chart-box" style="height:210px;"><canvas id="chart-srv-depts"></canvas></div>
-                        </div>
-                    </div>
+                    <h6 class="text-info mb-2">Расы и Отделы</h6>
+                    <div class="small text-muted mb-1">Топ рас:</div>
+                    <div id="srv-species-bars" class="mb-3"></div>
+                    <div class="small text-muted mb-1">Популярность отделов:</div>
+                    <div id="srv-depts-bars"></div>
                 </div>
             </div>
         </div>
@@ -308,13 +395,23 @@
         <div class="row g-3 mt-1">
             <div class="col-lg-6">
                 <div class="nt-card">
-                    <h6 class="text-info mb-2"><i class="fa-solid fa-comment-dots me-1"></i>Последние слова года</h6>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="text-info mb-0"><i class="fa-solid fa-comment-dots me-1"></i>Последние слова года</h6>
+                        <button type="button" class="btn btn-sm btn-outline-info py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать другие фразы">
+                            <i class="fa-solid fa-shuffle me-1"></i>Ещё
+                        </button>
+                    </div>
                     <div id="srv-last-phrases"></div>
                 </div>
             </div>
             <div class="col-lg-6">
                 <div class="gold-card">
-                    <h6 class="text-warning mb-2"><i class="fa-solid fa-medal me-1"></i>Медали и Ачивки года</h6>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="text-warning mb-0"><i class="fa-solid fa-medal me-1"></i>Медали и Ачивки года</h6>
+                        <button type="button" class="btn btn-sm btn-outline-warning py-0 px-2" id="btn-shuffle-srv-ach" title="Показать другие ачивки">
+                            <i class="fa-solid fa-shuffle me-1"></i>Ещё
+                        </button>
+                    </div>
                     <div id="srv-medals-achievements"></div>
                 </div>
             </div>
@@ -325,17 +422,21 @@
     <div id="player-dashboard" class="d-none">
         <!-- Archetype Hero -->
         <div id="plr-archetype-banner" class="archetype-banner archetype-nt">
-            <div>
+            <div style="flex: 1 1 420px;">
                 <div class="small text-uppercase text-info fw-bold" id="plr-identity-line">Личное дело</div>
                 <h3 class="fw-bold mb-1" id="plr-archetype-title">—</h3>
                 <div class="text-warning small fw-semibold mb-1" id="plr-archetype-sub">—</div>
-                <div class="small text-light opacity-75" id="plr-archetype-desc">—</div>
+                <div class="small text-light opacity-75 mb-2" id="plr-archetype-desc">—</div>
+                <div id="plr-percentiles-row" class="d-flex flex-wrap gap-2"></div>
             </div>
             <div class="text-md-end">
                 <div class="display-6"><i id="plr-archetype-icon" class="fa-solid fa-rocket"></i></div>
-                <div class="small mt-1" id="plr-mmr-badge"></div>
+                <div class="d-flex flex-wrap justify-content-md-end gap-2 mt-2" id="plr-badges-box"></div>
             </div>
         </div>
+
+        <!-- Bio Card -->
+        <div id="plr-bio-box" class="bio-box mb-3 d-none"></div>
 
         <!-- KPI Row -->
         <div class="row g-3">
@@ -371,7 +472,7 @@
 
         <!-- Crew Dossier -->
         <div class="section-heading">
-            <i class="fa-solid fa-id-badge text-info"></i> Трудовая книжка NanoTrasen
+            <i class="fa-solid fa-id-badge text-info"></i> Трудовая книжка и Боевые товарищи
         </div>
         <div class="row g-3">
             <div class="col-lg-7">
@@ -383,26 +484,28 @@
             <div class="col-lg-5">
                 <div class="nt-card">
                     <h6 class="text-info mb-2">Отделы и любимые должности</h6>
-                    <div class="row align-items-center">
-                        <div class="col-sm-6">
-                            <div class="chart-box" style="height:220px;"><canvas id="chart-plr-depts"></canvas></div>
-                        </div>
-                        <div class="col-sm-6">
-                            <table class="wrapped-table" id="plr-jobs-table"></table>
-                        </div>
-                    </div>
+                    <div id="plr-depts-bars" class="mb-3"></div>
+                    <table class="wrapped-table" id="plr-jobs-table"></table>
                 </div>
             </div>
         </div>
 
         <div class="row g-3 mt-1">
-            <div class="col-md-6">
+            <div class="col-lg-4">
                 <div class="nt-card">
-                    <h6 class="text-info mb-2"><i class="fa-solid fa-door-open me-1"></i>Привычки и уход со смены</h6>
-                    <div id="plr-habits-box" class="small"></div>
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-user-group me-1"></i>Боевые товарищи</h6>
+                    <div class="small text-muted mb-2">С кем чаще всего выходил в одну смену</div>
+                    <table class="wrapped-table" id="plr-buddies-table"></table>
                 </div>
             </div>
-            <div class="col-md-6">
+            <div class="col-lg-4">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-door-open me-1"></i>Привычки, уход и указы</h6>
+                    <div id="plr-habits-box" class="small"></div>
+                    <div id="plr-announces-box" class="mt-2"></div>
+                </div>
+            </div>
+            <div class="col-lg-4">
                 <div class="gold-card">
                     <h6 class="text-warning mb-2"><i class="fa-solid fa-crosshairs me-1"></i>Контракты на вас и награды</h6>
                     <div id="plr-targeted-awards-box" class="small"></div>
@@ -410,31 +513,43 @@
             </div>
         </div>
 
-        <!-- Medbay & Deaths -->
+        <!-- Medbay, Nemesis & Victims -->
         <div class="section-heading">
-            <i class="fa-solid fa-skull-crossbones text-info"></i> Медкарта, Немезис и Последние Слова
+            <i class="fa-solid fa-skull-crossbones text-info"></i> Медкарта, Немезис, Фраги и Последние Слова
         </div>
         <div class="row g-3">
             <div class="col-lg-4">
                 <div class="medbay-card">
                     <h6 class="text-info mb-2">Полученный урон (6 типов)</h6>
                     <div class="small text-warning mb-2" id="plr-main-cause"></div>
-                    <div class="chart-box" style="height:230px;"><canvas id="chart-plr-damage"></canvas></div>
+                    <div class="chart-box" style="height:210px;"><canvas id="chart-plr-damage"></canvas></div>
+                    <div id="plr-death-timing" class="small mt-2 pt-2 border-top border-info border-opacity-25"></div>
                 </div>
             </div>
             <div class="col-lg-4">
                 <div class="medbay-card">
                     <h6 class="text-info mb-2">Главный Немезис (кто убивал)</h6>
                     <table class="wrapped-table mb-3" id="plr-nemesis-table"></table>
-                    <h6 class="text-info mb-2">Твои последние слова</h6>
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <h6 class="text-danger mb-0"><i class="fa-solid fa-crosshairs me-1"></i>Твои жертвы</h6>
+                        <span class="small text-muted" id="plr-kills-sub"></span>
+                    </div>
+                    <table class="wrapped-table mb-3" id="plr-victims-table"></table>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="text-info mb-0">Твои последние слова</h6>
+                        <button type="button" class="btn btn-sm btn-outline-info py-0 px-2" id="btn-shuffle-plr-phrases" title="Показать другие фразы">
+                            <i class="fa-solid fa-shuffle me-1"></i>Ещё
+                        </button>
+                    </div>
                     <div id="plr-last-phrases"></div>
                 </div>
             </div>
             <div class="col-lg-4">
                 <div class="medbay-card">
-                    <h6 class="text-info mb-2">Личная карта смертей (Box Station Z=2)</h6>
+                    <h6 class="text-info mb-2">Личная карта смертей (<span id="plr-deathmap-title">Box Station</span> Z=2)</h6>
                     <div class="heatmap-canvas-wrap">
                         <canvas id="plr-deathmap-canvas" width="1024" height="1024"></canvas>
+                        <div id="plr-hm-tooltip" class="hm-tooltip d-none"></div>
                     </div>
                 </div>
             </div>
@@ -476,9 +591,12 @@
         <div class="nt-card">
             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
                 <div class="small text-muted">
-                    Готовый постер 1200×630 с ключевыми итогами года.
+                    Готовый постер 1200×630 с ключевыми итогами года и мини-графиком активности.
                 </div>
-                <div class="d-flex gap-2">
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-info" id="btn-copy-poster-img">
+                        <i class="fa-regular fa-copy me-1"></i> Скопировать картинку
+                    </button>
                     <button type="button" class="btn btn-sm btn-success" id="btn-download-poster">
                         <i class="fa-solid fa-download me-1"></i> Скачать PNG
                     </button>
@@ -487,6 +605,40 @@
             <div class="poster-preview-wrap">
                 <canvas id="wrapped-poster-canvas" width="1200" height="630"></canvas>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- ==================== FULLSCREEN STORY MODE OVERLAY ==================== -->
+<div id="wrapped-story-overlay" class="story-overlay d-none" role="dialog" aria-modal="true" aria-label="История года">
+    <div class="story-container">
+        <div class="story-progress-bar" id="story-progress-bar"></div>
+        <div class="story-topbar">
+            <div class="small fw-semibold text-info" id="story-header-label">TAU CETI WRAPPED</div>
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-sm btn-outline-light" id="story-play-pause" title="Пауза / Продолжить">
+                    <i class="fa-solid fa-pause"></i>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-light" id="story-close" title="Закрыть (Esc)">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </div>
+
+        <div class="story-stage-wrap">
+            <div class="story-tap-zone story-tap-prev" id="story-tap-prev" aria-label="Предыдущий слайд"></div>
+            <div class="story-stage" id="story-stage"></div>
+            <div class="story-tap-zone story-tap-next" id="story-tap-next" aria-label="Следующий слайд"></div>
+        </div>
+
+        <div class="story-footer">
+            <button type="button" class="btn btn-sm btn-outline-info" id="story-prev">
+                <i class="fa-solid fa-arrow-left me-1"></i> Назад
+            </button>
+            <div class="small text-muted" id="story-counter">1 / 7</div>
+            <button type="button" class="btn btn-sm btn-info fw-semibold" id="story-next">
+                Далее <i class="fa-solid fa-arrow-right ms-1"></i>
+            </button>
         </div>
     </div>
 </div>

@@ -4,7 +4,7 @@
 <html lang="en">
 
 <head>
-    <title>SSStatistics</title>
+    <title>{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SSStatistics{{ end }}</title>
 
     <!-- Yandex.Metrika counter -->
     <script type="text/javascript" >
@@ -43,10 +43,10 @@
     <!-- Scripts -->
     <script src="/web/static/scripts/chart.js"></script>
 
-    <meta property="og:title" content="SS13 Statistics" />
+    <meta property="og:title" content="{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SS13 Statistics{{ end }}" />
     <meta property="og:type" content="website" />
-    <meta property="og:description" content="Самая актуальная статистика TauCetiStation." />
-    <meta property="og:url" content="https://{{ .baseUrl }}" />
+    <meta property="og:description" content="{{ if .ogDescription }}{{ .ogDescription }}{{ else }}Самая актуальная статистика TauCetiStation.{{ end }}" />
+    <meta property="og:url" content="https://{{ .baseUrl }}{{ if .ogUrlPath }}{{ .ogUrlPath }}{{ end }}" />
     <meta property="og:image" content="https://{{ .baseUrl }}/web/static/images/logo-desc.png" />
 
     <link rel="apple-touch-icon" sizes="180x180" href="/web/static/images/apple-touch-icon.png">

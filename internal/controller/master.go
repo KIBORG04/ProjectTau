@@ -162,6 +162,7 @@ func initializeRoutes() {
 		wrappedRoute.GET("/:year/server", WrappedServerAPIGET)
 		wrappedRoute.GET("/:year/player/characters", WrappedPlayerCharactersAPIGET)
 		wrappedRoute.GET("/:year/search_character", WrappedSearchCharacterAPIGET)
+		wrappedRoute.GET("/:year/omnibox", WrappedOmniboxAPIGET)
 		wrappedRoute.GET("/:year/player", WrappedPlayerAPIGET)
 	}
 

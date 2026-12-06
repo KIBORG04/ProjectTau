@@ -112,82 +112,181 @@ type ServerOverview struct {
 	EscapeRate       float64     `json:"escape_rate"`
 	LongestRound     RecordRound `json:"longest_round"`
 	PeakCrewRound    RecordRound `json:"peak_crew_round"`
+	HasPrevYear      bool        `json:"has_prev_year"`
+	PrevYear         int         `json:"prev_year"`
+	PrevYearRounds   int         `json:"prev_year_rounds"`
+	RoundsDeltaPct   float64     `json:"rounds_delta_pct"`
+	PrevYearAvgCrew  int         `json:"prev_year_avg_crew"`
+	AvgCrewDeltaPct  float64     `json:"avg_crew_delta_pct"`
+	UniqueCharacters int         `json:"unique_characters"`
+	UniqueAntagCkeys int         `json:"unique_antag_ckeys"`
 }
 
 // ServerChaosEconomy holds station-wide destruction & production stats.
 type ServerChaosEconomy struct {
-	NukedCount       int   `json:"nuked_count"`
-	NarsieCount      int   `json:"narsie_count"`
-	TotalDeaths      int   `json:"total_deaths"`
-	SuicidesCount    int   `json:"suicides_count"`
-	ExplosionsCount  int   `json:"explosions_count"`
-	EMPsCount        int   `json:"emps_count"`
-	OreMined         int64 `json:"ore_mined"`
-	StuffShipped     int64 `json:"stuff_shipped"`
-	StuffHarvested   int64 `json:"stuff_harvested"`
-	ResearchDone     int64 `json:"research_done"`
-	FoodEaten        int64 `json:"food_eaten"`
-	MealsCooked      int64 `json:"meals_cooked"`
-	MessCleaned      int64 `json:"mess_cleaned"`
-	PowerLossEvents  int64 `json:"power_loss_events"`
-	EventsEndured    int64 `json:"events_endured"`
-	ClownAbuse       int64 `json:"clown_abuse"`
-	MedalsAwarded    int   `json:"medals_awarded"`
-	AchievementsGot  int   `json:"achievements_got"`
+	NukedCount         int         `json:"nuked_count"`
+	NarsieCount        int         `json:"narsie_count"`
+	TotalDeaths        int         `json:"total_deaths"`
+	SuicidesCount      int         `json:"suicides_count"`
+	ExplosionsCount    int         `json:"explosions_count"`
+	BigExplosionsCount int         `json:"big_explosions_count"`
+	EMPsCount          int         `json:"emps_count"`
+	OreMined           int64       `json:"ore_mined"`
+	StuffShipped       int64       `json:"stuff_shipped"`
+	StuffHarvested     int64       `json:"stuff_harvested"`
+	ResearchDone       int64       `json:"research_done"`
+	FoodEaten          int64       `json:"food_eaten"`
+	MealsCooked        int64       `json:"meals_cooked"`
+	MessCleaned        int64       `json:"mess_cleaned"`
+	PowerLossEvents    int64       `json:"power_loss_events"`
+	EventsEndured      int64       `json:"events_endured"`
+	ClownAbuse         int64       `json:"clown_abuse"`
+	MedalsAwarded      int         `json:"medals_awarded"`
+	AchievementsGot    int         `json:"achievements_got"`
+	AnomaliesDestroyed int64       `json:"anomalies_destroyed"`
+	OpsKilled          int64       `json:"ops_killed"`
+	DeadCommand        int64       `json:"dead_command"`
+	RoundsWithCaptain  int         `json:"rounds_with_captain"`
+	CaptainlessPct     float64     `json:"captainless_pct"`
+	FaxesSent          int         `json:"faxes_sent"`
+	FaxesAnswered      int         `json:"faxes_answered"`
+	StationAnnounces   int         `json:"station_announces"`
+	UniqueCommits      int         `json:"unique_commits"`
+	UniqueTestMerges   int         `json:"unique_test_merges"`
+	BloodiestRound     RecordRound `json:"bloodiest_round"`
+	BiggestExplosion   RecordRound `json:"biggest_explosion"`
 }
 
-// ServerHeatmap holds Box Station Z=2 death and explosion points.
+// MapHeatLayer holds Z=2 death, explosion, and EMP points for a single station map.
+type MapHeatLayer struct {
+	MapKey          string      `json:"map_key"`
+	Title           string      `json:"title"`
+	ImageURL        string      `json:"image_url"`
+	TotalDeaths     int         `json:"total_deaths"`
+	TotalExplodes   int         `json:"total_explodes"`
+	TotalEMPs       int         `json:"total_emps"`
+	DeadliestTile   HeatPoint   `json:"deadliest_tile"`
+	DeathPoints     []HeatPoint `json:"death_points"`
+	ExplosionPoints []HeatPoint `json:"explosion_points"`
+	EMPPoints       []HeatPoint `json:"emp_points"`
+}
+
+// ServerHeatmap holds station Z=2 death, explosion, and EMP points across supported maps.
 type ServerHeatmap struct {
-	MapName           string      `json:"map_name"`
-	TotalBoxDeaths    int         `json:"total_box_deaths"`
-	TotalBoxExplodes  int         `json:"total_box_explodes"`
-	DeadliestTile     HeatPoint   `json:"deadliest_tile"`
-	DeathPoints       []HeatPoint `json:"death_points"`
-	ExplosionPoints   []HeatPoint `json:"explosion_points"`
+	MapName          string         `json:"map_name"`
+	TotalBoxDeaths   int            `json:"total_box_deaths"`
+	TotalBoxExplodes int            `json:"total_box_explodes"`
+	TotalBoxEMPs     int            `json:"total_box_emps"`
+	DeadliestTile    HeatPoint      `json:"deadliest_tile"`
+	DeathPoints      []HeatPoint    `json:"death_points"`
+	ExplosionPoints  []HeatPoint    `json:"explosion_points"`
+	EMPPoints        []HeatPoint    `json:"emp_points"`
+	Maps             []MapHeatLayer `json:"maps"`
+}
+
+// StealTargetStat tracks popularity and success rate of Syndicate steal objectives.
+type StealTargetStat struct {
+	Name        string  `json:"name"`
+	Attempts    int     `json:"attempts"`
+	Successes   int     `json:"successes"`
+	SuccessRate float64 `json:"success_rate"`
 }
 
 // ServerAntagMeta aggregates antagonists performance and purchases.
 type ServerAntagMeta struct {
-	TotalAntagRounds  int            `json:"total_antag_rounds"`
-	TeamFactions      []AntagStat    `json:"team_factions"`
-	SoloRoles         []AntagStat    `json:"solo_roles"`
-	TopUplinkItems    []PurchaseStat `json:"top_uplink_items"`
-	TopLingPowers     []PurchaseStat `json:"top_ling_powers"`
-	TopWizardSpells   []PurchaseStat `json:"top_wizard_spells"`
-	Cult              CultSummary    `json:"cult"`
+	TotalAntagRounds int               `json:"total_antag_rounds"`
+	TeamFactions     []AntagStat       `json:"team_factions"`
+	SoloRoles        []AntagStat       `json:"solo_roles"`
+	TopUplinkItems   []PurchaseStat    `json:"top_uplink_items"`
+	TopLingPowers    []PurchaseStat    `json:"top_ling_powers"`
+	TopWizardSpells  []PurchaseStat    `json:"top_wizard_spells"`
+	Cult             CultSummary       `json:"cult"`
+	TopStealTargets  []StealTargetStat `json:"top_steal_targets"`
+	IanMeatCount     int               `json:"ian_meat_count"`
+}
+
+// CustomPollItem represents a notable admin/custom end-round vote.
+type CustomPollItem struct {
+	RoundID     int32  `json:"round_id"`
+	Date        string `json:"date"`
+	Question    string `json:"question"`
+	Winner      string `json:"winner"`
+	TotalVoters int    `json:"total_voters"`
+}
+
+// RatingStat holds the average score for a feedback rating category.
+type RatingStat struct {
+	Key    string  `json:"key"`
+	Name   string  `json:"name"`
+	Avg    float64 `json:"avg"`
+	Rounds int     `json:"rounds"`
+}
+
+// ModeRatingStat holds average generic_rating for a game mode.
+type ModeRatingStat struct {
+	Mode   string  `json:"mode"`
+	Avg    float64 `json:"avg"`
+	Rounds int     `json:"rounds"`
+}
+
+// ServerDemocracyRatings aggregates end-round votes, custom polls, and player ratings.
+type ServerDemocracyRatings struct {
+	TransferTotal       int              `json:"transfer_total"`
+	TransferEnd         int              `json:"transfer_end"`
+	TransferContinue    int              `json:"transfer_continue"`
+	TransferContinuePct float64          `json:"transfer_continue_pct"`
+	ModeVotes           []NameCount      `json:"mode_votes"`
+	CustomPolls         []CustomPollItem `json:"custom_polls"`
+	Ratings             []RatingStat     `json:"ratings"`
+	BestRatedModes      []ModeRatingStat `json:"best_rated_modes"`
+	WorstRatedModes     []ModeRatingStat `json:"worst_rated_modes"`
+	TopRatedRounds      []RecordRound    `json:"top_rated_rounds"`
+}
+
+// JobDangerStat tracks death rate per station role.
+type JobDangerStat struct {
+	Job        string  `json:"job"`
+	Department string  `json:"department"`
+	Shifts     int     `json:"shifts"`
+	Deaths     int     `json:"deaths"`
+	DeathRate  float64 `json:"death_rate"`
 }
 
 // ServerHallOfFame aggregates leaderboards, records, and memorable moments.
 type ServerHallOfFame struct {
-	TopWorkaholics  []NameCount         `json:"top_workaholics"`
-	TopVictims      []NameCount         `json:"top_victims"`
-	TopKillers      []NameCount         `json:"top_killers"`
-	BestWinrateCkey []AntagStat         `json:"best_winrate_ckeys"`
-	MostActiveAntag []AntagStat         `json:"most_active_antags"`
-	RichestShift    RecordRound         `json:"richest_shift"`
-	MostDamaged     RecordRound         `json:"most_damaged"`
-	Species         []NameCount         `json:"species"`
-	Departments     []NameCount         `json:"departments"`
-	Medals          []MedalShowcaseItem `json:"medals"`
-	Achievements    []MedalShowcaseItem `json:"achievements"`
-	LastPhrases     []QuoteItem         `json:"last_phrases"`
+	TopWorkaholics   []NameCount         `json:"top_workaholics"`
+	TopVictims       []NameCount         `json:"top_victims"`
+	TopKillers       []NameCount         `json:"top_killers"`
+	BestWinrateCkey  []AntagStat         `json:"best_winrate_ckeys"`
+	MostActiveAntag  []AntagStat         `json:"most_active_antags"`
+	RichestShift     RecordRound         `json:"richest_shift"`
+	MostDamaged      RecordRound         `json:"most_damaged"`
+	Species          []NameCount         `json:"species"`
+	Departments      []NameCount         `json:"departments"`
+	Medals           []MedalShowcaseItem `json:"medals"`
+	Achievements     []MedalShowcaseItem `json:"achievements"`
+	LastPhrases      []QuoteItem         `json:"last_phrases"`
+	CentcommVerdicts []NameCount         `json:"centcomm_verdicts"`
+	TopCaptains      []NameCount         `json:"top_captains"`
+	DeadliestJobs    []JobDangerStat     `json:"deadliest_jobs"`
 }
 
 // ServerWrappedResponse is the complete payload for the server year-in-review.
 type ServerWrappedResponse struct {
-	Year            int                `json:"year"`
-	GeneratedAt     string             `json:"generated_at"`
-	Overview        ServerOverview     `json:"overview"`
-	MonthlyActivity []MonthlyStat      `json:"monthly_activity"`
-	HourlyActivity  []HourlyStat       `json:"hourly_activity"`
-	Servers         []NameCount        `json:"servers"`
-	TopMaps         []NameCount        `json:"top_maps"`
-	TopModes        []NameCount        `json:"top_modes"`
-	Chronicles      []ChronicleItem    `json:"chronicles"`
-	ChaosEconomy    ServerChaosEconomy `json:"chaos_and_economy"`
-	Heatmap         ServerHeatmap      `json:"heatmap"`
-	AntagMeta       ServerAntagMeta    `json:"antag_meta"`
-	HallOfFame      ServerHallOfFame   `json:"hall_of_fame"`
+	Year            int                    `json:"year"`
+	GeneratedAt     string                 `json:"generated_at"`
+	Overview        ServerOverview         `json:"overview"`
+	MonthlyActivity []MonthlyStat          `json:"monthly_activity"`
+	HourlyActivity  []HourlyStat           `json:"hourly_activity"`
+	Servers         []NameCount            `json:"servers"`
+	TopMaps         []NameCount            `json:"top_maps"`
+	TopModes        []NameCount            `json:"top_modes"`
+	Chronicles      []ChronicleItem        `json:"chronicles"`
+	ChaosEconomy    ServerChaosEconomy     `json:"chaos_and_economy"`
+	Heatmap         ServerHeatmap          `json:"heatmap"`
+	AntagMeta       ServerAntagMeta        `json:"antag_meta"`
+	Democracy       ServerDemocracyRatings `json:"democracy"`
+	HallOfFame      ServerHallOfFame       `json:"hall_of_fame"`
 }
 
 // DiscoveredCharacter describes a character linked to a ckey.
@@ -215,6 +314,35 @@ type CharacterSearchItem struct {
 	Name    string `json:"name"`
 	Shifts  int    `json:"shifts"`
 	TopRole string `json:"top_role"`
+}
+
+// OmniboxCkeyItem represents a ckey match in the unified search omnibox.
+type OmniboxCkeyItem struct {
+	Ckey        string `json:"ckey"`
+	AntagRounds int    `json:"antag_rounds"`
+	MMR         int32  `json:"mmr"`
+}
+
+// OmniboxResponse returns both ckey and crew character matches for a single search query.
+type OmniboxResponse struct {
+	Ckeys      []OmniboxCkeyItem     `json:"ckeys"`
+	Characters []CharacterSearchItem `json:"characters"`
+}
+
+// CharacterBio holds descriptive character metadata for the player's main persona.
+type CharacterBio struct {
+	Name          string `json:"name"`
+	Species       string `json:"species"`
+	Gender        string `json:"gender"`
+	Age           int    `json:"age"`
+	FlavorPreview string `json:"flavor_preview"`
+}
+
+// PercentileBadge highlights how a player ranks against peers in the same year.
+type PercentileBadge struct {
+	Label  string `json:"label"`
+	TopPct int    `json:"top_pct"`
+	Icon   string `json:"icon"`
 }
 
 // PlayerArchetype is the fun SS13 title assigned to the player for the year.
@@ -254,6 +382,8 @@ type PlayerCrewDossier struct {
 	FavoriteSpecies  string              `json:"favorite_species"`
 	SurvivalRate     float64             `json:"survival_rate"`
 	AnnouncesCount   int                 `json:"announces_count"`
+	FaxesCount       int                 `json:"faxes_count"`
+	AnnounceSamples  []QuoteItem         `json:"announce_samples"`
 	RichestCount     int                 `json:"richest_count"`
 	BestCash         float64             `json:"best_cash"`
 	MostDamagedCount int                 `json:"most_damaged_count"`
@@ -262,6 +392,8 @@ type PlayerCrewDossier struct {
 	Departments      []NameCount         `json:"departments"`
 	LeaveProfile     LeaveProfile        `json:"leave_profile"`
 	Monthly          []PlayerMonthlyStat `json:"monthly"`
+	CombatBuddies    []NameCount         `json:"combat_buddies"`
+	FavoriteBio      CharacterBio        `json:"favorite_bio"`
 }
 
 // DamageBreakdown represents cumulative damage across 6 SS13 damage types.
@@ -276,14 +408,21 @@ type DamageBreakdown struct {
 
 // PlayerDeathDossier holds personal death & Nemesis stats.
 type PlayerDeathDossier struct {
-	TotalDeaths    int             `json:"total_deaths"`
-	RoundsDied     int             `json:"rounds_died"`
-	Suicides       int             `json:"suicides"`
-	MainCause      string          `json:"main_cause"`
-	Damage         DamageBreakdown `json:"damage"`
-	TopNemesis     []NameCount     `json:"top_nemesis"`
-	DeathPoints    []HeatPoint     `json:"death_points"`
-	LastPhrases    []QuoteItem     `json:"last_phrases"`
+	TotalDeaths   int             `json:"total_deaths"`
+	RoundsDied    int             `json:"rounds_died"`
+	Suicides      int             `json:"suicides"`
+	SelfKills     int             `json:"self_kills"`
+	KillsTotal    int             `json:"kills_total"`
+	MainCause     string          `json:"main_cause"`
+	Damage        DamageBreakdown `json:"damage"`
+	TopNemesis    []NameCount     `json:"top_nemesis"`
+	TopVictims    []NameCount     `json:"top_victims"`
+	AvgDeathMin   int             `json:"avg_death_min"`
+	FastestDeath  RecordRound     `json:"fastest_death"`
+	DeathMapTitle string          `json:"death_map_title"`
+	DeathMapImage string          `json:"death_map_image"`
+	DeathPoints   []HeatPoint     `json:"death_points"`
+	LastPhrases   []QuoteItem     `json:"last_phrases"`
 }
 
 // PlayerTargetedDossier tracks how often antagonists targeted the player's characters.
@@ -318,10 +457,12 @@ type PlayerWrappedResponse struct {
 	Year         int                   `json:"year"`
 	Ckey         string                `json:"ckey"`
 	MMR          int32                 `json:"mmr"`
+	CrawlerHours int                   `json:"crawler_hours"`
 	Characters   []string              `json:"characters"`
 	HasCrewData  bool                  `json:"has_crew_data"`
 	HasAntagData bool                  `json:"has_antag_data"`
 	Archetype    PlayerArchetype       `json:"archetype"`
+	Percentiles  []PercentileBadge     `json:"percentiles"`
 	Crew         PlayerCrewDossier     `json:"crew"`
 	Deaths       PlayerDeathDossier    `json:"deaths"`
 	Targeted     PlayerTargetedDossier `json:"targeted"`

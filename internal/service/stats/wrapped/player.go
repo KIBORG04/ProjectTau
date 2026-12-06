@@ -4,11 +4,41 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
 
 	"ssstatistics/internal/domain"
 	r "ssstatistics/internal/repository"
 	"ssstatistics/internal/service/stats"
 )
+
+const (
+	playerCacheTTL = 10 * time.Minute
+	playerCacheMax = 500
+)
+
+type cachedPlayerWrapped struct {
+	data      *PlayerWrappedResponse
+	expiresAt time.Time
+}
+
+var (
+	playerCacheMu sync.RWMutex
+	playerCache   = make(map[string]cachedPlayerWrapped)
+)
+
+func buildPlayerCacheKey(year int, rawCkey string, explicitChars []string) string {
+	normChars := make([]string, 0, len(explicitChars))
+	for _, ch := range explicitChars {
+		k := CanonicalKey(ch)
+		if k != "" {
+			normChars = append(normChars, k)
+		}
+	}
+	sort.Strings(normChars)
+	return fmt.Sprintf("%d|%s|%s", year, NormalizeCkey(rawCkey), strings.Join(normChars, "|"))
+}
 
 var offStationAntagRoles = []string{
 	"Abductor Scientist",
@@ -29,7 +59,7 @@ var offStationAntagRoles = []string{
 // SearchCharactersInYear searches manifest_entries in a given year for peaceful character lookup.
 func SearchCharactersInYear(year int, query string) ([]CharacterSearchItem, error) {
 	q := strings.TrimSpace(query)
-	if len(q) < 2 {
+	if utf8.RuneCountInString(q) < 2 {
 		return []CharacterSearchItem{}, nil
 	}
 
@@ -49,34 +79,101 @@ func SearchCharactersInYear(year int, query string) ([]CharacterSearchItem, erro
 		JOIN roots r ON r.round_id = m.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND m.name <> ''
+		  AND m.assigned_role <> 'MODE'
 		  AND m.name NOT LIKE 'maintenance drone%'
 		  AND m.name NOT LIKE 'syndicate drone%'
 		  AND (lower(m.name) LIKE ? OR similarity(lower(m.name), lower(?)) > 0.3)
 		GROUP BY m.name
 		ORDER BY (CASE WHEN lower(m.name) = lower(?) THEN 0 WHEN lower(m.name) LIKE ? THEN 1 ELSE 2 END),
 		         shifts DESC
-		LIMIT 12;
+		LIMIT 16;
 	`, dateFrom, dateTo, likePattern, q, q, strings.ToLower(q)+"%").Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 
-	out := make([]CharacterSearchItem, 0, len(rows))
-	seen := make(map[string]struct{})
+	out := make([]CharacterSearchItem, 0, 8)
+	byKey := make(map[string]int)
 	for _, row := range rows {
 		clean := CleanText(row.Name)
-		key := strings.ToLower(clean)
-		if _, ok := seen[key]; ok {
+		if isStationMobOrJunk(clean) {
 			continue
 		}
-		seen[key] = struct{}{}
+		key := CanonicalKey(clean)
+		if idx, ok := byKey[key]; ok {
+			out[idx].Shifts += row.Shifts
+			continue
+		}
+		byKey[key] = len(out)
 		out = append(out, CharacterSearchItem{
 			Name:    clean,
 			Shifts:  row.Shifts,
 			TopRole: row.TopRole,
 		})
+		if len(out) >= 8 {
+			break
+		}
 	}
 	return out, nil
+}
+
+// SearchOmnibox searches both ckeys and crew characters in parallel for unified search autocomplete.
+func SearchOmnibox(year int, query string) (*OmniboxResponse, error) {
+	q := strings.TrimSpace(query)
+	resp := &OmniboxResponse{
+		Ckeys:      []OmniboxCkeyItem{},
+		Characters: []CharacterSearchItem{},
+	}
+	if utf8.RuneCountInString(q) < 2 {
+		return resp, nil
+	}
+
+	chars, err := SearchCharactersInYear(year, q)
+	if err != nil {
+		return nil, err
+	}
+	resp.Characters = chars
+
+	// Ckeys contain only lowercase ASCII letters/digits without spaces
+	if !strings.Contains(q, " ") {
+		ck := NormalizeCkey(q)
+		if len(ck) >= 2 {
+			dateFrom, dateTo, _ := YearDateRange(year)
+			prefix := ck + "%"
+			var ckeys []OmniboxCkeyItem
+			r.Database.Raw(`
+				WITH matched AS (
+					SELECT DISTINCT ckey FROM (
+						SELECT ckey FROM players WHERE ckey LIKE ? OR similarity(ckey, ?) > 0.35
+						UNION
+						SELECT mind_ckey AS ckey FROM roles WHERE mind_ckey <> '' AND (mind_ckey LIKE ? OR similarity(mind_ckey, ?) > 0.35)
+					) u
+				),
+				antag_yr AS (
+					SELECT rl.mind_ckey AS ckey, COUNT(DISTINCT f.root_id)::int AS cnt
+					FROM roles rl
+					JOIN factions f ON f.id = rl.owner_id
+					JOIN roots r ON r.round_id = f.root_id
+					WHERE r.date BETWEEN ? AND ?
+					  AND rl.mind_ckey IN (SELECT ckey FROM matched)
+					GROUP BY rl.mind_ckey
+				)
+				SELECT m.ckey,
+				       COALESCE(a.cnt, 0)::int AS antag_rounds,
+				       COALESCE(p.mmr, 0)::int AS mmr
+				FROM matched m
+				LEFT JOIN antag_yr a ON a.ckey = m.ckey
+				LEFT JOIN players p ON p.ckey = m.ckey
+				ORDER BY (CASE WHEN m.ckey = ? THEN 0 WHEN m.ckey LIKE ? THEN 1 ELSE 2 END),
+				         antag_rounds DESC, mmr DESC
+				LIMIT 6;
+			`, prefix, ck, prefix, ck, dateFrom, dateTo, ck, prefix).Scan(&ckeys)
+			if ckeys != nil {
+				resp.Ckeys = ckeys
+			}
+		}
+	}
+	return resp, nil
 }
 
 // DiscoverPlayerCharacters resolves a ckey and discovers all likely station characters linked to it.
@@ -254,7 +351,7 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 		TotalShifts  int
 	}
 	r.Database.Raw(`
-		SELECT replace(lower(m.name), '&#39;', '''') AS low_name,
+		SELECT replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"') AS low_name,
 		       COUNT(DISTINCT CASE WHEN r.date BETWEEN ? AND ? THEN m.root_id END)::int AS shifts_in_year,
 		       COUNT(DISTINCT m.root_id)::int AS total_shifts
 		FROM manifest_entries m
@@ -307,19 +404,34 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 
 // GetPlayerWrapped compiles personal year-in-review statistics for a ckey and/or explicit character list.
 func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*PlayerWrappedResponse, error) {
+	cacheKey := buildPlayerCacheKey(year, rawCkey, explicitChars)
+	now := time.Now()
+	playerCacheMu.RLock()
+	if entry, ok := playerCache[cacheKey]; ok && now.Before(entry.expiresAt) {
+		playerCacheMu.RUnlock()
+		return entry.data, nil
+	}
+	playerCacheMu.RUnlock()
+
 	dateFrom, dateTo, _ := YearDateRange(year)
 	resp := &PlayerWrappedResponse{
-		Year:       year,
-		Characters: []string{},
+		Year:        year,
+		Characters:  []string{},
+		Percentiles: []PercentileBadge{},
 		Crew: PlayerCrewDossier{
-			TopJobs:     []NameCount{},
-			Departments: []NameCount{},
-			Monthly:     make([]PlayerMonthlyStat, 0, 12),
+			TopJobs:         []NameCount{},
+			Departments:     []NameCount{},
+			Monthly:         make([]PlayerMonthlyStat, 0, 12),
+			CombatBuddies:   []NameCount{},
+			AnnounceSamples: []QuoteItem{},
 		},
 		Deaths: PlayerDeathDossier{
-			TopNemesis:  []NameCount{},
-			DeathPoints: []HeatPoint{},
-			LastPhrases: []QuoteItem{},
+			TopNemesis:    []NameCount{},
+			TopVictims:    []NameCount{},
+			DeathPoints:   []HeatPoint{},
+			LastPhrases:   []QuoteItem{},
+			DeathMapTitle: "Box Station",
+			DeathMapImage: "/web/static/images/nanomap_exodus_1.png",
 		},
 		Targeted: PlayerTargetedDossier{
 			ObjectiveTypes: []NameCount{},
@@ -393,6 +505,13 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 
 	if resp.Ckey != "" {
 		fillPlayerAntag(resp, dateFrom, dateTo, monthlyAntag)
+		var crawlerMins int
+		r.Database.Raw(`
+			SELECT COALESCE(SUM(minutes), 0)::int
+			FROM crawler_stats
+			WHERE player_id = ? AND server_name ILIKE 'Tau Ceti%';
+		`, resp.Ckey).Scan(&crawlerMins)
+		resp.CrawlerHours = crawlerMins / 60
 	}
 
 	for m := 1; m <= 12; m++ {
@@ -404,7 +523,26 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		})
 	}
 
+	fillPlayerPercentiles(year, resp)
 	resp.Archetype = computeArchetype(resp)
+
+	playerCacheMu.Lock()
+	if len(playerCache) >= playerCacheMax {
+		for k, v := range playerCache {
+			if now.After(v.expiresAt) {
+				delete(playerCache, k)
+			}
+		}
+		if len(playerCache) >= playerCacheMax {
+			playerCache = make(map[string]cachedPlayerWrapped)
+		}
+	}
+	playerCache[cacheKey] = cachedPlayerWrapped{
+		data:      resp,
+		expiresAt: now.Add(playerCacheTTL),
+	}
+	playerCacheMu.Unlock()
+
 	return resp, nil
 }
 
@@ -413,7 +551,7 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		TotalShifts int
 		ActiveDays  int
 	}
-	stationRolesWithAssistant := append(append([]string{}, stats.StationPositions...), "Assistant")
+	crewPos := CrewPositions()
 	r.Database.Raw(`
 		SELECT COUNT(DISTINCT m.root_id)::int AS total_shifts,
 		       COUNT(DISTINCT r.date)::int AS active_days
@@ -422,7 +560,7 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		WHERE r.date BETWEEN ? AND ?
 		  AND lower(m.name) IN ?
 		  AND m.assigned_role IN ?;
-	`, dateFrom, dateTo, variants, stationRolesWithAssistant).Scan(&summary)
+	`, dateFrom, dateTo, variants, crewPos).Scan(&summary)
 
 	if summary.TotalShifts == 0 {
 		r.Database.Raw(`
@@ -431,7 +569,8 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
-			  AND lower(m.name) IN ?;
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role <> 'MODE';
 		`, dateFrom, dateTo, variants).Scan(&summary)
 	}
 
@@ -459,17 +598,18 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		monthlyCrew[mr.Month] = mr.Count
 	}
 
-	// Top jobs & departments
+	// Top jobs & departments (exclude synthetic MODE role)
 	var jobRows []NameCount
 	r.Database.Raw(`
 		SELECT assigned_role AS name, COUNT(*)::int AS count
 		FROM (
-			SELECT DISTINCT ON (m.root_id, lower(m.name)) m.assigned_role
+			SELECT DISTINCT ON (m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"')) m.assigned_role
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND lower(m.name) IN ?
 			  AND m.assigned_role <> ''
+			  AND m.assigned_role <> 'MODE'
 		) t
 		GROUP BY assigned_role
 		ORDER BY count DESC;
@@ -575,14 +715,129 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		lp.StayedUntilEnd = resp.Crew.TotalShifts - lp.TotalLeaves
 	}
 
-	// Announcements authored
+	// Announcements & faxes authored
+	var commCounts struct {
+		Announces int
+		Faxes     int
+	}
 	r.Database.Raw(`
-		SELECT COUNT(*)::int
+		SELECT COUNT(*) FILTER (WHERE c.type = 'station')::int AS announces,
+		       COUNT(*) FILTER (WHERE c.type = 'fax-station')::int AS faxes
 		FROM communication_logs c
 		JOIN roots r ON r.round_id = c.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND lower(c.author) IN ?;
-	`, dateFrom, dateTo, variants).Scan(&resp.Crew.AnnouncesCount)
+	`, dateFrom, dateTo, variants).Scan(&commCounts)
+	resp.Crew.AnnouncesCount = commCounts.Announces
+	resp.Crew.FaxesCount = commCounts.Faxes
+
+	var commSamples []struct {
+		RoundID int32
+		Date    string
+		Author  string
+		Title   string
+		Content string
+		Type    string
+	}
+	r.Database.Raw(`
+		SELECT c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
+		FROM communication_logs c
+		JOIN roots r ON r.round_id = c.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND lower(c.author) IN ?
+		  AND c.content <> ''
+		ORDER BY char_length(c.content) DESC, c.root_id DESC
+		LIMIT 4;
+	`, dateFrom, dateTo, variants).Scan(&commSamples)
+	for _, cs := range commSamples {
+		resp.Crew.AnnounceSamples = append(resp.Crew.AnnounceSamples, QuoteItem{
+			RoundID:   cs.RoundID,
+			Date:      trimDate(cs.Date),
+			Author:    CleanText(cs.Author),
+			Role:      CleanText(cs.Title),
+			Text:      TruncateRunes(CleanText(cs.Content), 180),
+			ExtraInfo: cs.Type,
+		})
+	}
+
+	// Combat Buddies (co-occurring crewmates across rounds)
+	var buddyRows []NameCount
+	r.Database.Raw(`
+		WITH my_rounds AS (
+			SELECT DISTINCT m.root_id
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+		)
+		SELECT m.name, COUNT(DISTINCT m.root_id)::int AS count
+		FROM manifest_entries m
+		JOIN my_rounds mr ON mr.root_id = m.root_id
+		WHERE lower(m.name) NOT IN ?
+		  AND m.name <> ''
+		  AND m.assigned_role <> 'MODE'
+		  AND m.name NOT LIKE 'maintenance drone%'
+		  AND m.name NOT LIKE 'syndicate drone%'
+		GROUP BY m.name
+		ORDER BY count DESC
+		LIMIT 30;
+	`, dateFrom, dateTo, variants, variants).Scan(&buddyRows)
+	resp.Crew.CombatBuddies = mergeCanonicalNameCounts(buddyRows, true, 6)
+
+	// Favorite Bio (species, gender, age in year + flavor across all history due to CleanDuplicatedFlavors)
+	var topChar struct {
+		Name string
+	}
+	r.Database.Raw(`
+		SELECT m.name
+		FROM manifest_entries m
+		JOIN roots r ON r.round_id = m.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND lower(m.name) IN ?
+		GROUP BY m.name
+		ORDER BY COUNT(DISTINCT m.root_id) DESC
+		LIMIT 1;
+	`, dateFrom, dateTo, variants).Scan(&topChar)
+
+	bioName := CleanText(topChar.Name)
+	if bioName == "" && len(resp.Characters) > 0 {
+		bioName = resp.Characters[0]
+	}
+	if bioName != "" {
+		bioVariants := BuildNameVariants([]string{bioName})
+		var bioAgg struct {
+			Species string
+			Gender  string
+			Age     int
+		}
+		r.Database.Raw(`
+			SELECT
+				(SELECT COALESCE(NULLIF(m.species, ''), 'Human') FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS species,
+				(SELECT m.gender FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.gender <> '' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS gender,
+				(SELECT m.age::int FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.age > 0 GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS age;
+		`, dateFrom, dateTo, bioVariants, dateFrom, dateTo, bioVariants, dateFrom, dateTo, bioVariants).Scan(&bioAgg)
+
+		var flavorRow struct {
+			Flavor string
+		}
+		r.Database.Raw(`
+			SELECT m.flavor
+			FROM manifest_entries m
+			WHERE lower(m.name) IN ?
+			  AND m.flavor IS NOT NULL
+			  AND char_length(m.flavor) > 5
+			ORDER BY m.root_id DESC
+			LIMIT 1;
+		`, bioVariants).Scan(&flavorRow)
+
+		resp.Crew.FavoriteBio = CharacterBio{
+			Name:          bioName,
+			Species:       bioAgg.Species,
+			Gender:        bioAgg.Gender,
+			Age:           bioAgg.Age,
+			FlavorPreview: TruncateRunes(CleanText(flavorRow.Flavor), 220),
+		}
+	}
 
 	// Richest & Most damaged hits in year (match by ckey OR character name)
 	var scoreAwards struct {
@@ -720,10 +975,11 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		monthlyDeaths[mr.Month] = mr.Count
 	}
 
-	// Top Nemesis (who killed this player most often)
+	// Top Nemesis (who killed this player most often, excluding self-kills)
+	var nemesisRows []NameCount
 	r.Database.Raw(`
 		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, lower(d.mind_name), d.time_of_death)
+			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
 				d.last_attacker_name
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
@@ -731,38 +987,157 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			  AND lower(d.mind_name) IN ?
 			  AND d.last_attacker_name <> ''
 			  AND lower(d.last_attacker_name) <> 'unknown'
+			  AND lower(d.last_attacker_name) NOT IN ?
+			  AND replace(replace(lower(d.last_attacker_name), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"')
 		)
 		SELECT last_attacker_name AS name, COUNT(*)::int AS count
 		FROM dedup_deaths
 		GROUP BY last_attacker_name
 		ORDER BY count DESC
-		LIMIT 5;
-	`, dateFrom, dateTo, variants).Scan(&resp.Deaths.TopNemesis)
-	for i := range resp.Deaths.TopNemesis {
-		resp.Deaths.TopNemesis[i].Name = CleanText(resp.Deaths.TopNemesis[i].Name)
+		LIMIT 15;
+	`, dateFrom, dateTo, variants, variants).Scan(&nemesisRows)
+	resp.Deaths.TopNemesis = mergeCanonicalNameCounts(nemesisRows, false, 5)
+
+	// Kills made BY this player & Self-kills
+	var killVictimRows []struct {
+		MindName string
+	}
+	r.Database.Raw(`
+		SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+			d.mind_name
+		FROM deaths d
+		JOIN roots r ON r.round_id = d.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND lower(d.last_attacker_name) IN ?;
+	`, dateFrom, dateTo, variants).Scan(&killVictimRows)
+
+	selfSet := make(map[string]struct{}, len(resp.Characters))
+	for _, ch := range resp.Characters {
+		selfSet[CanonicalKey(ch)] = struct{}{}
+	}
+	victimCounts := make(map[string]int)
+	for _, kv := range killVictimRows {
+		ck := CanonicalKey(kv.MindName)
+		if _, isSelf := selfSet[ck]; isSelf {
+			resp.Deaths.SelfKills++
+			continue
+		}
+		resp.Deaths.KillsTotal++
+		if ck != "" && ck != "unknown" {
+			victimCounts[CleanText(kv.MindName)]++
+		}
+	}
+	vSlice := make([]NameCount, 0, len(victimCounts))
+	for name, cnt := range victimCounts {
+		vSlice = append(vSlice, NameCount{Name: name, Count: cnt})
+	}
+	resp.Deaths.TopVictims = mergeCanonicalNameCounts(vSlice, false, 5)
+
+	// Average death minute & fastest death
+	var deathTimes []struct {
+		RoundID     int32
+		Date        string
+		Map         string
+		Mode        string
+		TimeOfDeath string
+	}
+	r.Database.Raw(`
+		SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+			d.root_id AS round_id, r.date::text AS date, r.map, r.mode, d.time_of_death
+		FROM deaths d
+		JOIN roots r ON r.round_id = d.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND lower(d.mind_name) IN ?
+		  AND d.time_of_death <> '';
+	`, dateFrom, dateTo, variants).Scan(&deathTimes)
+
+	sumDeathMin := 0
+	cntDeathMin := 0
+	fastestMin := 999999
+	for _, dt := range deathTimes {
+		mins, ok := ParseShiftMinute(dt.TimeOfDeath)
+		if !ok || mins < 1 {
+			continue
+		}
+		sumDeathMin += mins
+		cntDeathMin++
+		if mins < fastestMin {
+			fastestMin = mins
+			resp.Deaths.FastestDeath = RecordRound{
+				RoundID: dt.RoundID,
+				Date:    trimDate(dt.Date),
+				Value:   float64(mins),
+				Label:   fmt.Sprintf("на %d-й мин.", mins),
+				SubText: fmt.Sprintf("%s · %s", NormalizeMapName(dt.Map), dt.Mode),
+			}
+		}
+	}
+	if cntDeathMin > 0 {
+		resp.Deaths.AvgDeathMin = sumDeathMin / cntDeathMin
 	}
 
-	// Box Station Z=2 death points
+	// Z=2 death points across supported maps (pick map with most deaths, default Box Station)
+	var deathMapRows []struct {
+		MapName string
+		X       int
+		Y       int
+		Count   int
+	}
 	r.Database.Raw(`
 		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, lower(d.mind_name), d.time_of_death)
-				d.death_x, d.death_y
+			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+				r.map AS map_name, d.death_x, d.death_y
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND lower(d.mind_name) IN ?
-			  AND r.map LIKE 'Box Station%'
+			  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 			  AND d.death_z = 2
 			  AND d.death_x BETWEEN 1 AND 255
 			  AND d.death_y BETWEEN 1 AND 255
 		)
-		SELECT death_x AS x, death_y AS y, COUNT(*)::int AS count
+		SELECT map_name, death_x AS x, death_y AS y, COUNT(*)::int AS count
 		FROM dedup_deaths
-		GROUP BY death_x, death_y
-		ORDER BY count DESC;
-	`, dateFrom, dateTo, variants).Scan(&resp.Deaths.DeathPoints)
+		GROUP BY map_name, death_x, death_y;
+	`, dateFrom, dateTo, variants).Scan(&deathMapRows)
 
-	// Player's own last phrases
+	type xyKey struct{ x, y int }
+	ptsByMap := make(map[string]map[xyKey]int)
+	totByMap := make(map[string]int)
+	for _, row := range deathMapRows {
+		norm := NormalizeMapName(row.MapName)
+		if _, _, img := StationMapImage(norm); img == "" {
+			continue
+		}
+		if ptsByMap[norm] == nil {
+			ptsByMap[norm] = make(map[xyKey]int)
+		}
+		ptsByMap[norm][xyKey{row.X, row.Y}] += row.Count
+		totByMap[norm] += row.Count
+	}
+	bestMap := "Box Station"
+	bestTot := totByMap["Box Station"]
+	for m, tot := range totByMap {
+		if tot > bestTot {
+			bestTot = tot
+			bestMap = m
+		}
+	}
+	_, mapTitle, mapImg := StationMapImage(bestMap)
+	resp.Deaths.DeathMapTitle = mapTitle
+	resp.Deaths.DeathMapImage = mapImg
+	if mPts := ptsByMap[bestMap]; len(mPts) > 0 {
+		pts := make([]HeatPoint, 0, len(mPts))
+		for k, cnt := range mPts {
+			pts = append(pts, HeatPoint{X: k.x, Y: k.y, Count: cnt})
+		}
+		sort.Slice(pts, func(i, j int) bool {
+			return pts[i].Count > pts[j].Count
+		})
+		resp.Deaths.DeathPoints = pts
+	}
+
+	// Player's own last phrases (spread deterministically across the year)
 	var pRows []struct {
 		RoundID      int32
 		Date         string
@@ -786,8 +1161,8 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			  AND char_length(d.last_phrase) >= 4
 			ORDER BY d.root_id DESC, lower(d.last_phrase)
 		) t
-		ORDER BY round_id DESC
-		LIMIT 8;
+		ORDER BY md5(round_id::text || last_phrase)
+		LIMIT 16;
 	`, dateFrom, dateTo, variants).Scan(&pRows)
 	for _, pr := range pRows {
 		resp.Deaths.LastPhrases = append(resp.Deaths.LastPhrases, QuoteItem{
@@ -936,8 +1311,10 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 }
 
 func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, monthlyAntag map[int]int) {
+	soloRoles := ScoredSoloRoles()
 	var roundRoles []struct {
 		RoundID     int32
+		FactionID   int32
 		Month       int
 		FactionName string
 		RoleName    string
@@ -948,12 +1325,14 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 	r.Database.Raw(`
 		SELECT DISTINCT ON (f.root_id, rl.role_name, f.faction_name)
 			f.root_id AS round_id,
+			f.id AS faction_id,
 			EXTRACT(MONTH FROM r.date)::int AS month,
 			f.faction_name,
 			rl.role_name,
-			(CASE WHEN f.faction_name IN ? THEN f.victory
+			(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
+			      WHEN f.faction_name IN ? THEN f.victory
 			      WHEN rl.role_name IN ? THEN rl.victory
-			      ELSE 1 END) AS win,
+			      ELSE rl.victory END) AS win,
 			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_scored
 		FROM roles rl
 		JOIN factions f ON f.id = rl.owner_id
@@ -961,7 +1340,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		WHERE r.date BETWEEN ? AND ?
 		  AND rl.mind_ckey = ?
 		ORDER BY f.root_id, rl.role_name, f.faction_name;
-	`, stats.TeamlRoles, stats.SoloRoles, stats.TeamlRoles, stats.SoloRoles, dateFrom, dateTo, resp.Ckey).Scan(&roundRoles)
+	`, stats.TeamlRoles, soloRoles, stats.TeamlRoles, soloRoles, dateFrom, dateTo, resp.Ckey).Scan(&roundRoles)
 
 	if len(roundRoles) == 0 {
 		return
@@ -971,6 +1350,8 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 	uniqueRounds := make(map[int32]struct{})
 	roleStats := make(map[string]*AntagStat)
 	scoredRounds := make(map[int32]int) // round_id -> win (1 or 0)
+	type rfKey struct{ roundID, factionID int32 }
+	scoredFactions := make(map[rfKey]int)
 
 	for _, rr := range roundRoles {
 		if _, seen := uniqueRounds[rr.RoundID]; !seen {
@@ -990,6 +1371,10 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 			if !exists || rr.Win > prev {
 				scoredRounds[rr.RoundID] = rr.Win
 			}
+			fk := rfKey{rr.RoundID, rr.FactionID}
+			if _, ok := scoredFactions[fk]; !ok {
+				scoredFactions[fk] = rr.Win
+			}
 		}
 	}
 
@@ -997,6 +1382,10 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 	for _, w := range scoredRounds {
 		if w == 1 {
 			resp.Antag.Wins++
+		}
+	}
+	for _, w := range scoredFactions {
+		if w == 1 {
 			resp.Antag.YearMMRDelta += 25
 		} else {
 			resp.Antag.YearMMRDelta -= 30
@@ -1080,9 +1469,10 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		FROM (
 			SELECT DISTINCT ON (f.root_id, rl.id, up.bundlename)
 				up.bundlename,
-				(CASE WHEN f.faction_name IN ? THEN f.victory
+				(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
+				      WHEN f.faction_name IN ? THEN f.victory
 				      WHEN rl.role_name IN ? THEN rl.victory
-				      ELSE 1 END) AS win,
+				      ELSE rl.victory END) AS win,
 				SUM(up.cost) OVER (PARTITION BY f.root_id, rl.id, up.bundlename) AS cost_sum
 			FROM uplink_purchases up
 			JOIN uplink_infos ui ON ui.id = up.uplink_info_id
@@ -1096,7 +1486,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		GROUP BY bundlename
 		ORDER BY count DESC
 		LIMIT 6;
-	`, stats.TeamlRoles, stats.SoloRoles, dateFrom, dateTo, resp.Ckey).Scan(&uplinkRows)
+	`, stats.TeamlRoles, soloRoles, dateFrom, dateTo, resp.Ckey).Scan(&uplinkRows)
 	for _, u := range uplinkRows {
 		resp.Antag.TopUplinkItems = append(resp.Antag.TopUplinkItems, PurchaseStat{
 			Name:      CleanText(u.Name),
@@ -1194,6 +1584,50 @@ func dominantDamageLabel(d DamageBreakdown) string {
 	return best.label
 }
 
+func fillPlayerPercentiles(year int, resp *PlayerWrappedResponse) {
+	dists := GetYearDistributions(year)
+	if dists == nil {
+		return
+	}
+	if resp.Crew.TotalShifts >= 3 && len(dists.CharShiftsAsc) > 0 {
+		pct := ComputeTopPercent(resp.Crew.TotalShifts, dists.CharShiftsAsc)
+		if pct <= 50 {
+			resp.Percentiles = append(resp.Percentiles, PercentileBadge{
+				Label:  fmt.Sprintf("Топ-%d%% по сменам за экипаж", pct),
+				TopPct: pct,
+				Icon:   "fa-id-badge",
+			})
+		}
+	}
+	if resp.Antag.AntagRounds >= 2 && len(dists.AntagRoundsAsc) > 0 {
+		pct := ComputeTopPercent(resp.Antag.AntagRounds, dists.AntagRoundsAsc)
+		if pct <= 50 {
+			resp.Percentiles = append(resp.Percentiles, PercentileBadge{
+				Label:  fmt.Sprintf("Топ-%d%% агентов по активности", pct),
+				TopPct: pct,
+				Icon:   "fa-user-secret",
+			})
+		}
+	}
+	if resp.MMR > 1000 && len(dists.PlayerMMRsAsc) > 0 {
+		pct := ComputeTopPercent(int(resp.MMR), dists.PlayerMMRsAsc)
+		if pct <= 40 {
+			resp.Percentiles = append(resp.Percentiles, PercentileBadge{
+				Label:  fmt.Sprintf("Топ-%d%% рейтинга MMR", pct),
+				TopPct: pct,
+				Icon:   "fa-ranking-star",
+			})
+		}
+	}
+	if resp.Crew.TotalShifts >= 10 && resp.Crew.SurvivalRate >= 75 {
+		resp.Percentiles = append(resp.Percentiles, PercentileBadge{
+			Label:  fmt.Sprintf("Живучесть %.0f%%", resp.Crew.SurvivalRate),
+			TopPct: 10,
+			Icon:   "fa-heart-pulse",
+		})
+	}
+}
+
 func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 	if !resp.HasCrewData && !resp.HasAntagData {
 		return PlayerArchetype{
@@ -1220,6 +1654,24 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			Description: "Агенты Синдиката получали контракт на вашу голову снова и снова — и уходили в крио с провалом.",
 			Theme:       "gold",
 			Icon:        "fa-shield-halved",
+		}
+	}
+	if resp.Deaths.KillsTotal >= 25 && resp.Deaths.KillsTotal > resp.Deaths.TotalDeaths*2 {
+		return PlayerArchetype{
+			Title:       "Ангел Смерти Станции",
+			Subtitle:    fmt.Sprintf("%d фрагов против %d собственных смертей", resp.Deaths.KillsTotal, resp.Deaths.TotalDeaths),
+			Description: "Когда вы появляетесь в раунде, коронеры заранее открывают вторую смену в морге.",
+			Theme:       "syndicate",
+			Icon:        "fa-skull",
+		}
+	}
+	if resp.Crew.AnnouncesCount+resp.Crew.FaxesCount >= 25 {
+		return PlayerArchetype{
+			Title:       "Бюрократ Центкома",
+			Subtitle:    fmt.Sprintf("%d анонсов и факсов за год", resp.Crew.AnnouncesCount+resp.Crew.FaxesCount),
+			Description: "Ни один приказ не пройдёт без вашей печати. Каждая смена звучит вашим голосом в интеркоме.",
+			Theme:       "gold",
+			Icon:        "fa-stamp",
 		}
 	}
 	if resp.Crew.TotalShifts >= 5 && float64(resp.Deaths.TotalDeaths)/float64(resp.Crew.TotalShifts) >= 1.1 {
