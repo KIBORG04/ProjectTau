@@ -32,9 +32,12 @@ func Cult() []template.JS {
 		ritesPool = append(ritesPool, cult.RitenameByCount)
 	}
 
-	// Initialize chart properties
-	ritesFields := utils.JsonFieldNames(&cultInfo[1].RitenameByCount, nil)
-	aspectsFields := utils.JsonFieldNames(&cultInfo[1].Aspects, nil)
+	if len(ritesPool) == 0 {
+		return nil
+	}
+
+	ritesFields := utils.JsonFieldNames(&ritesPool[0], nil)
+	aspectsFields := utils.JsonFieldNames(&aspectsPool[0], nil)
 
 	ritesCoords := makeAverageCoords(ritesFields, ritesPool)
 	aspectsCoords := makeAverageCoords(aspectsFields, aspectsPool)

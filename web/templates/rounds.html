@@ -100,22 +100,34 @@
 
 <script>
     $(function () {
-        $(".open-titles").on("click", function () {
-            const roundID = $(this).attr('id');
-            $.getJSON(`/api/completion_html_by?id=${roundID}`, function (data) {
-                $("#titles-block").css('display', 'block');
-                let frame = $("#titles");
-                const head = `<head><link rel="stylesheet" type="text/css" href="/web/static/styles/tauceti.css"/></head>`
-                frame.contents().find('head').html(head);
-                frame.contents().find('body').html(data.html);
-                frame.css('height', 'auto');
-                frame.css('height', frame[0].contentWindow.document.body.scrollHeight + 30 + 'px')
-            })
+        const panel = document.getElementById('titles-block');
+        const frame = document.getElementById('titles');
+
+        function fitTitles() {
+            if (panel.style.display === 'none') return;
+            frame.style.height = 'auto';
+            frame.style.height = (frame.contentDocument.body.scrollHeight + 30) + 'px';
+        }
+
+        $('.open-titles').on('click', function () {
+            $.getJSON('/api/completion_html_by', { id: this.id }, function (data) {
+                panel.style.display = 'block';
+                const doc = frame.contentDocument;
+                const stylesheet = doc.createElement('link');
+                stylesheet.rel = 'stylesheet';
+                stylesheet.href = '/web/static/styles/tauceti.css?v=20261207.2';
+                stylesheet.addEventListener('load', fitTitles);
+                doc.head.replaceChildren(stylesheet);
+                $(doc.body).html(data.html);
+                fitTitles();
+                Promise.allSettled([...doc.images].map(image => image.decode())).then(fitTitles);
+            });
         });
 
-        $("#close-titles").on("click", function () {
-            $("#titles-block").css('display', 'none');
+        $('#close-titles').on('click', function () {
+            panel.style.display = 'none';
         });
+        window.addEventListener('resize', fitTitles);
     });
 
     $("#round-search").on("submit", function (event) {

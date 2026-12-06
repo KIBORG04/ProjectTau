@@ -52,15 +52,11 @@
                             <td>{{ .Count }}</td>
                             <td>{{ .Wins }}</td>
                             <td class="d-flex">{{ .WinrateUint }}%
-                                <span id="{{ .FactionName }}"
-                                      class="statistics-faction btn btn-outline-secondary btn-sm btn-outline-secondary ms-auto"
-                                      data-bs-toggle="modal"
-                                      data-bs-target="#modalStatistics"
-                                      type="button" style="font-size: 10px;"
-                                      title="Динамика винрейтов"
-                                    >
-                                     <i class="fa-solid fa-chart-simple"></i>
-                                </span>
+                                <button type="button" class="statistics-faction btn btn-outline-secondary btn-sm ms-auto"
+                                        data-winrate="faction" data-name="{{ .FactionName }}" aria-haspopup="dialog"
+                                        aria-label="Динамика винрейта · {{ .FactionName }}">
+                                    <i class="fa-solid fa-chart-simple" aria-hidden="true"></i>
+                                </button>
                             </td>
                             <td>{{ .MembersCount }}</td>
                             <td>{{ .TotalObjectives }}</td>
@@ -95,15 +91,11 @@
                             <td>{{ .Count }}</td>
                             <td>{{ .Wins }}</td>
                             <td class="d-flex">{{ .WinrateUint }}%
-                                <span id="{{ .RoleName }}"
-                                      class="statistics-role btn btn-outline-secondary btn-sm btn-outline-secondary ms-auto"
-                                      data-bs-toggle="modal"
-                                      data-bs-target="#modalStatistics"
-                                      type="button" style="font-size: 10px;"
-                                      title="Динамика винрейтов"
-                                >
-                                     <i class="fa-solid fa-chart-simple"></i>
-                                </span>
+                                <button type="button" class="statistics-role btn btn-outline-secondary btn-sm ms-auto"
+                                        data-winrate="role" data-name="{{ .RoleName }}" aria-haspopup="dialog"
+                                        aria-label="Динамика винрейта · {{ .RoleName }}">
+                                    <i class="fa-solid fa-chart-simple" aria-hidden="true"></i>
+                                </button>
                             </td>
                             <td>{{ .TotalObjectives }}</td>
                             <td>{{ .CompletedObjectives }}</td>
@@ -119,17 +111,20 @@
 
 <!-- Vertically centered modal -->
 <div class="modal fade" tabindex="-1" id="modalStatistics" aria-labelledby="modalStatisticsLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title">Modal title</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <h5 class="modal-title" id="modalStatisticsLabel"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
             </div>
             <div class="modal-body">
-                <canvas id="myChart"></canvas>
+                <p id="winrate-status" role="status"></p>
+                <div class="chart-plot winrate-plot" hidden>
+                    <canvas id="myChart" role="img" aria-labelledby="modalStatisticsLabel"></canvas>
+                </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Закрыть</button>
             </div>
         </div>
     </div>
@@ -150,75 +145,82 @@
         });
     });
 
-    $(".statistics-faction").click(function () {
-        const faction_str = this.id
-        $.ajax({
-            url: `/api/mode_winrates_by_month`,
-            data: {faction: faction_str},
-            success: function (data) {
-                const chart = $("#myChart")
-                new Chart(chart, {
-                    type: 'line',
-                    data: {
-                        labels: Object.keys(data),
-                        datasets: [{
-                            label: 'winrate, %',
-                            data: Object.values(data),
-                            borderWidth: 1
-                        }]
-                    },
-					options: {
-						scales: {
-							y: {
-								suggestedMin: 0,
-								suggestedMax: 100
-							}
-						}
-					}
+    const statisticsModal = document.getElementById('modalStatistics');
+    const winrateCanvas = document.getElementById('myChart');
+    const winratePlot = winrateCanvas.parentElement;
+    const winrateStatus = document.getElementById('winrate-status');
+    let winrateRequest;
+    let winrateTrigger;
+    let winrates;
+    let modalShown = false;
+
+    function renderWinrate() {
+        if (!modalShown || !winrates || Chart.getChart(winrateCanvas)) return;
+
+        winratePlot.hidden = false;
+        winrateStatus.hidden = true;
+        new Chart(winrateCanvas, {
+            type: 'line',
+            data: {
+                labels: Object.keys(winrates),
+                datasets: [{
+                    label: 'Доля побед, %',
+                    data: Object.values(winrates),
+                    borderColor: '#136596',
+                    backgroundColor: '#1365961c',
+                    borderWidth: 2,
+                    pointRadius: 2,
+                    hitRadius: 8,
+                }],
+            },
+            options: {
+                maintainAspectRatio: false,
+                scales: {
+                    y: { suggestedMin: 0, suggestedMax: 100 },
+                    x: { ticks: { maxRotation: 0, autoSkipPadding: 8 } },
+                },
+            },
+        });
+    }
+
+    document.querySelectorAll('[data-winrate]').forEach(button => {
+        button.addEventListener('click', () => {
+            winrateRequest?.abort();
+            winrates = null;
+            winrateTrigger = button;
+            winrateStatus.hidden = false;
+            winrateStatus.textContent = 'Загрузка графика…';
+            document.getElementById('modalStatisticsLabel').textContent = button.dataset.name;
+            bootstrap.Modal.getOrCreateInstance(statisticsModal).show(button);
+
+            winrateRequest = $.getJSON('/api/mode_winrates_by_month', { [button.dataset.winrate]: button.dataset.name })
+                .done(data => {
+                    if (!Object.keys(data || {}).length) {
+                        winrateStatus.textContent = 'Нет данных за этот период.';
+                        return;
+                    }
+                    winrates = data;
+                    renderWinrate();
                 })
-                $(".modal-title").text(faction_str)
-                const myModal = bootstrap.Modal.getOrCreateInstance($("#modalStatistics"))
-                myModal.show()
-            }
-        })
+                .fail((_, status) => {
+                    if (status !== 'abort') winrateStatus.textContent = 'Не удалось загрузить график.';
+                });
+        });
     });
 
-    $(".statistics-role").click(function () {
-        const role_str = this.id
-        $.ajax({
-            url: `/api/mode_winrates_by_month`,
-            data: {role: role_str},
-            success: function (data) {
-                const chart = $("#myChart")
-                new Chart(chart, {
-                    type: 'line',
-                    data: {
-                        labels: Object.keys(data),
-                        datasets: [{
-                            label: 'winrate, %',
-                            data: Object.values(data),
-                            borderWidth: 1
-                        }]
-					},
-					options: {
-						scales: {
-							y: {
-								suggestedMin: 0,
-								suggestedMax: 100
-							}
-						}
-					}
-                })
-                $(".modal-title").text(role_str)
-                const myModal = bootstrap.Modal.getOrCreateInstance($("#modalStatistics"))
-                myModal.show()
-            }
-        })
+    statisticsModal.addEventListener('shown.bs.modal', () => {
+        modalShown = true;
+        renderWinrate();
     });
-
-    $("#modalStatistics").on('hidden.bs.modal', function (event) {
-        $('#myChart').replaceWith('<canvas id="myChart"></canvas>');
-    })
+    statisticsModal.addEventListener('hide.bs.modal', () => {
+        modalShown = false;
+        winrateRequest?.abort();
+    });
+    statisticsModal.addEventListener('hidden.bs.modal', () => {
+        Chart.getChart(winrateCanvas)?.destroy();
+        winratePlot.hidden = true;
+        winrateTrigger?.focus();
+    });
 </script>
 
 {{ template "footer.html" . }}

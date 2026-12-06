@@ -1,29 +1,60 @@
-<!--chart.html-->
-
-<!--Embed the header.html template at this location-->
-{{ template "header.html" .}}
+{{ template "header.html" . }}
 
 <section class="page-file">
     <header class="page-heading">
         <h1>Статистика культа</h1>
     </header>
 
-
-{{ range $i, $json := .charts }}
-  <div>
-    <canvas id="chart-{{ $i }}"></canvas>
-  </div>
-{{ end }}
+    <div class="cult-charts">
+        {{ range $i, $json := .charts }}
+            <section class="case-card evidence-slip chart-sheet">
+                <h2 id="cult-chart-title-{{ $i }}">{{ if eq $i 0 }}Ритуалы{{ else }}Аспекты{{ end }}</h2>
+                <div class="cult-chart-scroll" tabindex="0" role="region" aria-labelledby="cult-chart-title-{{ $i }}">
+                    <div class="chart-plot">
+                        <canvas id="chart-{{ $i }}" role="img" aria-labelledby="cult-chart-title-{{ $i }}"></canvas>
+                    </div>
+                </div>
+            </section>
+        {{ else }}
+            <p>Пока нет данных о культе.</p>
+        {{ end }}
+    </div>
 </section>
 
 <script>
-  {{ range $i, $json := .charts }}
-  new Chart(
-          document.getElementById("chart-{{ $i }}"),
-          {{ $json }}
-  );
-  {{ end }}
+    function renderCultChart(canvas, config) {
+        canvas.parentElement.style.height = Math.max(220, config.data.labels.length * 38 + 50) + 'px';
+        config.options = {
+            indexAxis: 'y',
+            maintainAspectRatio: false,
+            parsing: { xAxisKey: 'y', yAxisKey: 'x' },
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { beginAtZero: true, position: 'top' },
+                y: {
+                    grid: { display: false },
+                    ticks: {
+                        autoSkip: false,
+                        callback(value) {
+                            const label = this.getLabelForValue(value);
+                            const limit = Math.max(13, Math.floor(this.chart.width * 0.42 / 7.3));
+                            if (label.length <= limit) return label;
+                            const split = label.lastIndexOf(' ', limit);
+                            const breakpoint = split > 0 ? split : limit;
+                            const nextLine = label.slice(breakpoint).trimStart();
+                            return [label.slice(0, breakpoint), nextLine.length <= limit
+                                ? nextLine : nextLine.slice(0, limit - 1).trimEnd() + '…'];
+                        }
+                    }
+                }
+            }
+        };
+        new Chart(canvas, config);
+    }
 
+    {{ range $i, $json := .charts }}
+        renderCultChart(document.getElementById("chart-{{ $i }}"), {{ $json }});
+    {{ end }}
 </script>
 
 {{ template "footer.html" . }}
