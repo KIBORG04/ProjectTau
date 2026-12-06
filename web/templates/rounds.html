@@ -8,71 +8,57 @@
     {{ template "filters.html" . }}
 
 
-<div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Примечание</h4>
-    * - формат даты в гггг-мм-дд.
-    <br>
-    ** - время по МСК.
-</div>
+    <div class="rounds-toolbar">
+        <form class="case-search-fields" id="round-search">
+            <label for="input_round" class="visually-hidden">Введите ID раунда</label>
+            <input type="text" inputmode="numeric" class="form-control" id="input_round" name="input_round" placeholder="ID раунда" pattern="[0-9]+" required>
+            <button class="btn btn-primary" type="submit" id="open_round">Найти раунд</button>
+        </form>
+        <p>Дата в формате ГГГГ-ММ-ДД. Время московское.</p>
+    </div>
 
-
-<div class="container mt-4">
-    <div class="row">
-        <div class="input-group">
-            <button class="btn btn-primary" type="button" id="open_round">Поиск раунда</button>
-            <div class="form-floating">
-                <input type="text" class="form-control" id="input_round" name='input_round' placeholder="45923">
-                <label for="input_round">Введите ID раунда</label>
-            </div>
-        </div>
-        <div class="row">
-            <div id="last-rounds-label" class="fs-5 badge bg-secondary text-wrap mt-2" style="width: 100%">
-                Последние раунды
-            </div>
-        </div>
-        <div class="row" id="titles-block" style="display: none">
-            <button id="close-titles" class="btn btn-primary btn-lg btn-sm" role="button">Закрыть</button>
+    <section class="case-card" aria-labelledby="last-rounds-label">
+        <h2 id="last-rounds-label">Последние раунды</h2>
+        <div id="titles-block" class="mb-2" style="display: none">
+            <button id="close-titles" class="btn btn-outline-secondary btn-sm" type="button">Закрыть титры</button>
             <iframe id="titles" title="Титры раунда"></iframe>
         </div>
-        <div class="row">
-            <div class="table-responsive">
-                <table id="rounds" class="table table-sm table-hover table-striped">
-                    <thead>
+        <div class="table-responsive">
+            <table id="rounds" class="table table-sm table-hover table-striped">
+                <thead>
+                <tr>
+                    <th scope="col">ID</th>
+                    <th scope="col">Дата и время</th>
+                    <th scope="col">Длительность</th>
+                    <th scope="col">Карта</th>
+                    <th scope="col">Режим</th>
+                    <th scope="col">Результат</th>
+                    <th scope="col">Адрес</th>
+                    <th scope="col">Ссылка</th>
+                    <th scope="col">Титры</th>
+                </tr>
+                </thead>
+                <tbody>
+                {{ range .roots }}
                     <tr>
-                        <th scope="col">ID</th>
-                        <th scope="col">Дата* и время**</th>
-                        <th scope="col">Длительность</th>
-                        <th scope="col">Карта</th>
-                        <th scope="col">Режим</th>
-                        <th scope="col">Результат</th>
-                        <th scope="col">Адрес</th>
-                        <th scope="col">Ссылка</th>
-                        <th scope="col">Титры</th>
+                        <th scope="row">{{ .RoundID }} </th>
+                        <td>{{ .Date }} {{ .StartTime }}-{{ .EndTime }}</td>
+                        <td>{{ .Duration }}</td>
+                        <td>{{ .Map }}</td>
+                        <td>{{ .Mode }}</td>
+                        <td>{{ .ModeResult }}</td>
+                        <td>{{ .ServerAddress }}</td>
+                        <td><a class="btn btn-primary btn-lg btn-sm" role="button"
+                               href="/round/{{.RoundID}}">{{ .RoundID }}</a></td>
+                        <td>
+                            <a href="#last-rounds-label" id="{{.RoundID}}" class="btn btn-outline-secondary btn-sm open-titles">Титры</a>
+                        </td>
                     </tr>
-                    </thead>
-                    <tbody>
-                    {{ range .roots }}
-                        <tr>
-                            <th scope="row">{{ .RoundID }} </th>
-                            <td>{{ .Date }} {{ .StartTime }}-{{ .EndTime }}</td>
-                            <td>{{ .Duration }}</td>
-                            <td>{{ .Map }}</td>
-                            <td>{{ .Mode }}</td>
-                            <td>{{ .ModeResult }}</td>
-                            <td>{{ .ServerAddress }}</td>
-                            <td><a class="btn btn-primary btn-lg btn-sm" role="button"
-                                   href="/round/{{.RoundID}}">{{ .RoundID }}</a></td>
-                            <td>
-                                <a href="#last-rounds-label" id="{{.RoundID}}" class="btn btn-outline-secondary btn-sm open-titles">Титры</a>
-                            </td>
-                        </tr>
-                    {{ end }}
-                    </tbody>
-                </table>
-            </div>
+                {{ end }}
+                </tbody>
+            </table>
         </div>
-    </div>
-</div>
+    </section>
 </section>
 
 <script>
@@ -95,12 +81,10 @@
         });
     });
 
-    $("#open_round").on("click", function () {
-        const val = $("#input_round").val()
-        if (val === "")
-            return
-        window.open("/round/" + val)
-    })
+    $("#round-search").on("submit", function (event) {
+        event.preventDefault();
+        window.open("/round/" + $("#input_round").val(), "_blank", "noopener");
+    });
 
     $(function () {
         $('#rounds').DataTable({

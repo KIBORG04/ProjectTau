@@ -1,35 +1,39 @@
 {{ template "header.html" . }}
 
-<section class="case-cover" aria-labelledby="archive-title">
-    <div class="case-cover-copy">
-        <p class="archive-kicker"><span aria-hidden="true"></span> Tau Ceti Station / SS13</p>
-        <h1 id="archive-title">Архив станции</h1>
-        <p class="case-description">Статистика онлайна, раунды и личные дела игроков Space Station 13.</p>
+<div class="archive-overview">
+    <section class="case-cover" aria-labelledby="archive-title">
+        <div class="case-cover-copy">
+            <p class="archive-kicker"><span aria-hidden="true"></span> Tau Ceti Station / SS13</p>
+            <h1 id="archive-title">Архив станции</h1>
+            <p class="case-description">Статистика онлайна, раунды и личные дела игроков Space Station 13.</p>
+        </div>
         <div class="case-links">
-            <a class="btn btn-primary" href="/rounds">Открыть журнал раундов <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+            <a class="btn btn-primary" href="/rounds">Журнал раундов <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
             <a class="case-search" href="/finder">Найти игрока <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
         </div>
-    </div>
-    <figure class="evidence-photo">
-        <img src="/web/static/images/station-archive.webp" width="800" height="533" alt="Художественная реконструкция космической станции над краем планеты">
-        <figcaption>Tau Ceti <span aria-hidden="true">↗</span></figcaption>
-    </figure>
-</section>
+        <figure class="evidence-photo">
+            <div class="evidence-photo-image">
+                <img src="/web/static/images/station-archive.webp" width="800" height="533" alt="Художественная реконструкция космической станции над краем планеты">
+            </div>
+            <figcaption>Tau Ceti <span aria-hidden="true">↗</span></figcaption>
+        </figure>
+    </section>
 
-<dl class="archive-summary">
-    <div>
-        <dt>Раундов в архиве</dt>
-        <dd>{{ .totalRounds }}</dd>
-    </div>
-    <div>
-        <dt>Последний раунд</dt>
-        <dd>{{ if .lastRound }}<a href="/round/{{ .lastRound }}">№ {{ .lastRound }} <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>{{ else }}—{{ end }}</dd>
-    </div>
-    <div>
-        <dt>База обновлена</dt>
-        <dd>{{ or .lastDate "—" }}</dd>
-    </div>
-</dl>
+    <dl class="archive-summary">
+        <div>
+            <dt>Раундов в архиве</dt>
+            <dd>{{ .totalRounds }}</dd>
+        </div>
+        <div>
+            <dt>Последний раунд</dt>
+            <dd>{{ if .lastRound }}<a href="/round/{{ .lastRound }}">№ {{ .lastRound }} <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>{{ else }}—{{ end }}</dd>
+        </div>
+        <div>
+            <dt>База обновлена</dt>
+            <dd>{{ or .lastDate "—" }}</dd>
+        </div>
+    </dl>
+</div>
 
 <div hidden>{{ template "date-fields" . }}</div>
 
@@ -74,7 +78,7 @@
 
         <article class="chart-sheet">
             <div class="chart-heading">
-                <h3 id="month-title">Средний онлайн за 90 дней</h3>
+                <h3 id="month-title">Онлайн за 90 дней</h3>
                 <div class="btn-group btn-group-sm" role="group" aria-labelledby="month-title">
                     <input type="radio" class="btn-check" name="toggle90Days" id="monthCrew" autocomplete="off" checked>
                     <label class="btn btn-outline-primary" for="monthCrew">Экипаж за смену</label>
@@ -101,18 +105,20 @@
 
         <section class="dispatches" aria-labelledby="dispatches-title">
             <h2 id="dispatches-title">Из журнала станции</h2>
-            <article id="random_announce" class="dispatch-note">
-                <h3>Объявление</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
-            </article>
-            <article id="random_achievement" class="dispatch-note">
-                <h3>Достижение</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
-            </article>
-            <article id="random_flavor" class="dispatch-note">
-                <h3>Персонаж</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
-            </article>
-            <article id="random_last_phrase" class="dispatch-note">
-                <h3>Последние слова</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
-            </article>
+            <div class="dispatch-grid">
+                <article id="random_announce" class="dispatch-note">
+                    <h3>Объявление</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
+                </article>
+                <article id="random_achievement" class="dispatch-note">
+                    <h3>Достижение</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
+                </article>
+                <article id="random_flavor" class="dispatch-note">
+                    <h3>Персонаж</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
+                </article>
+                <article id="random_last_phrase" class="dispatch-note">
+                    <h3>Последние слова</h3><span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Загрузка</span></span>
+                </article>
+            </div>
         </section>
 
         {{ template "ad.html" . }}

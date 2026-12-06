@@ -8,8 +8,8 @@
     {{ template "filters.html" . }}
 
 
-<div class="alert alert-info mt-4" role="alert">
-    <h4 class="alert-heading">Примечание</h4>
+<details class="case-card case-method">
+    <summary>Как считается статистика</summary>
     <p>Всё разделено на два блока: фракций и ролей. Цифра рядом с названием группы - сколько всего было обработано штук.</p>
     <hr>
     <p>Винрейт определяется по довольно сложной схеме. Если у фракции есть задачи, типо культа и шедоулингов, то выполнение задачи является победой фракции.
@@ -24,16 +24,12 @@
             Конкретно ведется подсчет между 5-й и 30-й минутой. Для ливнувших через крио идёт надбавка в 15 минут.</li>
         <li>Винрейт задач - коэффициент, который показывает, сколько было выполнено задач. На самом деле, не несет много смысла.</li>
     </ul>
-</div>
+</details>
 
 <div class="container mt-4">
-    <div class="row">
-        <div class="col">
-            <ul class="list-group list-group-flush">
-                <div class="fs-5 badge bg-secondary text-wrap">
-                    Фракции - {{ .factionsSum }}
-                </div>
-            </ul>
+    <div class="case-card-grid">
+        <section class="case-card">
+            <h2>Фракции · {{ .factionsSum }}</h2>
             <div class="table-responsive">
                 <table id="factions" class="table table-sm table-hover table-striped">
                     <thead>
@@ -76,13 +72,9 @@
                     </tbody>
                 </table>
             </div>
-        </div>
-        <div class="col">
-            <ul class="list-group list-group-flush">
-                <div class="fs-5 badge bg-secondary text-wrap">
-                    Роли - {{ .rolesSum }}
-                </div>
-            </ul>
+        </section>
+        <section class="case-card">
+            <h2>Роли · {{ .rolesSum }}</h2>
             <div class="table-responsive">
                 <table id="roles" class="table table-sm table-hover table-striped">
                     <thead>
@@ -121,7 +113,7 @@
                     </tbody>
                 </table>
             </div>
-        </div>
+        </section>
     </div>
 </div>
 

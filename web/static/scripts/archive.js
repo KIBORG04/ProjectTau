@@ -1,7 +1,7 @@
-Chart.defaults.color = '#5c5649';
-Chart.defaults.borderColor = 'rgba(77, 65, 47, 0.18)';
+Chart.defaults.color = '#4c5d6a';
+Chart.defaults.borderColor = 'rgba(57, 91, 116, 0.22)';
 Chart.defaults.font.family = 'ui-monospace, Consolas, monospace';
-Chart.defaults.plugins.tooltip.backgroundColor = '#2c2d25';
+Chart.defaults.plugins.tooltip.backgroundColor = '#12243c';
 Chart.defaults.plugins.tooltip.cornerRadius = 2;
 Chart.defaults.plugins.tooltip.padding = 10;
 Chart.defaults.plugins.legend.labels.boxWidth = 18;

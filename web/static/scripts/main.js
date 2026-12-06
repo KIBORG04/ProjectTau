@@ -18,6 +18,13 @@ function getSeason(week) {
     return 'winter';
 }
 
+const onlineChartInk = {
+    average: '#136596',
+    averageFill: '#1365961c',
+    maximum: '#903e4c',
+    maximumFill: '#903e4c18',
+};
+
 const seasonsPlugin = {
     id: 'seasonsPlugin',
     beforeDraw: (chart) => {
@@ -30,10 +37,10 @@ const seasonsPlugin = {
         ctx.save();
 
         const seasonColors = {
-            winter: 'rgba(103, 135, 144, 0.10)',
-            spring: 'rgba(166, 112, 90, 0.08)',
-            summer: 'rgba(121, 139, 86, 0.10)',
-            autumn: 'rgba(169, 129, 66, 0.12)'
+            winter: '#307aab1a',
+            spring: '#976f5c13',
+            summer: '#6d946019',
+            autumn: '#a981421b'
         };
 
         let lastYear = null;
@@ -51,7 +58,7 @@ const seasonsPlugin = {
             ctx.fillRect(xStart, top, width, bottom - top);
 
             if (lastYear !== null && year > lastYear) {
-                const lineColor = 'rgba(111, 101, 74, 0.46)';
+                const lineColor = '#5a6e7d75';
 
                 ctx.beginPath();
                 ctx.moveTo(xStart, top);
@@ -365,8 +372,8 @@ async function buildWeeksChart() {
                     label: 'Среднее',
                     data: accuData,
                     borderWidth: 2,
-                    borderColor: '#435b42',
-                    backgroundColor: 'rgba(67, 91, 66, .09)',
+                    borderColor: onlineChartInk.average,
+                    backgroundColor: onlineChartInk.averageFill,
                     fill: true,
                     tension: 0.3,
                     pointRadius: 0,
@@ -377,8 +384,8 @@ async function buildWeeksChart() {
                     label: 'Максимум',
                     data: pccuData,
                     borderWidth: 2,
-                    borderColor: '#943d31',
-                    backgroundColor: 'rgba(148, 61, 49, .08)',
+                    borderColor: onlineChartInk.maximum,
+                    backgroundColor: onlineChartInk.maximumFill,
                     fill: true,
                     tension: 0.3,
                     pointRadius: 0,
@@ -416,7 +423,8 @@ async function buildWeeksChart() {
                     beginAtZero: true
                 },
                 x: {
-                    grid: { display: false }
+                    grid: { display: false },
+                    ticks: { maxRotation: 0, autoSkipPadding: 8 }
                 }
             }
         },
@@ -450,8 +458,8 @@ function buildDaytimeChart() {
             datasets: [{
                 label: 'Среднее число игроков',
                 data: data,
-                borderColor: '#435b42',
-                backgroundColor: 'rgba(67, 91, 66, .10)',
+                borderColor: onlineChartInk.average,
+                backgroundColor: onlineChartInk.averageFill,
                 borderWidth: 2,
                 fill: true,
             }]
@@ -463,7 +471,8 @@ function buildDaytimeChart() {
                     beginAtZero: true
                 },
                 x: {
-                    grid: { display: false }
+                    grid: { display: false },
+                    ticks: { maxRotation: 0, autoSkipPadding: 8 }
                 }
             }
         }
@@ -517,16 +526,16 @@ async function buildLast90DaysChart() {
                 {
                     label: 'Среднее',
                     data: accuData,
-                    borderColor: '#435b42',
-                    backgroundColor: '#435b42',
+                    borderColor: onlineChartInk.average,
+                    backgroundColor: onlineChartInk.average,
                     borderWidth: 2,
                     pointRadius: 0,
                 },
                 {
                     label: 'Максимум',
                     data: pccuData,
-                    borderColor: '#943d31',
-                    backgroundColor: '#943d31',
+                    borderColor: onlineChartInk.maximum,
+                    backgroundColor: onlineChartInk.maximum,
                     borderWidth: 2,
                     pointRadius: 0,
                 }
@@ -539,7 +548,8 @@ async function buildLast90DaysChart() {
                     beginAtZero: true
                 },
                 x: {
-                    grid: { display: false }
+                    grid: { display: false },
+                    ticks: { maxRotation: 0, autoSkipPadding: 8 }
                 }
             }
         },
@@ -683,10 +693,10 @@ function createChroniclesPlugin(chroniclesInRange) {
 
                 if (hoveredX.includes(xPos)) {
                     ctx.lineWidth = 3;
-                    ctx.strokeStyle = 'rgba(148, 61, 49, .8)';
+                    ctx.strokeStyle = '#903e4ccc';
                 } else {
                     ctx.lineWidth = 2;
-                    ctx.strokeStyle = 'rgba(148, 61, 49, .24)';
+                    ctx.strokeStyle = '#903e4c3d';
                 }
 
                 ctx.stroke();
