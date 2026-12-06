@@ -1233,9 +1233,12 @@
         $("#plr-archetype-desc").text(arch.description);
         $("#plr-archetype-icon").attr("class", `fa-solid ${arch.icon || "fa-rocket"}`);
 
-        $("#plr-percentiles-row").html((d.percentiles || []).map(p =>
-            `<span class="percentile-pill"><i class="fa-solid ${esc(p.icon)}"></i> ${esc(p.label)}</span>`
-        ).join(""));
+        $("#plr-percentiles-row").html((d.percentiles || []).map(p => {
+            const cls = p.rank === 1 ? "percentile-pill pill-rank-1" : "percentile-pill";
+            return `<span class="${cls}"><i class="fa-solid ${esc(p.icon)}"></i> ${esc(p.label)}</span>`;
+        }).join(""));
+
+        renderPlayerRankingsAndBenchmarks(d);
 
         let badgesHtml = "";
         if (d.mmr) badgesHtml += `<span class="badge bg-dark border border-info">MMR: ${d.mmr}</span>`;
@@ -1426,6 +1429,97 @@
         }
     }
 
+    function formatRankBadge(rank, totalPeers, topPct, isInline) {
+        if (!rank || rank <= 0) return "";
+        if (isInline && rank > 10 && topPct > 25) return "";
+
+        let medalCls = "rank-top";
+        let text = "";
+        if (rank === 1) {
+            medalCls = "rank-1";
+            text = isInline ? "🏆 #1" : `🏆 #1 из ${fmtNum(totalPeers)}`;
+        } else if (rank === 2) {
+            medalCls = "rank-2";
+            text = isInline ? "🥈 #2" : `🥈 #2 из ${fmtNum(totalPeers)}`;
+        } else if (rank === 3) {
+            medalCls = "rank-3";
+            text = isInline ? "🥉 #3" : `🥉 #3 из ${fmtNum(totalPeers)}`;
+        } else if (rank <= 10) {
+            text = isInline ? `#${rank}` : `#${rank} · Топ-${topPct}%`;
+        } else {
+            text = isInline ? `Топ-${topPct}%` : `Топ-${topPct}% (#${rank} из ${fmtNum(totalPeers)})`;
+        }
+        const baseCls = isInline ? "inline-rank-badge rank-medal" : "rank-medal";
+        return `<span class="${baseCls} ${medalCls}" title="#${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%">${text}</span>`;
+    }
+
+    function renderPlayerRankingsAndBenchmarks(d) {
+        const rankings = d.rankings || [];
+        const benchmarks = d.benchmarks || [];
+        if (rankings.length === 0 && benchmarks.length === 0) {
+            $("#plr-rankings-section").addClass("d-none");
+            return;
+        }
+        $("#plr-rankings-section").removeClass("d-none");
+
+        if (rankings.length > 0) {
+            let rHtml = "";
+            for (const r of rankings) {
+                const fillPct = Math.max(6, Math.min(100, 101 - (r.top_pct || 100)));
+                const barColor = r.rank === 1 ? "bg-warning" : (r.theme === "syndicate" ? "bg-danger" : (r.theme === "medbay" ? "bg-success" : "bg-info"));
+                rHtml += `<div class="col-sm-6">
+                    <div class="rank-card rank-theme-${esc(r.theme || "nt")}">
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                            <div class="small fw-semibold text-light">
+                                <i class="fa-solid ${esc(r.icon)} me-1 opacity-75"></i>${esc(r.title)}
+                            </div>
+                            ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false)}
+                        </div>
+                        <div class="fs-5 fw-bold text-white">${esc(r.value_label)}</div>
+                        <div class="progress wrapped-progress my-1" style="height:5px;">
+                            <div class="progress-bar ${barColor}" style="width:${fillPct}%"></div>
+                        </div>
+                        <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;">
+                            <span>Обошёл ${r.beat_pct}% коллег</span>
+                        </div>
+                        <div class="text-muted text-truncate" style="font-size:0.72rem;" title="${esc(r.leader_label)}">${esc(r.leader_label)}</div>
+                    </div>
+                </div>`;
+            }
+            $("#plr-rankings-grid").html(rHtml);
+        } else {
+            $("#plr-rankings-grid").html('<div class="col-12 text-muted small">Недостаточно данных для сравнения с другими игроками.</div>');
+        }
+
+        if (benchmarks.length > 0) {
+            let bHtml = "";
+            for (const b of benchmarks) {
+                const maxScale = Math.max(b.leader_val || 0, b.player_val || 0, b.avg_val || 0, 1);
+                const playerPct = Math.max(3, Math.min(100, Math.round((b.player_val / maxScale) * 100)));
+                const avgPct = Math.max(2, Math.min(98, Math.round((b.avg_val / maxScale) * 100)));
+                const diffCls = b.is_above_avg ? "text-success" : "text-warning";
+                const fillCls = b.is_above_avg ? "" : "below-avg";
+                bHtml += `<div class="benchmark-row">
+                    <div class="d-flex justify-content-between align-items-baseline gap-2 small">
+                        <span class="text-light fw-semibold">${esc(b.label)}</span>
+                        <span><b class="text-white">${esc(b.player_text)}</b> <span class="${diffCls} ms-1" style="font-size:0.76rem;">(${esc(b.diff_from_avg)})</span></span>
+                    </div>
+                    <div class="benchmark-track">
+                        <div class="benchmark-fill ${fillCls}" style="width:${playerPct}%"></div>
+                        <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(b.avg_text)}"></div>
+                    </div>
+                    <div class="d-flex justify-content-between text-muted" style="font-size:0.73rem;">
+                        <span>Среднее (жёлтая черта): <b class="text-warning">${esc(b.avg_text)}</b></span>
+                        <span>Рекорд #1: <b class="text-info">${esc(b.leader_text)}</b></span>
+                    </div>
+                </div>`;
+            }
+            $("#plr-benchmarks-list").html(bHtml);
+        } else {
+            $("#plr-benchmarks-list").html('<div class="text-muted small">Нет данных для сравнения.</div>');
+        }
+    }
+
     function renderPlayerLastPhrases() {
         const list = state.playerData?.deaths?.last_phrases || [];
         if (list.length === 0) {
@@ -1605,13 +1699,22 @@
                 foot: d.percentiles && d.percentiles[0] ? `Достижение: ${d.percentiles[0].label}` : "Добро пожаловать на борт!",
             },
             {
-                badge: "ТВОЙ АРХЕТИП",
+                badge: "ТВОЙ РАНГ НА СТАНЦИИ",
                 title: d.archetype.title,
-                hero: d.archetype.subtitle,
-                heroLabel: d.archetype.description,
+                hero: (d.rankings && d.rankings[0])
+                    ? (d.rankings[0].rank === 1 ? `#1 ${d.rankings[0].title}` : `#${d.rankings[0].rank} из ${fmtNum(d.rankings[0].total_peers)}`)
+                    : d.archetype.subtitle,
+                heroLabel: (d.rankings && d.rankings[0])
+                    ? `${d.rankings[0].title}: ${d.rankings[0].value_label} (обошёл ${d.rankings[0].beat_pct}% коллег)`
+                    : d.archetype.description,
                 syndie: d.archetype.theme === "syndicate",
-                stats: (d.percentiles || []).slice(0, 3).map(p => ({ k: "Перцентиль", v: p.label })),
-                foot: d.crawler_hours > 0 ? `Всего наиграно на Tau Ceti: ${fmtNum(d.crawler_hours)} часов` : "Уникальный почерк на станции",
+                stats: (d.rankings && d.rankings.length > 0)
+                    ? d.rankings.slice(0, 4).map(r => ({
+                        k: r.title,
+                        v: r.rank === 1 ? `🏆 #1 (${r.value_label})` : `#${r.rank} · Топ-${r.top_pct}% (${r.value_label})`
+                    }))
+                    : (d.percentiles || []).slice(0, 3).map(p => ({ k: "Перцентиль", v: p.label })),
+                foot: d.crawler_hours > 0 ? `Всего наиграно на Tau Ceti: ${fmtNum(d.crawler_hours)} часов` : d.archetype.description,
             },
             {
                 badge: "БОЕВЫЕ ТОВАРИЩИ",
@@ -1888,16 +1991,20 @@
             ctx.fillText(d.archetype.subtitle, 55, 152, 820);
 
             if (d.percentiles && d.percentiles.length > 0) {
-                const badgeText = d.percentiles[0].label;
-                ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-                ctx.fillRect(890, 45, 255, 42);
-                ctx.strokeStyle = "#fbbf24";
-                ctx.lineWidth = 2;
-                ctx.strokeRect(890, 45, 255, 42);
-                ctx.fillStyle = "#fde68a";
-                ctx.font = "bold 14px Verdana, sans-serif";
-                ctx.textAlign = "center";
-                ctx.fillText(badgeText, 1017, 71, 240);
+                const topBadges = d.percentiles.slice(0, 2);
+                topBadges.forEach((pb, bi) => {
+                    const bx = 875;
+                    const by = 42 + bi * 50;
+                    ctx.fillStyle = pb.rank === 1 ? "rgba(180, 83, 9, 0.45)" : "rgba(15, 23, 42, 0.85)";
+                    ctx.fillRect(bx, by, 270, 40);
+                    ctx.strokeStyle = "#fbbf24";
+                    ctx.lineWidth = pb.rank === 1 ? 2.5 : 1.5;
+                    ctx.strokeRect(bx, by, 270, 40);
+                    ctx.fillStyle = pb.rank === 1 ? "#fef08a" : "#fde68a";
+                    ctx.font = "bold 13px Verdana, sans-serif";
+                    ctx.textAlign = "center";
+                    ctx.fillText(pb.label, bx + 135, by + 25, 252);
+                });
                 ctx.textAlign = "left";
             }
 
@@ -1910,11 +2017,14 @@
             drawPosterCards(ctx, cards, 55, 185, pal.accent);
 
             const favJob = (d.crew.top_jobs || [])[0];
+            const jobRankNote = favJob && favJob.rank > 0 && (favJob.rank <= 10 || favJob.top_pct <= 25)
+                ? (favJob.rank <= 3 ? ` · #${favJob.rank} на станции` : ` · Топ-${favJob.top_pct}%`)
+                : "";
             const buddy = (d.crew.combat_buddies || [])[0];
             const nemesis = (d.deaths.top_nemesis || [])[0];
             ctx.fillStyle = "#e2e8f0";
             ctx.font = "19px Verdana, sans-serif";
-            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count})` : "—"} · Карта: ${d.crew.favorite_map || "—"}`, 55, 445, 760);
+            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"} · Карта: ${d.crew.favorite_map || "—"}`, 55, 445, 760);
             ctx.fillText(`Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`, 55, 485, 760);
             ctx.fillText(`Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет"} · Причина: ${d.deaths.main_cause}`, 55, 525, 760);
 
@@ -2041,9 +2151,10 @@
         for (const r of top) {
             const sharePct = Math.round((r.count * 1000) / total) / 10;
             const barPct = Math.max(4, Math.round((r.count * 100) / maxCnt));
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
             html += `<div class="mb-2">
                 <div class="d-flex justify-content-between small">
-                    <span class="text-truncate me-2">${esc(r.name)}</span>
+                    <span class="text-truncate me-2">${esc(r.name)}${rankBadge}</span>
                     <span class="text-nowrap"><b>${fmtNum(r.count)}</b> <span class="text-muted">(${sharePct}%)</span></span>
                 </div>
                 <div class="progress wrapped-progress" style="height:7px;">
@@ -2067,7 +2178,8 @@
             } else if (clickMode === "ckey") {
                 nameHtml = `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(r.name)}">${esc(r.name)}</span>`;
             }
-            html += `<tr><td class="text-muted">${idx + 1}</td><td>${nameHtml}</td><td class="text-end fw-bold">${fmtNum(r.count)}</td></tr>`;
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
+            html += `<tr><td class="text-muted">${idx + 1}</td><td>${nameHtml}${rankBadge}</td><td class="text-end fw-bold">${fmtNum(r.count)}</td></tr>`;
         });
         html += "</tbody>";
         $(sel).html(html);
@@ -2084,8 +2196,9 @@
             const nameHtml = clickMode === "ckey"
                 ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(r.name)}">${esc(r.name)}</span>`
                 : esc(r.name);
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
             html += `<tr>
-                <td>${nameHtml}</td>
+                <td>${nameHtml}${rankBadge}</td>
                 <td class="text-end">${fmtNum(r.count)}</td>
                 <td class="text-end">${fmtNum(r.wins)}</td>
                 <td class="text-end fw-bold ${cls}">${r.winrate}%</td>

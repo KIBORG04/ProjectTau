@@ -6,10 +6,13 @@ type YearOption struct {
 	Rounds int `json:"rounds"`
 }
 
-// NameCount is a generic label-count pair.
+// NameCount is a generic label-count pair with optional inline peer ranking metadata.
 type NameCount struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
+	Name   string `json:"name"`
+	Count  int    `json:"count"`
+	Rank   int    `json:"rank,omitempty"`
+	TopPct int    `json:"top_pct,omitempty"`
+	Peers  int    `json:"peers,omitempty"`
 }
 
 // MonthlyStat represents monthly round/crew activity.
@@ -56,6 +59,9 @@ type AntagStat struct {
 	Count   int     `json:"count"`
 	Wins    int     `json:"wins"`
 	Winrate float64 `json:"winrate"`
+	Rank    int     `json:"rank,omitempty"`
+	TopPct  int     `json:"top_pct,omitempty"`
+	Peers   int     `json:"peers,omitempty"`
 }
 
 // PurchaseStat represents popularity and winrate of uplink/ling/wizard purchases.
@@ -343,6 +349,40 @@ type PercentileBadge struct {
 	Label  string `json:"label"`
 	TopPct int    `json:"top_pct"`
 	Icon   string `json:"icon"`
+	Rank   int    `json:"rank,omitempty"`
+	Peers  int    `json:"peers,omitempty"`
+	Theme  string `json:"theme,omitempty"`
+}
+
+// PlayerRankingItem represents a comparative leaderboard standing against all peers in the year.
+type PlayerRankingItem struct {
+	Category    string  `json:"category"`     // "job", "dept", "crew", "combat", "social", "antag"
+	Title       string  `json:"title"`        // e.g. "Должность: Капитан"
+	Icon        string  `json:"icon"`
+	Theme       string  `json:"theme"`        // "gold", "nt", "medbay", "syndicate"
+	ValueLabel  string  `json:"value_label"`  // e.g. "50 смен"
+	Rank        int     `json:"rank"`         // 1-based rank
+	TotalPeers  int     `json:"total_peers"`  // qualified peer count
+	TopPct      int     `json:"top_pct"`      // 1..100 ("Топ-X%")
+	BeatPct     int     `json:"beat_pct"`     // 0..100 ("Обошёл X% игроков")
+	LeaderLabel string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Лидер: 50 (Vladimir Lazarev)"
+	Score       float64 `json:"-"`            // internal sorting priority
+	ShortTitle  string  `json:"-"`            // concise label for badges & archetypes
+	RawValue    int     `json:"-"`            // numeric value for threshold checks
+	SubKey      string  `json:"-"`            // raw job/role key if applicable
+}
+
+// PeerBenchmark compares the player's metric against the station average and #1 record.
+type PeerBenchmark struct {
+	Label       string  `json:"label"`
+	PlayerVal   float64 `json:"player_val"`
+	PlayerText  string  `json:"player_text"`
+	AvgVal      float64 `json:"avg_val"`
+	AvgText     string  `json:"avg_text"`
+	LeaderVal   float64 `json:"leader_val"`
+	LeaderText  string  `json:"leader_text"`
+	DiffFromAvg string  `json:"diff_from_avg"`
+	IsAboveAvg  bool    `json:"is_above_avg"`
 }
 
 // PlayerArchetype is the fun SS13 title assigned to the player for the year.
@@ -388,7 +428,10 @@ type PlayerCrewDossier struct {
 	BestCash         float64             `json:"best_cash"`
 	MostDamagedCount int                 `json:"most_damaged_count"`
 	WorstDamage      int                 `json:"worst_damage"`
+	UniqueJobsCount  int                 `json:"unique_jobs_count"`
+	CaptainFinishes  int                 `json:"captain_finishes"`
 	TopJobs          []NameCount         `json:"top_jobs"`
+	AllJobs          []NameCount         `json:"-"`
 	Departments      []NameCount         `json:"departments"`
 	LeaveProfile     LeaveProfile        `json:"leave_profile"`
 	Monthly          []PlayerMonthlyStat `json:"monthly"`
@@ -437,19 +480,20 @@ type PlayerTargetedDossier struct {
 
 // PlayerAntagDossier holds personal antagonist statistics.
 type PlayerAntagDossier struct {
-	AntagRounds        int            `json:"antag_rounds"`
-	Wins               int            `json:"wins"`
-	Winrate            float64        `json:"winrate"`
-	YearMMRDelta       int            `json:"year_mmr_delta"`
-	TotalObjectives    int            `json:"total_objectives"`
-	CompletedObjs      int            `json:"completed_objectives"`
-	ObjectiveRate      float64        `json:"objective_rate"`
-	TotalTCSpent       int            `json:"total_tc_spent"`
-	LingVictims        int            `json:"ling_victims"`
-	TopRoles           []AntagStat    `json:"top_roles"`
-	TopUplinkItems     []PurchaseStat `json:"top_uplink_items"`
-	TopLingPowers      []PurchaseStat `json:"top_ling_powers"`
-	TopWizardSpells    []PurchaseStat `json:"top_wizard_spells"`
+	AntagRounds     int            `json:"antag_rounds"`
+	ScoredRounds    int            `json:"scored_rounds"`
+	Wins            int            `json:"wins"`
+	Winrate         float64        `json:"winrate"`
+	YearMMRDelta    int            `json:"year_mmr_delta"`
+	TotalObjectives int            `json:"total_objectives"`
+	CompletedObjs   int            `json:"completed_objectives"`
+	ObjectiveRate   float64        `json:"objective_rate"`
+	TotalTCSpent    int            `json:"total_tc_spent"`
+	LingVictims     int            `json:"ling_victims"`
+	TopRoles        []AntagStat    `json:"top_roles"`
+	TopUplinkItems  []PurchaseStat `json:"top_uplink_items"`
+	TopLingPowers   []PurchaseStat `json:"top_ling_powers"`
+	TopWizardSpells []PurchaseStat `json:"top_wizard_spells"`
 }
 
 // PlayerWrappedResponse is the complete payload for the personal year-in-review.
@@ -463,6 +507,8 @@ type PlayerWrappedResponse struct {
 	HasAntagData bool                  `json:"has_antag_data"`
 	Archetype    PlayerArchetype       `json:"archetype"`
 	Percentiles  []PercentileBadge     `json:"percentiles"`
+	Rankings     []PlayerRankingItem   `json:"rankings"`
+	Benchmarks   []PeerBenchmark       `json:"benchmarks"`
 	Crew         PlayerCrewDossier     `json:"crew"`
 	Deaths       PlayerDeathDossier    `json:"deaths"`
 	Targeted     PlayerTargetedDossier `json:"targeted"`

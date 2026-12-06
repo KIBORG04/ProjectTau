@@ -422,3 +422,126 @@ func isStationMobOrJunk(name string) bool {
 	}
 	return false
 }
+
+type jobMetaInfo struct {
+	ruTitle string
+	icon    string
+	theme   string
+}
+
+var jobMetaMap = map[string]jobMetaInfo{
+	"Captain":                {"Капитан", "fa-crown", "gold"},
+	"Head of Personnel":      {"Глава Персонала", "fa-id-card", "gold"},
+	"Head of Security":       {"Глава СБ", "fa-shield-halved", "gold"},
+	"Chief Engineer":         {"Главный Инженер", "fa-helmet-safety", "gold"},
+	"Research Director":      {"Директор Науки", "fa-atom", "gold"},
+	"Chief Medical Officer":  {"Главврач", "fa-user-doctor", "gold"},
+	"Blueshield Officer":     {"Офицер Синего Щита", "fa-user-shield", "gold"},
+	"Security Officer":       {"Офицер СБ", "fa-handcuffs", "nt"},
+	"Warden":                 {"Смотритель Брига", "fa-dungeon", "nt"},
+	"Detective":              {"Детектив", "fa-magnifying-glass", "nt"},
+	"Forensic Technician":    {"Криминалист", "fa-fingerprint", "nt"},
+	"Security Cadet":         {"Кадет СБ", "fa-shield", "nt"},
+	"Station Engineer":       {"Инженер", "fa-wrench", "gold"},
+	"Atmospheric Technician": {"Атмосферник", "fa-fan", "gold"},
+	"Technical Assistant":    {"Тех. ассистент", "fa-screwdriver-wrench", "gold"},
+	"Medical Doctor":         {"Врач Медбея", "fa-kit-medical", "medbay"},
+	"Paramedic":              {"Парамедик", "fa-truck-medical", "medbay"},
+	"Chemist":                {"Химик", "fa-prescription-bottle-medical", "medbay"},
+	"Virologist":             {"Вирусолог", "fa-virus", "medbay"},
+	"Geneticist":             {"Генетик", "fa-dna", "medbay"},
+	"Psychiatrist":           {"Психиатр", "fa-brain", "medbay"},
+	"Medical Intern":         {"Интерн Медбея", "fa-stethoscope", "medbay"},
+	"Scientist":              {"Учёный РнД", "fa-flask", "nt"},
+	"Roboticist":             {"Робототехник", "fa-robot", "nt"},
+	"Xenoarchaeologist":      {"Ксеноархеолог", "fa-gem", "nt"},
+	"Xenobiologist":          {"Ксенобиолог", "fa-bacterium", "nt"},
+	"Research Assistant":     {"Лаборант РнД", "fa-vial", "nt"},
+	"Quartermaster":          {"Квартирмейстер", "fa-clipboard-check", "gold"},
+	"Shaft Miner":            {"Шахтёр", "fa-hammer", "gold"},
+	"Cargo Technician":       {"Грузчик Карго", "fa-boxes-stacked", "gold"},
+	"Recycler":               {"Мусорщик", "fa-recycle", "gold"},
+	"AI":                     {"ИИ Станции", "fa-microchip", "nt"},
+	"Cyborg":                 {"Киборг", "fa-robot", "nt"},
+	"pAI":                    {"пИИ", "fa-mobile-screen", "nt"},
+	"Assistant":              {"Ассистент", "fa-toolbox", "nt"},
+	"Clown":                  {"Клоун", "fa-masks-theater", "nt"},
+	"Mime":                   {"Мим", "fa-comment-slash", "nt"},
+	"Chef":                   {"Шеф-повар", "fa-utensils", "nt"},
+	"Bartender":              {"Бармен", "fa-martini-glass-citrus", "nt"},
+	"Botanist":               {"Ботаник", "fa-seedling", "nt"},
+	"Janitor":                {"Уборщик", "fa-broom", "nt"},
+	"Chaplain":               {"Капеллан", "fa-cross", "nt"},
+	"Librarian":              {"Библиотекарь", "fa-book", "nt"},
+	"Internal Affairs Agent": {"Агент Внутренних Дел", "fa-briefcase", "nt"},
+	"Barber":                 {"Парикмахер", "fa-scissors", "nt"},
+	"Test Subject":           {"Подопытный", "fa-person-rays", "nt"},
+}
+
+// TranslateJobMeta maps an SS13 assigned_role to a Russian title, FontAwesome 6 Free Solid icon, and theme.
+func TranslateJobMeta(job string) (ruTitle string, icon string, theme string) {
+	if info, ok := jobMetaMap[job]; ok {
+		return info.ruTitle, info.icon, info.theme
+	}
+	return job, "fa-id-badge", "nt"
+}
+
+// TranslateDepartmentMeta maps a Russian department label to a FontAwesome 6 Free Solid icon and theme.
+func TranslateDepartmentMeta(dept string) (icon string, theme string) {
+	switch dept {
+	case "Командование":
+		return "fa-crown", "gold"
+	case "СБ":
+		return "fa-shield-halved", "nt"
+	case "Инженерия":
+		return "fa-wrench", "gold"
+	case "Медбей":
+		return "fa-kit-medical", "medbay"
+	case "Наука":
+		return "fa-flask", "nt"
+	case "Карго":
+		return "fa-boxes-stacked", "gold"
+	case "Синтетики":
+		return "fa-microchip", "nt"
+	default:
+		return "fa-users", "nt"
+	}
+}
+
+var antagRoleMetaMap = map[string]struct {
+	ruTitle string
+	icon    string
+}{
+	"Traitor":                  {"Агент Синдиката", "fa-user-secret"},
+	"TraitorChan":              {"Агент Синдиката", "fa-user-secret"},
+	"Cultist":                  {"Культист Крови", "fa-eye"},
+	"Changeling":               {"Генокрад", "fa-dna"},
+	"Wizard":                   {"Маг Федерации", "fa-hat-wizard"},
+	"Wizard Apprentice":        {"Ученик Мага", "fa-hat-wizard"},
+	"Nuclear Operative":        {"Ядерный Оперативник", "fa-radiation"},
+	"Nuclear Operative Leader": {"Лидер Ядерных Оперов", "fa-radiation"},
+	"Revolutionary":            {"Революционер", "fa-hand-fist"},
+	"Head Revolutionary":       {"Глава Революции", "fa-hand-fist"},
+	"Xenomorph":                {"Ксеноморф", "fa-bug"},
+	"Shadowling":               {"Тенеморф", "fa-moon"},
+	"Thrall":                   {"Раб Тенеморфа", "fa-link"},
+	"Gangster":                 {"Гангстер Семьи", "fa-briefcase"},
+	"Gangster Leader":          {"Глава Семьи", "fa-briefcase"},
+	"Replicator":               {"Репликатор", "fa-cubes"},
+	"Spider":                   {"Гигантский Паук", "fa-spider"},
+	"Cortical Borer":           {"Мозговой Червь", "fa-worm"},
+	"Abductor Scientist":       {"Абдуктор-учёный", "fa-user-astronaut"},
+	"Abductor Agent":           {"Абдуктор-агент", "fa-user-astronaut"},
+	"Space Ninja":              {"Космический Ниндзя", "fa-user-ninja"},
+	"Emergency Responder":      {"Боец ОБР", "fa-shield-halved"},
+	"Death Commando":           {"Боец Эскадрона Смерти", "fa-skull"},
+	"Malf Drone":               {"Сбойный Дрон", "fa-robot"},
+}
+
+// TranslateAntagRoleMeta maps an antagonist role_name to a Russian title and FontAwesome 6 Free Solid icon.
+func TranslateAntagRoleMeta(role string) (ruTitle string, icon string) {
+	if info, ok := antagRoleMetaMap[role]; ok {
+		return info.ruTitle, info.icon
+	}
+	return role, "fa-mask"
+}

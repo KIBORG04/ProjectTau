@@ -599,3 +599,113 @@ body.story-open {
     padding-top: 0.75rem;
     border-top: 1px solid rgba(148, 163, 184, 0.2);
 }
+
+/* ==================== PEER RANKINGS & BENCHMARKS ==================== */
+.percentile-pill.pill-rank-1 {
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(180, 83, 9, 0.45));
+    border-color: #fbbf24;
+    color: #fef08a;
+    box-shadow: 0 0 12px rgba(251, 191, 36, 0.25);
+}
+
+.rank-card {
+    background: rgba(11, 19, 34, 0.88);
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    border-left: 3px solid #38bdf8;
+    border-radius: 9px;
+    padding: 0.65rem 0.75rem;
+    height: 100%;
+    transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.rank-card:hover {
+    transform: translateY(-1px);
+    border-color: rgba(96, 165, 250, 0.6);
+}
+
+.rank-card.rank-theme-gold { border-left-color: #fbbf24; }
+.rank-card.rank-theme-medbay { border-left-color: #00c5bd; }
+.rank-card.rank-theme-syndicate { border-left-color: #ef4444; }
+.rank-card.rank-theme-nt { border-left-color: #38bdf8; }
+
+.rank-medal {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.73rem;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.rank-medal.rank-1 {
+    background: linear-gradient(135deg, #fde047, #d97706);
+    color: #1c1000;
+    box-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+}
+
+.rank-medal.rank-2 {
+    background: linear-gradient(135deg, #e2e8f0, #94a3b8);
+    color: #0f172a;
+}
+
+.rank-medal.rank-3 {
+    background: linear-gradient(135deg, #fdba74, #c2410c);
+    color: #1c0b02;
+}
+
+.rank-medal.rank-top {
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #7dd3fc;
+}
+
+.inline-rank-badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.05rem 0.38rem;
+    border-radius: 999px;
+    margin-left: 0.35rem;
+    vertical-align: middle;
+}
+
+.benchmark-row {
+    background: rgba(11, 19, 34, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 8px;
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.55rem;
+}
+
+.benchmark-row:last-child {
+    margin-bottom: 0;
+}
+
+.benchmark-track {
+    position: relative;
+    height: 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    margin: 0.38rem 0 0.28rem 0;
+}
+
+.benchmark-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38bdf8, #34d399);
+}
+
+.benchmark-fill.below-avg {
+    background: linear-gradient(90deg, #fb7185, #f59e0b);
+}
+
+.benchmark-avg-marker {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    background: #fbbf24;
+    box-shadow: 0 0 6px rgba(251, 191, 36, 0.8);
+}

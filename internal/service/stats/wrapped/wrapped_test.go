@@ -95,6 +95,22 @@ func TestWrappedHelpers(t *testing.T) {
 	if got := wrapped.CanonicalKey("Ra&#39;arsh Jar&#39;shir"); got != "ra'arsh jar'shir" {
 		t.Fatalf("unexpected canonical key: %q", got)
 	}
+
+	dist := &wrapped.RankedDist{
+		ValuesDesc: []int{100, 50, 50, 20, 10},
+		Mean:       46,
+		LeaderName: "Ace",
+		LeaderVal:  100,
+	}
+	if r, tot, top, beat := dist.EvalInt(100); r != 1 || tot != 5 || top != 20 || beat != 100 {
+		t.Fatalf("EvalInt(100) = (%d,%d,%d,%d), want (1,5,20,100)", r, tot, top, beat)
+	}
+	if r, tot, top, beat := dist.EvalInt(50); r != 2 || tot != 5 || top != 40 || beat != 50 {
+		t.Fatalf("EvalInt(50) = (%d,%d,%d,%d), want (2,5,40,50)", r, tot, top, beat)
+	}
+	if r, tot, top, beat := dist.EvalInt(10); r != 5 || tot != 5 || top != 100 || beat != 0 {
+		t.Fatalf("EvalInt(10) = (%d,%d,%d,%d), want (5,5,100,0)", r, tot, top, beat)
+	}
 }
 
 func TestWrappedReadOnlyIntegration(t *testing.T) {
@@ -193,6 +209,36 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	if len(plr.Percentiles) == 0 {
 		t.Errorf("expected Percentiles non-empty for Carl Reid")
 	}
+	if len(plr.Rankings) < 4 || len(plr.Benchmarks) < 4 {
+		t.Errorf("expected >=4 Rankings and >=4 Benchmarks for Carl Reid, got (%d, %d)", len(plr.Rankings), len(plr.Benchmarks))
+	}
+	foundKillRank1 := false
+	for _, rnk := range plr.Rankings {
+		if rnk.Title == "Боевой счёт (фраги)" && rnk.Rank == 1 {
+			foundKillRank1 = true
+		}
+	}
+	if !foundKillRank1 {
+		t.Errorf("expected Carl Reid to hold Rank #1 on Боевой счёт (фраги), got rankings: %+v", plr.Rankings)
+	}
+
+	// Top Captain from Hall of Fame should hold Rank #1 on Captain or Captain Finishes
+	if len(srv.HallOfFame.TopCaptains) > 0 {
+		topCap := srv.HallOfFame.TopCaptains[0].Name
+		capPlr, err := wrapped.GetPlayerWrapped(2026, "", []string{topCap})
+		if err != nil {
+			t.Fatalf("GetPlayerWrapped(%s) failed: %v", topCap, err)
+		}
+		foundCapRank1 := false
+		for _, rnk := range capPlr.Rankings {
+			if (rnk.Title == "Финишей на Капитане" || rnk.Title == "Должность: Капитан") && rnk.Rank == 1 {
+				foundCapRank1 = true
+			}
+		}
+		if !foundCapRank1 {
+			t.Errorf("expected top captain %q to hold Rank #1 on Captain/CaptainFinishes, got rankings: %+v", topCap, capPlr.Rankings)
+		}
+	}
 
 	// Antagonist ckey lookup & cache timing
 	if len(srv.HallOfFame.MostActiveAntag) == 0 {
@@ -213,6 +259,18 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if !antagPlr.HasAntagData {
 		t.Errorf("expected HasAntagData=true for %s", topAntag)
+	}
+	if len(antagPlr.Antag.TopRoles) == 0 || antagPlr.Antag.TopRoles[0].Rank <= 0 {
+		t.Errorf("expected inline Rank > 0 on TopRoles[0] for %s, got %+v", topAntag, antagPlr.Antag.TopRoles)
+	}
+	foundAntagRank1 := false
+	for _, rnk := range antagPlr.Rankings {
+		if rnk.Title == "Активность на рольках" && rnk.Rank == 1 {
+			foundAntagRank1 = true
+		}
+	}
+	if !foundAntagRank1 {
+		t.Errorf("expected MostActiveAntag[0] %q to hold Rank #1 on Активность на рольках, got rankings: %+v", topAntag, antagPlr.Rankings)
 	}
 
 	cachedStart := time.Now()
