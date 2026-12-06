@@ -20,14 +20,6 @@
         srvAchOffset: 0,
         plrPhraseOffset: 0,
         recalcTimer: null,
-        story: {
-            open: false,
-            slides: [],
-            idx: 0,
-            paused: false,
-            timer: null,
-            touchStartX: 0,
-        },
     };
 
     const rootEl = document.getElementById("wrapped-app");
@@ -105,7 +97,7 @@
     }
 
     function syncActionButtons(hasContent) {
-        $("#btn-open-story, #btn-copy-share-link, #btn-copy-poster-top, #btn-jump-poster, #poster-section")
+        $("#btn-copy-share-link, #btn-copy-poster-top, #btn-jump-poster, #poster-section")
             .toggleClass("d-none", !hasContent);
     }
 
@@ -114,6 +106,7 @@
         $("#btn-mode-server").toggleClass("active", isServer);
         $("#btn-mode-player").toggleClass("active-syndie", !isServer);
         $("#player-search-panel").toggleClass("d-none", isServer);
+        $("#dossier-cover-stamp").text(isServer ? "УТВЕРЖДЕНО ЦК" : "ЛИЧНОЕ ДЕЛО");
         if (isServer) {
             $("#player-dashboard").addClass("d-none");
         } else {
@@ -390,43 +383,6 @@
         $("#btn-copy-share-link").on("click", function () {
             copyTextWithFeedback(window.location.href, $(this), '<i class="fa-solid fa-check me-1"></i> Скопировано!');
         });
-
-        // Story mode controls
-        $("#btn-open-story").on("click", openStoryMode);
-        $("#story-close").on("click", closeStoryMode);
-        $("#story-prev, #story-tap-prev").on("click", () => stepStory(-1));
-        $("#story-next, #story-tap-next").on("click", () => stepStory(1));
-        $("#story-play-pause").on("click", toggleStoryPause);
-
-        $(document).on("keydown", function (e) {
-            if (!state.story.open) return;
-            if (e.key === "Escape") {
-                closeStoryMode();
-            } else if (e.key === "ArrowRight") {
-                e.preventDefault();
-                stepStory(1);
-            } else if (e.key === "ArrowLeft") {
-                e.preventDefault();
-                stepStory(-1);
-            } else if (e.key === " ") {
-                e.preventDefault();
-                toggleStoryPause();
-            }
-        });
-
-        const overlayEl = document.getElementById("wrapped-story-overlay");
-        if (overlayEl) {
-            overlayEl.addEventListener("touchstart", (e) => {
-                if (e.touches && e.touches[0]) state.story.touchStartX = e.touches[0].clientX;
-            }, { passive: true });
-            overlayEl.addEventListener("touchend", (e) => {
-                if (!state.story.open || !e.changedTouches || !e.changedTouches[0]) return;
-                const dx = e.changedTouches[0].clientX - state.story.touchStartX;
-                if (Math.abs(dx) > 45) {
-                    stepStory(dx < 0 ? 1 : -1);
-                }
-            }, { passive: true });
-        }
 
         $(document).on("click", function (e) {
             if (!$(e.target).closest(".position-relative").length) {
@@ -762,8 +718,8 @@
                     {
                         label: "Раундов",
                         data: d.monthly_activity.map(m => m.rounds),
-                        backgroundColor: "rgba(56, 189, 248, 0.55)",
-                        borderColor: "#38bdf8",
+                        backgroundColor: "rgba(19, 101, 150, 0.72)",
+                        borderColor: "#104f7b",
                         borderWidth: 1,
                         yAxisID: "y",
                     },
@@ -771,14 +727,14 @@
                         label: "Средний экипаж",
                         data: d.monthly_activity.map(m => m.avg_crew),
                         type: "line",
-                        borderColor: "#fbbf24",
-                        backgroundColor: "rgba(251, 191, 36, 0.2)",
-                        tension: 0.3,
+                        borderColor: "#903e4c",
+                        backgroundColor: "rgba(144, 62, 76, 0.16)",
+                        tension: 0.25,
                         yAxisID: "y1",
                     }
                 ]
             },
-            options: darkDualAxisChartOptions("Раунды", "Ср. экипаж"),
+            options: paperDualAxisChartOptions("Раунды", "Ср. экипаж"),
         });
 
         // Hourly chart
@@ -789,12 +745,12 @@
                 datasets: [{
                     label: "Ср. экипаж за смену",
                     data: d.hourly_activity.map(h => h.avg_crew),
-                    backgroundColor: "rgba(52, 211, 153, 0.6)",
-                    borderColor: "#34d399",
+                    backgroundColor: "rgba(67, 91, 66, 0.72)",
+                    borderColor: "#334732",
                     borderWidth: 1,
                 }]
             },
-            options: darkSingleChartOptions(),
+            options: paperSingleChartOptions(),
         });
 
         // Servers
@@ -817,9 +773,9 @@
         if (ov.has_prev_year) {
             const rSign = ov.rounds_delta_pct > 0 ? "+" : "";
             const cSign = ov.avg_crew_delta_pct > 0 ? "+" : "";
-            yoyHtml = `<div class="p-2 rounded bg-dark bg-opacity-50 small mb-2">
-                <div>К ${ov.prev_year} году: <b>${fmtNum(ov.prev_year_rounds)}</b> → <b>${fmtNum(ov.total_rounds)}</b> смен (<span class="${ov.rounds_delta_pct >= 0 ? "text-success" : "text-danger"}">${rSign}${ov.rounds_delta_pct}%</span>)</div>
-                <div>Ср. экипаж: <b>${ov.prev_year_avg_crew}</b> → <b>${ov.avg_crew_per_round}</b> чел. (<span class="${ov.avg_crew_delta_pct >= 0 ? "text-success" : "text-danger"}">${cSign}${ov.avg_crew_delta_pct}%</span>)</div>
+            yoyHtml = `<div class="wrapped-inset small mb-2">
+                <div>К ${ov.prev_year} году: <b>${fmtNum(ov.prev_year_rounds)}</b> → <b>${fmtNum(ov.total_rounds)}</b> смен (<span class="${ov.rounds_delta_pct >= 0 ? "text-success" : "text-danger"} fw-bold">${rSign}${ov.rounds_delta_pct}%</span>)</div>
+                <div>Ср. экипаж: <b>${ov.prev_year_avg_crew}</b> → <b>${ov.avg_crew_per_round}</b> чел. (<span class="${ov.avg_crew_delta_pct >= 0 ? "text-success" : "text-danger"} fw-bold">${cSign}${ov.avg_crew_delta_pct}%</span>)</div>
             </div>`;
         }
         $("#srv-yoy-summary").html(yoyHtml);
@@ -867,9 +823,9 @@
         for (const c of chaosCards) {
             const subLine = c.subHtml !== undefined ? c.subHtml : esc(c.sub || "");
             chaosHtml += `<div class="col-6 col-md-4 col-lg-3">
-                <div class="nt-card py-2 px-3">
+                <div class="nt-card kpi-slip py-2 px-3">
                     <div class="small text-muted"><i class="fa-solid ${c.icon} me-1"></i>${esc(c.lbl)}</div>
-                    <div class="fs-4 fw-bold text-white mt-1">${esc(c.val)}</div>
+                    <div class="fs-4 wrapped-val-main mt-1">${esc(c.val)}</div>
                     <div class="text-muted" style="font-size:0.75rem;">${subLine}</div>
                 </div>
             </div>`;
@@ -935,14 +891,14 @@
         const dShift = hof.most_damaged;
         $("#srv-rich-dmg-records").html(`
             <h6 class="text-warning mb-2"><i class="fa-solid fa-crown me-1"></i>Рекорды смены</h6>
-            <div class="mb-2 p-2 rounded bg-dark bg-opacity-50">
+            <div class="mb-2 wrapped-inset">
                 <div class="small text-muted">Самый богатый сотрудник</div>
                 <div class="fs-5 fw-bold text-success">${esc(rShift.label || "—")}
                     ${rShift.round_id ? `<a class="small wrapped-link ms-2" href="/round/${rShift.round_id}">#${rShift.round_id}</a>` : ""}
                 </div>
                 <div class="small">${esc(rShift.sub_text || "Нет данных")}</div>
             </div>
-            <div class="p-2 rounded bg-dark bg-opacity-50">
+            <div class="wrapped-inset">
                 <div class="small text-muted">Главная «губка для урона»</div>
                 <div class="fs-5 fw-bold text-danger">${esc(dShift.label || "—")}
                     ${dShift.round_id ? `<a class="small wrapped-link ms-2" href="/round/${dShift.round_id}">#${dShift.round_id}</a>` : ""}
@@ -1023,7 +979,7 @@
 
         $("#srv-custom-polls").html((dem.custom_polls || []).slice(0, 5).map(p =>
             `<div class="quote-card py-1 px-2 mb-1">
-                <div class="text-white">${esc(p.question)}</div>
+                <div class="fw-semibold">${esc(p.question)}</div>
                 <div class="text-muted" style="font-size:0.75rem;">Победило: <b class="text-warning">«${esc(p.winner)}»</b> (${p.total_voters} гол.) · <a class="wrapped-link" href="/round/${p.round_id}">#${p.round_id}</a></div>
             </div>`
         ).join("") || '<span class="text-muted">Кастомных опросов не было</span>');
@@ -1046,7 +1002,7 @@
         }
         $("#srv-last-phrases").html(slice.map(q =>
             `<div class="quote-card">
-                <div class="fst-italic text-white">«${esc(q.text)}»</div>
+                <div class="fst-italic">«${esc(q.text)}»</div>
                 <div class="small text-muted mt-1">— <b class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</b> (${esc(q.role)}),
                     <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a> (${esc(q.date)})
                 </div>
@@ -1279,12 +1235,12 @@
             data: {
                 labels: d.crew.monthly.map(m => MONTHS_RU[m.month - 1]),
                 datasets: [
-                    { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts), backgroundColor: "rgba(56, 189, 248, 0.65)" },
-                    { label: "Роли антагониста", data: d.crew.monthly.map(m => m.antag_rounds), backgroundColor: "rgba(239, 68, 68, 0.75)" },
-                    { label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: "#00c5bd", tension: 0.3 },
+                    { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts), backgroundColor: "rgba(19, 101, 150, 0.74)", borderColor: "#104f7b", borderWidth: 1 },
+                    { label: "Роли антагониста", data: d.crew.monthly.map(m => m.antag_rounds), backgroundColor: "rgba(144, 62, 76, 0.78)", borderColor: "#712a36", borderWidth: 1 },
+                    { label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: "#435b42", backgroundColor: "rgba(67, 91, 66, 0.15)", tension: 0.25 },
                 ]
             },
-            options: darkSingleChartOptions(),
+            options: paperSingleChartOptions(),
         });
 
         // Departments & Jobs
@@ -1365,10 +1321,10 @@
                 datasets: [{
                     label: "Суммарный урон",
                     data: [dmg.brute, dmg.fire, dmg.toxin, dmg.oxy, dmg.brain, dmg.clone],
-                    backgroundColor: ["#ef4444", "#f97316", "#22c55e", "#38bdf8", "#a855f7", "#eab308"],
+                    backgroundColor: ["#c42828", "#d96412", "#2c8c3c", "#1875b8", "#7c3fa8", "#b58900"],
                 }]
             },
-            options: Object.assign(darkSingleChartOptions(), { indexAxis: "y" }),
+            options: Object.assign(paperSingleChartOptions(), { indexAxis: "y" }),
         });
 
         let timingHtml = "";
@@ -1509,7 +1465,7 @@
                         <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(b.avg_text)}"></div>
                     </div>
                     <div class="d-flex justify-content-between text-muted" style="font-size:0.73rem;">
-                        <span>Среднее (жёлтая черта): <b class="text-warning">${esc(b.avg_text)}</b></span>
+                        <span>Среднее по станции: <b class="text-danger">${esc(b.avg_text)}</b></span>
                         <span>Рекорд #1: <b class="text-info">${esc(b.leader_text)}</b></span>
                     </div>
                 </div>`;
@@ -1533,7 +1489,7 @@
         }
         $("#plr-last-phrases").html(slice.map(q =>
             `<div class="quote-card medbay-quote">
-                <div class="fst-italic text-white">«${esc(q.text)}»</div>
+                <div class="fst-italic">«${esc(q.text)}»</div>
                 <div class="small text-muted">${esc(q.author)} (${esc(q.role)}) · <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a></div>
             </div>`
         ).join(""));
@@ -1569,344 +1525,6 @@
         });
     }
 
-    // ==================== STORY MODE ====================
-    function buildServerStorySlides(d) {
-        const ov = d.overview;
-        const ce = d.chaos_and_economy;
-        const hof = d.hall_of_fame;
-        const dem = d.democracy || {};
-        const topMode = (d.top_modes || [])[0];
-        const topMap = (d.top_maps || [])[0];
-        const topHero = (hof.top_workaholics || [])[0];
-        const topKiller = (hof.top_killers || [])[0];
-        const topUplink = (d.antag_meta.top_uplink_items || [])[0];
-        const topRating = (dem.ratings || []).find(r => r.key === "generic_rating");
-        const bestRatedMode = (dem.best_rated_modes || [])[0];
-        const worstRatedMode = (dem.worst_rated_modes || [])[0];
-        const phrase = (hof.last_phrases || [])[0];
-
-        return [
-            {
-                badge: "ГЛАВА 1 · МАСШТАБ ГОДА",
-                title: `Год ${d.year} на Tau Ceti Station`,
-                hero: fmtNum(ov.total_rounds),
-                heroLabel: "космических смен сыграно за год",
-                stats: [
-                    { k: "Часов в космосе", v: fmtNum(ov.total_hours) },
-                    { k: "Выходов экипажа", v: fmtNum(ov.total_crew_entries) },
-                    { k: "Уникальных героев", v: fmtNum(ov.unique_characters) },
-                ],
-                foot: ov.has_prev_year
-                    ? `Сравнение с ${ov.prev_year}: ${ov.rounds_delta_pct >= 0 ? "+" : ""}${ov.rounds_delta_pct}% по раундам и ${ov.avg_crew_delta_pct >= 0 ? "+" : ""}${ov.avg_crew_delta_pct}% по экипажу`
-                    : `Пиковый онлайн смены: ${ov.peak_crew} человек`,
-            },
-            {
-                badge: "ГЛАВА 2 · ВЫЖИВАНИЕ И ХАОС",
-                title: "Цена спокойной смены",
-                hero: `${ov.survival_rate}%`,
-                heroLabel: "средняя выживаемость экипажа",
-                syndie: true,
-                stats: [
-                    { k: "Смертей всего", v: fmtNum(ce.total_deaths) },
-                    { k: "Ядерных взрывов", v: fmtNum(ce.nuked_count) },
-                    { k: "Призывов Нар-Си", v: fmtNum(ce.narsie_count) },
-                    { k: "Буллинг клоуна", v: fmtNum(ce.clown_abuse) },
-                ],
-                foot: ce.bloodiest_round?.round_id
-                    ? `Самая кровавая смена — #${ce.bloodiest_round.round_id} (${ce.bloodiest_round.label})`
-                    : `Отправлено ${fmtNum(ce.faxes_sent)} факсов в ЦК`,
-            },
-            {
-                badge: "ГЛАВА 3 · ПРОФЕССИИ И АНАРХИЯ",
-                title: "Кто держал станцию на плаву",
-                hero: `${ce.captainless_pct}%`,
-                heroLabel: "смен прошли без единого Капитана",
-                stats: [
-                    { k: "Главная карта", v: topMap ? topMap.name : "—" },
-                    { k: "Главный режим", v: topMode ? topMode.name : "—" },
-                    { k: "Опасная профессия", v: (hof.deadliest_jobs && hof.deadliest_jobs[0]) ? `${hof.deadliest_jobs[0].job} (${hof.deadliest_jobs[0].death_rate}%)` : "—" },
-                ],
-                foot: `Добыто ${fmtNum(ce.ore_mined)} руды и уничтожено ${fmtNum(ce.anomalies_destroyed)} аномалий`,
-            },
-            {
-                badge: "ГЛАВА 4 · ДЕМОКРАТИЯ И ОЦЕНКИ",
-                title: "Глас народа станции",
-                hero: topRating ? `${topRating.avg.toFixed(2)} / 5` : `${100 - Math.round(dem.transfer_continue_pct || 0)}%`,
-                heroLabel: topRating ? "средняя оценка раунда игроками" : "голосов за скорейший шаттл",
-                stats: [
-                    { k: "Лучший режим", v: bestRatedMode ? `${bestRatedMode.mode} (${bestRatedMode.avg.toFixed(2)})` : "—" },
-                    { k: "Душный режим", v: worstRatedMode ? `${worstRatedMode.mode} (${worstRatedMode.avg.toFixed(2)})` : "—" },
-                    { k: "Уйти в крио (трансфер)", v: `${fmtNum(dem.transfer_end)} из ${fmtNum(dem.transfer_total)}` },
-                ],
-                foot: (dem.custom_polls && dem.custom_polls[0])
-                    ? `Админ-опрос года: «${dem.custom_polls[0].question}» → ${dem.custom_polls[0].winner}`
-                    : "Демократия работала без сбоев",
-            },
-            {
-                badge: "ГЛАВА 5 · СИНДИКАТ",
-                title: "Тайная война в тенях",
-                hero: topUplink ? topUplink.name : "Аплинк",
-                heroLabel: topUplink ? `главный хит Аплинка (${topUplink.count} покупок · ${topUplink.winrate}% WR)` : "главный выбор агентов",
-                syndie: true,
-                stats: [
-                    { k: "Антагов (ckey)", v: fmtNum(ov.unique_antag_ckeys) },
-                    { k: "Раундов с рольками", v: fmtNum(d.antag_meta.total_antag_rounds) },
-                    { k: "Корги Ян на мясо", v: `${fmtNum(d.antag_meta.ian_meat_count)} раз` },
-                ],
-                foot: `Ликвидировано ядерных оперативников: ${fmtNum(ce.ops_killed)}`,
-            },
-            {
-                badge: "ГЛАВА 6 · ЛЕГЕНДЫ ГОДА",
-                title: "Лица в истории Tau Ceti",
-                hero: topHero ? topHero.name : "Экипаж",
-                heroLabel: topHero ? `главный работяга года (${topHero.count} смен)` : "главный герой",
-                stats: [
-                    { k: "Самый опасный", v: topKiller ? `${topKiller.name} (${topKiller.count})` : "—" },
-                    { k: "Миллионер смены", v: hof.richest_shift?.label || "—" },
-                    { k: "Топ Капитан", v: (hof.top_captains && hof.top_captains[0]) ? `${hof.top_captains[0].name} (${hof.top_captains[0].count})` : "—" },
-                ],
-                foot: phrase ? `Цитата года: «${phrase.text}» — ${phrase.author}` : "Станция ждёт новых героев!",
-            },
-            {
-                badge: "ФИНАЛ · ПОСТЕР ГОДА",
-                title: `Итоги ${d.year} готовы к шерингу!`,
-                isPosterSlide: true,
-            },
-        ];
-    }
-
-    function buildPlayerStorySlides(d) {
-        const favJob = (d.crew.top_jobs || [])[0];
-        const buddy = (d.crew.combat_buddies || [])[0];
-        const nemesis = (d.deaths.top_nemesis || [])[0];
-        const topVictim = (d.deaths.top_victims || [])[0];
-        const topRole = (d.antag.top_roles || [])[0];
-        const topBuy = (d.antag.top_uplink_items || [])[0];
-        const phrase = (d.deaths.last_phrases || [])[0];
-        const titleId = d.ckey ? d.ckey.toUpperCase() : (d.characters[0] || "Сотрудник");
-
-        return [
-            {
-                badge: "ЛИЧНОЕ ДЕЛО · СТАРТ",
-                title: `Привет, ${titleId}! Вот твой ${d.year} год`,
-                hero: fmtNum(d.crew.total_shifts),
-                heroLabel: `смен за экипаж за ${fmtNum(d.crew.active_days)} активных дней`,
-                stats: [
-                    { k: "Любимая должность", v: favJob ? `${favJob.name} (${favJob.count})` : "—" },
-                    { k: "Любимая карта", v: d.crew.favorite_map || "—" },
-                    { k: "Прайм-тайм", v: d.crew.favorite_daytime || "—" },
-                ],
-                foot: d.percentiles && d.percentiles[0] ? `Достижение: ${d.percentiles[0].label}` : "Добро пожаловать на борт!",
-            },
-            {
-                badge: "ТВОЙ РАНГ НА СТАНЦИИ",
-                title: d.archetype.title,
-                hero: (d.rankings && d.rankings[0])
-                    ? (d.rankings[0].rank === 1 ? `#1 ${d.rankings[0].title}` : `#${d.rankings[0].rank} из ${fmtNum(d.rankings[0].total_peers)}`)
-                    : d.archetype.subtitle,
-                heroLabel: (d.rankings && d.rankings[0])
-                    ? `${d.rankings[0].title}: ${d.rankings[0].value_label} (обошёл ${d.rankings[0].beat_pct}% коллег)`
-                    : d.archetype.description,
-                syndie: d.archetype.theme === "syndicate",
-                stats: (d.rankings && d.rankings.length > 0)
-                    ? d.rankings.slice(0, 4).map(r => ({
-                        k: r.title,
-                        v: r.rank === 1 ? `🏆 #1 (${r.value_label})` : `#${r.rank} · Топ-${r.top_pct}% (${r.value_label})`
-                    }))
-                    : (d.percentiles || []).slice(0, 3).map(p => ({ k: "Перцентиль", v: p.label })),
-                foot: d.crawler_hours > 0 ? `Всего наиграно на Tau Ceti: ${fmtNum(d.crawler_hours)} часов` : d.archetype.description,
-            },
-            {
-                badge: "БОЕВЫЕ ТОВАРИЩИ",
-                title: buddy ? `Главный напарник — ${buddy.name}` : "Одинокий волк космоса",
-                hero: buddy ? `${fmtNum(buddy.count)} смен` : `${fmtNum(d.crew.total_shifts)} смен`,
-                heroLabel: buddy ? "вы провели в одном экипаже плечом к плечу" : "ты чаще полагался только на себя",
-                stats: (d.crew.combat_buddies || []).slice(1, 4).map(b => ({ k: "Также рядом", v: `${b.name} (${b.count})` })),
-                foot: `Любимая раса: ${d.crew.favorite_species || "Human"} · Указов/факсов: ${fmtNum(d.crew.announces_count + d.crew.faxes_count)}`,
-            },
-            {
-                badge: "МЕДКАРТА И НЕУДАЧИ",
-                title: "Цена работы на NanoTrasen",
-                hero: `${d.crew.survival_rate}%`,
-                heroLabel: `выживаемости при ${fmtNum(d.deaths.total_deaths)} смертях`,
-                stats: [
-                    { k: "Главная угроза", v: d.deaths.main_cause },
-                    { k: "Главный Немезис", v: nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет" },
-                    { k: "Средняя минута смерти", v: d.deaths.avg_death_min > 0 ? `${d.deaths.avg_death_min}-я мин.` : "—" },
-                ],
-                foot: phrase ? `Последние слова: «${phrase.text}»` : "Медбей всегда рядом",
-            },
-            {
-                badge: "НА ПРИЦЕЛЕ И В БОЮ",
-                title: "Контракты и твои фраги",
-                hero: fmtNum(d.deaths.kills_total || 0),
-                heroLabel: "противников повержено тобой за год",
-                stats: [
-                    { k: "Контрактов на тебя", v: fmtNum(d.targeted.times_targeted) },
-                    { k: "Пережито покушений", v: `${d.targeted.survival_pct}%` },
-                    { k: "Частая жертва", v: topVictim ? `${topVictim.name} (${topVictim.count}x)` : "—" },
-                ],
-                foot: d.deaths.self_kills > 0 ? `Самоподрывов и суицидов: ${d.deaths.self_kills}` : `Медалей и ачивок за год: ${(d.targeted.medals || []).length + (d.targeted.achievements || []).length}`,
-            },
-            {
-                badge: "СЕКРЕТНОЕ ДОСЬЕ СИНДИКАТА",
-                title: d.has_antag_data ? "Операции в тенях" : "Безупречная репутация",
-                hero: d.has_antag_data ? `${d.antag.winrate}% WR` : "0 ролей",
-                heroLabel: d.has_antag_data ? `за ${d.antag.antag_rounds} раундов на рольках (ΔMMR ${d.antag.year_mmr_delta >= 0 ? "+" : ""}${d.antag.year_mmr_delta})` : "агент Синдиката внутри тебя ещё спит",
-                syndie: d.has_antag_data,
-                stats: d.has_antag_data ? [
-                    { k: "Главная роль", v: topRole ? `${topRole.name} (${topRole.count})` : "—" },
-                    { k: "Хит Аплинка", v: topBuy ? `${topBuy.name} (${topBuy.count}x)` : "—" },
-                    { k: "Потрачено TC", v: `${fmtNum(d.antag.total_tc_spent)} TC` },
-                ] : [],
-                foot: d.has_antag_data ? `Целей выполнено: ${d.antag.completed_objectives} из ${d.antag.total_objectives} (${d.antag.objective_rate}%)` : "Центком гордится твоей лояльностью!",
-            },
-            {
-                badge: "ФИНАЛ · ТВОЯ КАРТОЧКА",
-                title: `Поделись итогами ${d.year} в Discord и Telegram!`,
-                isPosterSlide: true,
-            },
-        ];
-    }
-
-    function openStoryMode() {
-        const slides = (state.mode === "player" && state.playerData)
-            ? buildPlayerStorySlides(state.playerData)
-            : (state.serverData ? buildServerStorySlides(state.serverData) : []);
-        if (slides.length === 0) return;
-
-        state.story.open = true;
-        state.story.slides = slides;
-        state.story.idx = 0;
-        state.story.paused = false;
-
-        $("body").addClass("story-open");
-        $("#wrapped-story-overlay").removeClass("d-none paused");
-        $("#story-play-pause").html('<i class="fa-solid fa-pause"></i>');
-        $("#story-header-label").text(
-            state.mode === "player" && state.playerData
-                ? `TAU CETI WRAPPED ${state.year} · ${(state.playerData.ckey || state.playerData.characters[0] || "ДОСЬЕ").toUpperCase()}`
-                : `TAU CETI WRAPPED ${state.year} · ИТОГИ СТАНЦИИ`
-        );
-
-        renderStorySlide();
-    }
-
-    function closeStoryMode() {
-        state.story.open = false;
-        clearTimeout(state.story.timer);
-        $("body").removeClass("story-open");
-        $("#wrapped-story-overlay").addClass("d-none");
-    }
-
-    function toggleStoryPause() {
-        state.story.paused = !state.story.paused;
-        $("#wrapped-story-overlay").toggleClass("paused", state.story.paused);
-        $("#story-play-pause").html(state.story.paused ? '<i class="fa-solid fa-play"></i>' : '<i class="fa-solid fa-pause"></i>');
-        clearTimeout(state.story.timer);
-        if (!state.story.paused && state.story.idx < state.story.slides.length - 1) {
-            state.story.timer = setTimeout(() => stepStory(1), 7000);
-        }
-    }
-
-    function stepStory(delta) {
-        if (!state.story.open) return;
-        const nextIdx = state.story.idx + delta;
-        if (nextIdx < 0) return;
-        if (nextIdx >= state.story.slides.length) {
-            closeStoryMode();
-            return;
-        }
-        state.story.idx = nextIdx;
-        renderStorySlide();
-    }
-
-    function renderStorySlide() {
-        clearTimeout(state.story.timer);
-        const slides = state.story.slides;
-        const idx = state.story.idx;
-        const slide = slides[idx];
-
-        let progHtml = "";
-        for (let i = 0; i < slides.length; i++) {
-            const cls = i < idx ? "done" : (i === idx ? "active" : "");
-            progHtml += `<div class="story-progress-seg ${cls}"><div class="story-progress-fill"></div></div>`;
-        }
-        $("#story-progress-bar").html(progHtml);
-        $("#story-counter").text(`${idx + 1} / ${slides.length}`);
-        $("#story-next").html(idx === slides.length - 1 ? 'Готово <i class="fa-solid fa-check ms-1"></i>' : 'Далее <i class="fa-solid fa-arrow-right ms-1"></i>');
-        $("#story-prev").prop("disabled", idx === 0);
-
-        if (slide.isPosterSlide) {
-            $("#story-stage").html(`
-                <div class="badge bg-info text-dark mb-2">${esc(slide.badge)}</div>
-                <h3 class="fw-bold mb-3">${esc(slide.title)}</h3>
-                <div class="mb-3">
-                    <canvas id="story-poster-preview" width="1200" height="630" style="max-width:100%;height:auto;border-radius:10px;border:1px solid #38bdf8;box-shadow:0 12px 32px rgba(0,0,0,0.6);"></canvas>
-                </div>
-                <div class="d-flex flex-wrap justify-content-center gap-2" style="position:relative;z-index:5;">
-                    <button type="button" class="btn btn-sm btn-info fw-semibold" id="story-btn-copy-img"><i class="fa-regular fa-copy me-1"></i>Скопировать картинку</button>
-                    <button type="button" class="btn btn-sm btn-success fw-semibold" id="story-btn-dl-img"><i class="fa-solid fa-download me-1"></i>Скачать PNG</button>
-                    <button type="button" class="btn btn-sm btn-outline-info" id="story-btn-copy-url"><i class="fa-solid fa-link me-1"></i>Ссылка</button>
-                    <button type="button" class="btn btn-sm btn-outline-light" id="story-btn-to-full">К полному досье</button>
-                </div>
-            `);
-            const previewCanvas = document.getElementById("story-poster-preview");
-            if (previewCanvas) drawPosterToCanvas(previewCanvas);
-            $("#story-btn-copy-img").on("click", () => copyPosterToClipboard("#story-btn-copy-img"));
-            $("#story-btn-dl-img").on("click", downloadPosterPNG);
-            $("#story-btn-copy-url").on("click", function () {
-                copyTextWithFeedback(window.location.href, $(this), '<i class="fa-solid fa-check me-1"></i>Скопировано!');
-            });
-            $("#story-btn-to-full").on("click", closeStoryMode);
-            return;
-        }
-
-        const statsHtml = (slide.stats || []).map(st =>
-            `<div class="story-stat-box">
-                <div class="small text-muted mb-1">${esc(st.k)}</div>
-                <div class="fw-bold text-white fs-5">${esc(st.v)}</div>
-            </div>`
-        ).join("");
-
-        $("#story-stage").html(`
-            <div class="badge ${slide.syndie ? "bg-danger" : "bg-info text-dark"} mb-2">${esc(slide.badge)}</div>
-            <h3 class="fw-bold mb-3">${esc(slide.title)}</h3>
-            <div class="story-hero-num ${slide.syndie ? "story-syndie-num" : ""}" id="story-hero-num">${esc(slide.hero)}</div>
-            <div class="text-light opacity-75 mt-2 mx-auto" style="max-width:580px;">${esc(slide.heroLabel)}</div>
-            ${statsHtml ? `<div class="story-stat-grid">${statsHtml}</div>` : ""}
-            ${slide.foot ? `<div class="small text-warning mt-3">${esc(slide.foot)}</div>` : ""}
-        `);
-
-        animateCountUp(document.getElementById("story-hero-num"), slide.hero);
-
-        if (!state.story.paused && idx < slides.length - 1) {
-            state.story.timer = setTimeout(() => stepStory(1), 7000);
-        }
-    }
-
-    function animateCountUp(el, rawText) {
-        if (!el || !rawText) return;
-        const clean = String(rawText).trim();
-        // Only animate pure integers/percentages like "1 292" or "64.5%"
-        const match = clean.match(/^([\d\s\u00a0]+)(%)?$/);
-        if (!match) return;
-        const target = parseInt(match[1].replace(/[\s\u00a0]/g, ""), 10);
-        if (isNaN(target) || target <= 0) return;
-        const suffix = match[2] || "";
-        const duration = 550;
-        const start = performance.now();
-        function frame(now) {
-            const t = Math.min(1, (now - start) / duration);
-            const eased = 1 - Math.pow(1 - t, 3);
-            const cur = Math.round(target * eased);
-            el.textContent = fmtNum(cur) + suffix;
-            if (t < 1) requestAnimationFrame(frame);
-            else el.textContent = clean;
-        }
-        requestAnimationFrame(frame);
-    }
-
     // ==================== POSTER CANVAS (1200x630) ====================
     function drawPoster() {
         const canvas = document.getElementById("wrapped-poster-canvas");
@@ -1917,14 +1535,69 @@
         const theme = isPlayer ? (state.playerData.archetype.theme || "nt") : "nt";
         switch (theme) {
             case "syndicate":
-                return { c0: "#3f0608", c1: "#140307", accent: "#ef4444", sub: "#fca5a5" };
+                return {
+                    isSyndie: true,
+                    bg0: "#630404", bg1: "#250202",
+                    barColor: "#910101", cardBg: "rgba(20, 2, 2, 0.85)",
+                    border: "#ef4444", ink: "#fdf2f2", muted: "#d7a6a6",
+                    accent: "#ff6b6b", sub: "#ffd166", stamp: "SYNDICATE"
+                };
             case "medbay":
-                return { c0: "#08353d", c1: "#07151c", accent: "#00c5bd", sub: "#67e8f9" };
+                return {
+                    isSyndie: false,
+                    bg0: "#eff6f5", bg1: "#deecea",
+                    barColor: "#0e8a84", cardBg: "#fbfefd",
+                    border: "#5c8c89", ink: "#1d2732", muted: "#4c5d6a",
+                    accent: "#0e8a84", sub: "#0a5f5b", stamp: "MEDBAY CLEAR"
+                };
             case "gold":
-                return { c0: "#422f09", c1: "#171105", accent: "#fbbf24", sub: "#fde68a" };
+                return {
+                    isSyndie: false,
+                    bg0: "#fbf3df", bg1: "#f0e1be",
+                    barColor: "#b5820d", cardBg: "#fffaf0",
+                    border: "#a3833b", ink: "#1d2732", muted: "#5c5036",
+                    accent: "#b5820d", sub: "#7a5000", stamp: "COMMENDED"
+                };
             default:
-                return { c0: "#0f2240", c1: "#070c17", accent: "#38bdf8", sub: "#93c5fd" };
+                return {
+                    isSyndie: false,
+                    bg0: "#fbf3e5", bg1: "#eee1cc",
+                    barColor: "#4f687e", cardBg: "#fdf8ee",
+                    border: "#4f687e", ink: "#1d2732", muted: "#4c5d6a",
+                    accent: "#1c71b1", sub: "#104f7b", stamp: "APPROVED"
+                };
         }
+    }
+
+    function drawPosterNanotrasenEmblem(ctx, x, y, w, h, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(w / 425, h / 200);
+        ctx.fillStyle = color;
+        const p1 = new Path2D("M178.004.039H106.8a6.761 6.026 0 0 0-6.761 6.025v187.872a6.761 6.026 0 0 0 6.761 6.025h53.107a6.761 6.026 0 0 0 6.762-6.025V92.392l72.216 104.7a6.761 6.026 0 0 0 5.76 2.87H318.2a6.761 6.026 0 0 0 6.761-6.026V6.064A6.761 6.026 0 0 0 318.2.04h-54.717a6.761 6.026 0 0 0-6.76 6.025v102.62L183.763 2.909a6.761 6.026 0 0 0-5.76-2.87z");
+        const p2 = new Path2D("M4.845 22.109A13.412 12.502 0 0 1 13.478.039h66.118A5.365 5 0 0 1 84.96 5.04v79.88z");
+        const p3 = new Path2D("M420.155 177.891a13.412 12.502 0 0 1-8.633 22.07h-66.118a5.365 5 0 0 1-5.365-5.001v-79.88z");
+        ctx.fill(p1);
+        ctx.fill(p2);
+        ctx.fill(p3);
+        ctx.restore();
+    }
+
+    function drawPosterStamp(ctx, text, cx, cy, color) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.18);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(-98, -24, 196, 48);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-93, -19, 186, 38);
+        ctx.fillStyle = color;
+        ctx.font = "bold 20px 'Arial Narrow', Verdana, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, 0, 1, 176);
+        ctx.restore();
     }
 
     function drawPosterToCanvas(canvas) {
@@ -1934,32 +1607,96 @@
 
         // Background
         const bgGrad = ctx.createLinearGradient(0, 0, 1200, 630);
-        bgGrad.addColorStop(0, pal.c0);
-        bgGrad.addColorStop(1, pal.c1);
+        bgGrad.addColorStop(0, pal.bg0);
+        bgGrad.addColorStop(1, pal.bg1);
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, 1200, 630);
 
-        // Subtle HUD grid & border
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
-        ctx.lineWidth = 1;
-        for (let gx = 40; gx < 1200; gx += 60) {
-            ctx.beginPath(); ctx.moveTo(gx, 20); ctx.lineTo(gx, 610); ctx.stroke();
+        if (pal.isSyndie) {
+            // Subtle Syndicate grid + hazard top stripe
+            ctx.strokeStyle = "rgba(255, 100, 100, 0.08)";
+            ctx.lineWidth = 1;
+            for (let gx = 40; gx < 1200; gx += 60) {
+                ctx.beginPath(); ctx.moveTo(gx, 20); ctx.lineTo(gx, 610); ctx.stroke();
+            }
+            ctx.fillStyle = pal.barColor;
+            ctx.fillRect(20, 20, 1160, 22);
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(20, 20, 1160, 590);
+        } else {
+            // Subtle graph-paper lines, left ledger margin & binder holes
+            ctx.strokeStyle = "rgba(79, 104, 126, 0.09)";
+            ctx.lineWidth = 1;
+            for (let gx = 64; gx < 1180; gx += 48) {
+                ctx.beginPath(); ctx.moveTo(gx, 22); ctx.lineTo(gx, 608); ctx.stroke();
+            }
+            for (let gy = 48; gy < 608; gy += 48) {
+                ctx.beginPath(); ctx.moveTo(22, gy); ctx.lineTo(1178, gy); ctx.stroke();
+            }
+            // Crimson margin rule
+            ctx.strokeStyle = "rgba(157, 43, 43, 0.35)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(64, 20); ctx.lineTo(64, 610); ctx.stroke();
+            // Binder punch holes
+            for (let hy = 62; hy <= 575; hy += 74) {
+                ctx.fillStyle = "#0c1929";
+                ctx.beginPath(); ctx.arc(41, hy, 7, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = "#7f93a1";
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
+            // Outer steel frame
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(20, 20, 1160, 590);
+            ctx.lineWidth = 1;
+            ctx.strokeRect(25, 25, 1150, 580);
         }
-        ctx.strokeStyle = pal.accent;
-        ctx.lineWidth = 4;
-        ctx.strokeRect(20, 20, 1160, 590);
 
-        // Header
-        ctx.fillStyle = pal.sub;
-        ctx.font = "bold 20px Verdana, sans-serif";
+        const contentX = pal.isSyndie ? 54 : 84;
+        const headerY = pal.isSyndie ? 60 : 42;
+
+        if (!pal.isSyndie) {
+            // Left Classified Emblem Box matching dossier_empty.png
+            ctx.fillStyle = "rgba(255, 252, 245, 0.72)";
+            ctx.fillRect(contentX, headerY, 134, 112);
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 2.5;
+            ctx.strokeRect(contentX, headerY, 134, 112);
+            drawPosterNanotrasenEmblem(ctx, contentX + 24, headerY + 14, 86, 50, pal.border);
+            ctx.fillStyle = pal.border;
+            ctx.font = "bold 11px Consolas, monospace";
+            ctx.textAlign = "center";
+            ctx.fillText("CLASSIFIED", contentX + 67, headerY + 86);
+            ctx.fillText("INFORMATION", contentX + 67, headerY + 101);
+
+            // Thick steel Title Bar
+            const barX = contentX + 150;
+            const barW = 1152 - barX;
+            ctx.fillStyle = "rgba(255, 252, 245, 0.55)";
+            ctx.fillRect(barX, headerY, barW, 112);
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 5;
+            ctx.strokeRect(barX, headerY, barW, 112);
+        }
+
+        const titleX = pal.isSyndie ? contentX : contentX + 172;
+        const titleMaxW = pal.isSyndie ? 810 : 680;
         ctx.textAlign = "left";
-        ctx.fillText(`TAU CETI STATION · ИТОГИ ${state.year} ГОДА`, 55, 68);
+        ctx.fillStyle = pal.sub;
+        ctx.font = "bold 16px Consolas, monospace";
+        ctx.fillText(`TAU CETI STATION // ИТОГИ ${state.year} ГОДА`, titleX, headerY + 32);
 
         if (!isPlayer && state.serverData) {
             const d = state.serverData;
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "bold 42px Verdana, sans-serif";
-            ctx.fillText("ХРОНИКА СТАНЦИИ", 55, 122);
+            ctx.fillStyle = pal.ink;
+            ctx.font = "bold 36px 'Arial Narrow', Verdana, sans-serif";
+            ctx.fillText("ДОСЬЕ ЦЕНТКОМА: ХРОНИКА СТАНЦИИ", titleX, headerY + 76, titleMaxW);
+
+            ctx.fillStyle = pal.muted;
+            ctx.font = "15px Verdana, sans-serif";
+            ctx.fillText("CENTCOM EMPLOYEE BUREAU · NSS EXODUS", titleX, headerY + 100, titleMaxW);
 
             const cards = [
                 { k: "СМЕН ЗА ГОД", v: fmtNum(d.overview.total_rounds), s: `${fmtNum(d.overview.total_hours)} ч. в космосе` },
@@ -1967,44 +1704,43 @@
                 { k: "СМЕРТЕЙ / ЯДЕРОК", v: `${fmtNum(d.chaos_and_economy.total_deaths)} / ${d.chaos_and_economy.nuked_count}`, s: `Без Капитана: ${d.chaos_and_economy.captainless_pct}%` },
                 { k: "БУЛЛИНГ КЛОУНА", v: fmtNum(d.chaos_and_economy.clown_abuse), s: `Яна на мясо: ${d.antag_meta.ian_meat_count}x` },
             ];
-            drawPosterCards(ctx, cards, 55, 165, pal.accent);
+            drawPosterCards(ctx, cards, contentX, 184, pal);
 
             const topMode = (d.top_modes || [])[0];
             const topUplink = (d.antag_meta.top_uplink_items || [])[0];
             const topHero = (d.hall_of_fame.top_workaholics || [])[0];
-            ctx.fillStyle = "#e2e8f0";
-            ctx.font = "20px Verdana, sans-serif";
-            ctx.fillText(`Главный режим: ${topMode ? `${topMode.name} (${topMode.count})` : "—"}`, 55, 445, 760);
-            ctx.fillText(`Хит Аплинка: ${topUplink ? `${topUplink.name} (${topUplink.count}x)` : "—"}`, 55, 485, 760);
-            ctx.fillText(`Главный работяга: ${topHero ? `${topHero.name} (${topHero.count} смен)` : "—"}`, 55, 525, 760);
+            ctx.fillStyle = pal.ink;
+            ctx.font = "18px Verdana, sans-serif";
+            ctx.fillText(`Главный режим: ${topMode ? `${topMode.name} (${topMode.count})` : "—"}`, contentX, 440, 720);
+            ctx.fillText(`Хит Аплинка: ${topUplink ? `${topUplink.name} (${topUplink.count}x)` : "—"}`, contentX, 478, 720);
+            ctx.fillText(`Главный работяга: ${topHero ? `${topHero.name} (${topHero.count} смен)` : "—"}`, contentX, 516, 720);
 
-            drawPosterSparkline(ctx, (d.monthly_activity || []).map(m => m.rounds), 840, 410, 305, 130, pal.accent, "Смены по месяцам");
+            drawPosterSparkline(ctx, (d.monthly_activity || []).map(m => m.rounds), 835, 398, 315, 145, pal, "Смены по месяцам");
+            drawPosterStamp(ctx, "APPROVED // ЦК", 1042, 98, "rgba(157, 43, 43, 0.72)");
         } else if (isPlayer) {
             const d = state.playerData;
             const titleId = d.ckey ? d.ckey.toUpperCase() : (d.characters[0] || "СОТРУДНИК");
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "bold 36px Verdana, sans-serif";
-            ctx.fillText(`${titleId} — ${d.archetype.title}`, 55, 120, 820);
+            ctx.fillStyle = pal.ink;
+            ctx.font = "bold 32px 'Arial Narrow', Verdana, sans-serif";
+            ctx.fillText(`${titleId} — ${d.archetype.title}`, titleX, headerY + 72, titleMaxW);
 
-            ctx.fillStyle = "#fbbf24";
-            ctx.font = "19px Verdana, sans-serif";
-            ctx.fillText(d.archetype.subtitle, 55, 152, 820);
+            ctx.fillStyle = pal.isSyndie ? "#ffd166" : "#8a5400";
+            ctx.font = "bold 16px Verdana, sans-serif";
+            ctx.fillText(d.archetype.subtitle, titleX, headerY + 98, titleMaxW);
 
             if (d.percentiles && d.percentiles.length > 0) {
-                const topBadges = d.percentiles.slice(0, 2);
-                topBadges.forEach((pb, bi) => {
-                    const bx = 875;
-                    const by = 42 + bi * 50;
-                    ctx.fillStyle = pb.rank === 1 ? "rgba(180, 83, 9, 0.45)" : "rgba(15, 23, 42, 0.85)";
-                    ctx.fillRect(bx, by, 270, 40);
-                    ctx.strokeStyle = "#fbbf24";
-                    ctx.lineWidth = pb.rank === 1 ? 2.5 : 1.5;
-                    ctx.strokeRect(bx, by, 270, 40);
-                    ctx.fillStyle = pb.rank === 1 ? "#fef08a" : "#fde68a";
-                    ctx.font = "bold 13px Verdana, sans-serif";
-                    ctx.textAlign = "center";
-                    ctx.fillText(pb.label, bx + 135, by + 25, 252);
-                });
+                const topBadge = d.percentiles[0];
+                const bx = 870;
+                const by = 132;
+                ctx.fillStyle = pal.isSyndie ? "rgba(20, 2, 2, 0.85)" : "#fbf0cf";
+                ctx.fillRect(bx, by, 275, 34);
+                ctx.strokeStyle = pal.isSyndie ? "#fbbf24" : "#b5820d";
+                ctx.lineWidth = 1.5;
+                ctx.strokeRect(bx, by, 275, 34);
+                ctx.fillStyle = pal.isSyndie ? "#fef08a" : "#6b4500";
+                ctx.font = "bold 12px Consolas, monospace";
+                ctx.textAlign = "center";
+                ctx.fillText(topBadge.label, bx + 137, by + 21, 255);
                 ctx.textAlign = "left";
             }
 
@@ -2014,7 +1750,7 @@
                 { k: "АНТАГ-РАУНДОВ", v: fmtNum(d.antag.antag_rounds), s: `Винрейт: ${d.antag.winrate}%` },
                 { k: "ЦЕЛЬЮ СИНДИКАТА", v: fmtNum(d.targeted.times_targeted), s: `Пережито: ${d.targeted.survival_pct}%` },
             ];
-            drawPosterCards(ctx, cards, 55, 185, pal.accent);
+            drawPosterCards(ctx, cards, contentX, 184, pal);
 
             const favJob = (d.crew.top_jobs || [])[0];
             const jobRankNote = favJob && favJob.rank > 0 && (favJob.rank <= 10 || favJob.top_pct <= 25)
@@ -2022,73 +1758,85 @@
                 : "";
             const buddy = (d.crew.combat_buddies || [])[0];
             const nemesis = (d.deaths.top_nemesis || [])[0];
-            ctx.fillStyle = "#e2e8f0";
-            ctx.font = "19px Verdana, sans-serif";
-            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"} · Карта: ${d.crew.favorite_map || "—"}`, 55, 445, 760);
-            ctx.fillText(`Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`, 55, 485, 760);
-            ctx.fillText(`Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет"} · Причина: ${d.deaths.main_cause}`, 55, 525, 760);
+            ctx.fillStyle = pal.ink;
+            ctx.font = "18px Verdana, sans-serif";
+            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"} · Карта: ${d.crew.favorite_map || "—"}`, contentX, 440, 720);
+            ctx.fillText(`Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`, contentX, 478, 720);
+            ctx.fillText(`Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет"} · Причина: ${d.deaths.main_cause}`, contentX, 516, 720);
 
-            drawPosterSparkline(ctx, (d.crew.monthly || []).map(m => m.crew_shifts + m.antag_rounds), 840, 410, 305, 130, pal.accent, "Активность по месяцам");
+            drawPosterSparkline(ctx, (d.crew.monthly || []).map(m => m.crew_shifts + m.antag_rounds), 835, 398, 315, 145, pal, "Активность по месяцам");
+            drawPosterStamp(ctx, pal.stamp, 1048, 72, pal.isSyndie ? "rgba(255, 92, 92, 0.82)" : "rgba(157, 43, 43, 0.72)");
         }
 
-        ctx.fillStyle = "#94a3b8";
-        ctx.font = "15px Verdana, sans-serif";
+        ctx.fillStyle = pal.muted;
+        ctx.font = "13px Consolas, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("CONFIDENTIAL DOCUMENT PREPARED BY CENTCOM EMPLOYEE BUREAU", contentX, 586);
         ctx.textAlign = "right";
-        ctx.fillText("ssstatistics · ProjectTau /wrapped", 1145, 586);
+        ctx.fillText("ProjectTau /wrapped · Tau Ceti Classic", 1150, 586);
+        ctx.textAlign = "left";
     }
 
-    function drawPosterCards(ctx, cards, startX, y, accentColor) {
-        const w = 258, h = 190, gap = 24;
+    function drawPosterCards(ctx, cards, startX, y, pal) {
+        const totalAvail = 1150 - startX;
+        const gap = 18;
+        const w = Math.floor((totalAvail - gap * 3) / 4);
+        const h = 182;
         cards.forEach((c, idx) => {
             const x = startX + idx * (w + gap);
-            ctx.fillStyle = "rgba(15, 23, 42, 0.84)";
+            ctx.fillStyle = pal.cardBg;
             ctx.fillRect(x, y, w, h);
-            ctx.strokeStyle = accentColor;
-            ctx.lineWidth = 2;
+            ctx.strokeStyle = pal.isSyndie ? "rgba(239, 68, 68, 0.55)" : "#9cabb2";
+            ctx.lineWidth = 1.5;
             ctx.strokeRect(x, y, w, h);
 
-            ctx.fillStyle = "#94a3b8";
-            ctx.font = "bold 14px Verdana, sans-serif";
+            // Top & left department accent stripe
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(x, y, w, 4);
+            ctx.fillRect(x, y, 4, h);
+
+            ctx.fillStyle = pal.muted;
+            ctx.font = "bold 12px Consolas, monospace";
             ctx.textAlign = "left";
-            ctx.fillText(c.k, x + 18, y + 36, w - 32);
+            ctx.fillText(c.k, x + 16, y + 34, w - 28);
 
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "bold 38px Verdana, sans-serif";
-            ctx.fillText(c.v, x + 18, y + 104, w - 32);
+            ctx.fillStyle = pal.ink;
+            ctx.font = "bold 34px 'Arial Narrow', Verdana, sans-serif";
+            ctx.fillText(c.v, x + 16, y + 98, w - 28);
 
-            ctx.fillStyle = accentColor;
-            ctx.font = "16px Verdana, sans-serif";
-            ctx.fillText(c.s, x + 18, y + 154, w - 32);
+            ctx.fillStyle = pal.sub;
+            ctx.font = "14px Verdana, sans-serif";
+            ctx.fillText(c.s, x + 16, y + 148, w - 28);
         });
     }
 
-    function drawPosterSparkline(ctx, values, x, y, w, h, color, label) {
-        ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+    function drawPosterSparkline(ctx, values, x, y, w, h, pal, label) {
+        ctx.fillStyle = pal.cardBg;
         ctx.fillRect(x, y, w, h);
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.3)";
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = pal.isSyndie ? "rgba(239, 68, 68, 0.45)" : pal.border;
+        ctx.lineWidth = 1.5;
         ctx.strokeRect(x, y, w, h);
 
-        ctx.fillStyle = "#94a3b8";
-        ctx.font = "bold 12px Verdana, sans-serif";
+        ctx.fillStyle = pal.muted;
+        ctx.font = "bold 12px Consolas, monospace";
         ctx.textAlign = "left";
-        ctx.fillText(label, x + 12, y + 20);
+        ctx.fillText(label.toUpperCase(), x + 12, y + 20);
 
         const maxVal = Math.max(...values, 1);
         const barGap = 4;
         const innerW = w - 24;
         const barW = Math.floor((innerW - barGap * 11) / 12);
-        const baseY = y + h - 22;
-        const maxBarH = h - 50;
+        const baseY = y + h - 24;
+        const maxBarH = h - 54;
 
         values.slice(0, 12).forEach((v, idx) => {
             const bh = Math.max(3, Math.round((v / maxVal) * maxBarH));
             const bx = x + 12 + idx * (barW + barGap);
-            ctx.fillStyle = v > 0 ? color : "rgba(148, 163, 184, 0.2)";
+            ctx.fillStyle = v > 0 ? pal.accent : (pal.isSyndie ? "rgba(255, 255, 255, 0.14)" : "rgba(79, 104, 126, 0.2)");
             ctx.fillRect(bx, baseY - bh, barW, bh);
 
-            ctx.fillStyle = "#64748b";
-            ctx.font = "9px Verdana, sans-serif";
+            ctx.fillStyle = pal.muted;
+            ctx.font = "10px Consolas, monospace";
             ctx.textAlign = "center";
             ctx.fillText(MONTHS_RU[idx][0], bx + barW / 2, y + h - 8);
         });
@@ -2252,34 +2000,36 @@
         $(sel).html(html);
     }
 
-    function darkSingleChartOptions() {
+    function paperSingleChartOptions() {
         return {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { labels: { color: "#cbd5e1" } } },
+            animation: { duration: 250 },
+            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
             scales: {
-                x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.12)" } },
-                y: { beginAtZero: true, ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.12)" } },
+                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
+                y: { beginAtZero: true, ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
             }
         };
     }
 
-    function darkDualAxisChartOptions(yLabel, y1Label) {
+    function paperDualAxisChartOptions(yLabel, y1Label) {
         return {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { labels: { color: "#cbd5e1" } } },
+            animation: { duration: 250 },
+            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
             scales: {
-                x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.12)" } },
+                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
                 y: {
                     type: "linear", position: "left", beginAtZero: true,
-                    title: { display: true, text: yLabel, color: "#38bdf8" },
-                    ticks: { color: "#94a3b8" }, grid: { color: "rgba(148,163,184,0.12)" },
+                    title: { display: true, text: yLabel, color: "#104f7b" },
+                    ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" },
                 },
                 y1: {
                     type: "linear", position: "right", beginAtZero: true,
-                    title: { display: true, text: y1Label, color: "#fbbf24" },
-                    ticks: { color: "#fbbf24" }, grid: { drawOnChartArea: false },
+                    title: { display: true, text: y1Label, color: "#903e4c" },
+                    ticks: { color: "#903e4c" }, grid: { drawOnChartArea: false },
                 }
             }
         };
