@@ -67,6 +67,16 @@ func AutoMigrate() {
 	}
 	Database.Exec(`CREATE EXTENSION IF NOT EXISTS pg_trgm;`)
 	createViews()
+	createWrappedIndexes()
+}
+
+func createWrappedIndexes() {
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_roots_date ON roots (date);`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_roles_mind_ckey ON roles (mind_ckey);`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_manifest_name_lower ON manifest_entries (lower(name));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_deaths_mind_name_lower ON deaths (lower(mind_name));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_leave_name_lower ON leave_stats (lower(name));`)
+	Database.Exec(`CREATE INDEX IF NOT EXISTS idx_wrapped_role_obj_target_lower ON role_objectives (lower(target_name));`)
 }
 
 func dropViews() {

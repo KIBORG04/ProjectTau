@@ -1,0 +1,496 @@
+{{ template "header.html" . }}
+
+<link rel="stylesheet" href="/web/static/styles/wrapped.css">
+
+<div class="wrapped-shell" id="wrapped-app"
+     data-initial-year="{{ .initialYear }}"
+     data-initial-ckey="{{ .initialCkey }}"
+     data-initial-chars="{{ .initialChars }}">
+
+    <!-- Header & Controls -->
+    <div class="wrapped-header">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div>
+                <h2 class="wrapped-title mb-1">
+                    <i class="fa-solid fa-satellite-dish me-2"></i>ДОСЬЕ ЦЕНТКОМА: ИТОГИ <span id="header-year-badge">{{ .initialYear }}</span>
+                </h2>
+                <div class="wrapped-subtitle">
+                    Аналитика смен, катастроф, смертей и спецопераций Синдиката на Tau Ceti Station
+                </div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="btn-group" role="group" aria-label="Выбор года" id="year-selector">
+                    <!-- filled by JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Mode Switcher -->
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+            <div class="btn-group" role="group" aria-label="Режим итогов">
+                <button type="button" class="btn wrapped-mode-btn active" id="btn-mode-server">
+                    <i class="fa-solid fa-globe me-1"></i> Итоги Станции
+                </button>
+                <button type="button" class="btn wrapped-mode-btn" id="btn-mode-player">
+                    <i class="fa-solid fa-id-card-clip me-1"></i> Личное Досье
+                </button>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-outline-info d-none" id="btn-copy-share-link">
+                    <i class="fa-solid fa-link me-1"></i> Скопировать ссылку
+                </button>
+                <a href="#poster-section" class="btn btn-sm btn-outline-warning d-none" id="btn-jump-poster">
+                    <i class="fa-solid fa-image me-1"></i> Карточка PNG
+                </a>
+            </div>
+        </div>
+
+        <!-- Personal Lookup Bar -->
+        <div id="player-search-panel" class="mt-3 p-3 rounded border border-secondary bg-dark bg-opacity-50 d-none">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-3">
+                    <label class="form-label small text-info mb-1">Способ поиска</label>
+                    <select class="form-select form-select-sm bg-dark text-light border-secondary" id="player-search-type">
+                        <option value="ckey" selected>По ckey игрока (автоподбор персонажей)</option>
+                        <option value="char">Только по имени персонажа (для мирных)</option>
+                    </select>
+                </div>
+                <div class="col-md-6 position-relative">
+                    <label class="form-label small text-info mb-1" id="player-search-label">Введите ckey (например: thelone, kristalniiork)</label>
+                    <input type="text" class="form-control form-control-sm bg-dark text-light border-secondary"
+                           id="player-search-input" placeholder="Введите ckey..." autocomplete="off">
+                    <div id="char-search-dropdown" class="autocomplete-list d-none"></div>
+                </div>
+                <div class="col-md-3 d-grid">
+                    <button type="button" class="btn btn-sm btn-primary" id="btn-load-player">
+                        <i class="fa-solid fa-magnifying-glass me-1"></i> Открыть досье
+                    </button>
+                </div>
+            </div>
+
+            <!-- Discovered / Selected Characters Chips -->
+            <div id="player-chars-bar" class="mt-3 pt-2 border-top border-secondary d-none">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <div class="small text-light">
+                        <i class="fa-solid fa-users text-info me-1"></i>
+                        <span id="chars-bar-title">Персонажи в досье:</span>
+                        <span class="text-muted ms-1">(нажмите, чтобы включить/исключить)</span>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="btn-recalc-chars">
+                        <i class="fa-solid fa-rotate me-1"></i> Пересчитать с выбранными
+                    </button>
+                </div>
+                <div id="player-chars-chips" class="d-flex flex-wrap gap-2 mb-2"></div>
+                <div class="row g-2 align-items-center mt-1">
+                    <div class="col-md-6 position-relative">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text bg-dark text-info border-secondary">+ Мирный персонаж</span>
+                            <input type="text" class="form-control bg-dark text-light border-secondary"
+                                   id="add-extra-char-input" placeholder="Имя персонажа для добавления к досье..." autocomplete="off">
+                            <button class="btn btn-outline-info" type="button" id="btn-add-extra-char">Добавить</button>
+                        </div>
+                        <div id="extra-char-dropdown" class="autocomplete-list d-none"></div>
+                    </div>
+                    <div class="col-md-6 small text-muted">
+                        Если играли мирным персонажем без ролей антагониста, добавьте его имя здесь.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading / Error Banner -->
+    <div id="wrapped-status" class="text-center py-5 d-none">
+        <div class="spinner-border text-info" role="status"></div>
+        <div class="mt-2 text-info">Запрос к архивам Центрального Командования...</div>
+    </div>
+    <div id="wrapped-error" class="alert alert-danger d-none" role="alert"></div>
+
+    <!-- ==================== SERVER DASHBOARD ==================== -->
+    <div id="server-dashboard" class="d-none">
+        <!-- KPI Row -->
+        <div class="row g-3">
+            <div class="col-6 col-lg-3">
+                <div class="nt-card">
+                    <div class="kpi-label"><i class="fa-solid fa-clock-rotate-left me-1"></i>Смен за год</div>
+                    <div class="kpi-value" id="srv-total-rounds">0</div>
+                    <div class="kpi-sub" id="srv-total-hours">0 часов в космосе</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="nt-card">
+                    <div class="kpi-label"><i class="fa-solid fa-users me-1"></i>Выходов экипажа</div>
+                    <div class="kpi-value" id="srv-total-crew">0</div>
+                    <div class="kpi-sub" id="srv-peak-crew">Пик: 0 чел.</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="medbay-card">
+                    <div class="kpi-label"><i class="fa-solid fa-heart-pulse me-1"></i>Выживаемость</div>
+                    <div class="kpi-value" id="srv-survival-rate">0%</div>
+                    <div class="kpi-sub" id="srv-escape-rate">На шаттле: 0%</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="gold-card">
+                    <div class="kpi-label"><i class="fa-solid fa-hourglass-half me-1"></i>Самая долгая смена</div>
+                    <div class="kpi-value" id="srv-longest-val">00:00</div>
+                    <div class="kpi-sub" id="srv-longest-sub">—</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Activity Charts -->
+        <div class="section-heading">
+            <i class="fa-solid fa-chart-line text-info"></i> Пульс станции за год
+        </div>
+        <div class="row g-3">
+            <div class="col-lg-7">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2">Смены и средний экипаж по месяцам</h6>
+                    <div class="chart-box"><canvas id="chart-srv-monthly"></canvas></div>
+                </div>
+            </div>
+            <div class="col-lg-5">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2">Прайм-тайм (средний экипаж по часам)</h6>
+                    <div class="chart-box"><canvas id="chart-srv-hourly"></canvas></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Servers, Maps, Modes, Chronicles -->
+        <div class="row g-3 mt-1">
+            <div class="col-md-4">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-server me-1"></i>Серверы и Карты</h6>
+                    <div id="srv-servers-list" class="mb-3"></div>
+                    <div class="small text-muted mb-1">Топ карт года:</div>
+                    <table class="wrapped-table" id="srv-maps-table"></table>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-dice me-1"></i>Топ режимов</h6>
+                    <table class="wrapped-table" id="srv-modes-table"></table>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-scroll me-1"></i>События и вехи года</h6>
+                    <div id="srv-chronicles-list"></div>
+                    <hr class="border-secondary my-2">
+                    <div class="small text-muted mb-1">Расы и Отделы:</div>
+                    <div id="srv-depts-summary" class="small"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Chaos & Economy -->
+        <div class="section-heading">
+            <i class="fa-solid fa-radiation text-warning"></i> Будни и разрушения NanoTrasen
+        </div>
+        <div class="row g-2" id="srv-chaos-grid"></div>
+
+        <!-- Box Station Heatmap -->
+        <div class="section-heading">
+            <i class="fa-solid fa-fire text-danger"></i> Интерактивная карта боли: Box Station (Z=2)
+        </div>
+        <div class="nt-card">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div class="btn-group btn-group-sm" role="group">
+                    <button type="button" class="btn btn-danger active" id="btn-hm-deaths">
+                        <i class="fa-solid fa-skull me-1"></i> Смерти (<span id="hm-deaths-cnt">0</span>)
+                    </button>
+                    <button type="button" class="btn btn-outline-warning" id="btn-hm-explosions">
+                        <i class="fa-solid fa-bomb me-1"></i> Взрывы (<span id="hm-exp-cnt">0</span>)
+                    </button>
+                </div>
+                <div class="small text-warning" id="hm-deadliest-info"></div>
+            </div>
+            <div class="heatmap-canvas-wrap">
+                <canvas id="srv-heatmap-canvas" width="1024" height="1024"></canvas>
+            </div>
+        </div>
+
+        <!-- Syndicate & Cult Meta -->
+        <div class="section-heading">
+            <i class="fa-solid fa-user-secret text-danger"></i> Отчёт Синдиката и Культа Крови
+        </div>
+        <div class="syndie-section">
+            <div class="row g-3">
+                <div class="col-lg-6">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Винрейт фракций</h6>
+                        <table class="wrapped-table" id="srv-factions-table"></table>
+                    </div>
+                </div>
+                <div class="col-lg-6">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Винрейт соло-ролей</h6>
+                        <table class="wrapped-table" id="srv-solo-table"></table>
+                    </div>
+                </div>
+                <div class="col-lg-5">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Топ закупов Аплинка</h6>
+                        <table class="wrapped-table" id="srv-uplink-table"></table>
+                    </div>
+                </div>
+                <div class="col-lg-3">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Генокрады и Маги</h6>
+                        <div class="small text-muted mb-1">Способности генокрада:</div>
+                        <div id="srv-ling-list" class="small mb-2"></div>
+                        <div class="small text-muted mb-1">Заклинания мага:</div>
+                        <div id="srv-wizard-list" class="small"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Сводка Культа Крови</h6>
+                        <div id="srv-cult-summary" class="small"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hall of Fame & Records -->
+        <div class="section-heading">
+            <i class="fa-solid fa-trophy text-warning"></i> Зал Славы и Золотые Цитаты
+        </div>
+        <div class="row g-3">
+            <div class="col-md-6 col-lg-3">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2">Топ работяг (смен)</h6>
+                    <table class="wrapped-table" id="srv-hof-workaholics"></table>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div class="medbay-card">
+                    <h6 class="text-info mb-2">Чаще всех погибали</h6>
+                    <table class="wrapped-table" id="srv-hof-victims"></table>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div class="syndie-card">
+                    <h6 class="text-danger mb-2">Самые смертоносные</h6>
+                    <table class="wrapped-table" id="srv-hof-killers"></table>
+                </div>
+            </div>
+            <div class="col-md-6 col-lg-3">
+                <div class="gold-card">
+                    <h6 class="text-warning mb-2">Лучшие агенты (WR%)</h6>
+                    <table class="wrapped-table" id="srv-hof-best-antags"></table>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3 mt-1">
+            <div class="col-md-6">
+                <div class="gold-card" id="srv-rich-dmg-records"></div>
+            </div>
+            <div class="col-md-6">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2">Распределение по расам и отделам</h6>
+                    <div class="row">
+                        <div class="col-6">
+                            <div class="chart-box" style="height:210px;"><canvas id="chart-srv-species"></canvas></div>
+                        </div>
+                        <div class="col-6">
+                            <div class="chart-box" style="height:210px;"><canvas id="chart-srv-depts"></canvas></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3 mt-1">
+            <div class="col-lg-6">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-comment-dots me-1"></i>Последние слова года</h6>
+                    <div id="srv-last-phrases"></div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="gold-card">
+                    <h6 class="text-warning mb-2"><i class="fa-solid fa-medal me-1"></i>Медали и Ачивки года</h6>
+                    <div id="srv-medals-achievements"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== PERSONAL DASHBOARD ==================== -->
+    <div id="player-dashboard" class="d-none">
+        <!-- Archetype Hero -->
+        <div id="plr-archetype-banner" class="archetype-banner archetype-nt">
+            <div>
+                <div class="small text-uppercase text-info fw-bold" id="plr-identity-line">Личное дело</div>
+                <h3 class="fw-bold mb-1" id="plr-archetype-title">—</h3>
+                <div class="text-warning small fw-semibold mb-1" id="plr-archetype-sub">—</div>
+                <div class="small text-light opacity-75" id="plr-archetype-desc">—</div>
+            </div>
+            <div class="text-md-end">
+                <div class="display-6"><i id="plr-archetype-icon" class="fa-solid fa-rocket"></i></div>
+                <div class="small mt-1" id="plr-mmr-badge"></div>
+            </div>
+        </div>
+
+        <!-- KPI Row -->
+        <div class="row g-3">
+            <div class="col-6 col-lg-3">
+                <div class="nt-card">
+                    <div class="kpi-label">Смен за экипаж</div>
+                    <div class="kpi-value" id="plr-total-shifts">0</div>
+                    <div class="kpi-sub" id="plr-active-days">0 активных дней</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="medbay-card">
+                    <div class="kpi-label">Выживаемость / Смерти</div>
+                    <div class="kpi-value" id="plr-survival">0%</div>
+                    <div class="kpi-sub" id="plr-deaths-sub">0 смертей</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="syndie-card">
+                    <div class="kpi-label text-danger">Раунды на рольках</div>
+                    <div class="kpi-value" id="plr-antag-rounds">0</div>
+                    <div class="kpi-sub" id="plr-antag-winrate">WR: 0%</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="gold-card">
+                    <div class="kpi-label text-warning">На прицеле Синдиката</div>
+                    <div class="kpi-value" id="plr-targeted-count">0</div>
+                    <div class="kpi-sub" id="plr-targeted-surv">Пережито покушений: 0%</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Crew Dossier -->
+        <div class="section-heading">
+            <i class="fa-solid fa-id-badge text-info"></i> Трудовая книжка NanoTrasen
+        </div>
+        <div class="row g-3">
+            <div class="col-lg-7">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2">Активность по месяцам (Экипаж / Рольки / Смерти)</h6>
+                    <div class="chart-box"><canvas id="chart-plr-monthly"></canvas></div>
+                </div>
+            </div>
+            <div class="col-lg-5">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2">Отделы и любимые должности</h6>
+                    <div class="row align-items-center">
+                        <div class="col-sm-6">
+                            <div class="chart-box" style="height:220px;"><canvas id="chart-plr-depts"></canvas></div>
+                        </div>
+                        <div class="col-sm-6">
+                            <table class="wrapped-table" id="plr-jobs-table"></table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3 mt-1">
+            <div class="col-md-6">
+                <div class="nt-card">
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-door-open me-1"></i>Привычки и уход со смены</h6>
+                    <div id="plr-habits-box" class="small"></div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="gold-card">
+                    <h6 class="text-warning mb-2"><i class="fa-solid fa-crosshairs me-1"></i>Контракты на вас и награды</h6>
+                    <div id="plr-targeted-awards-box" class="small"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Medbay & Deaths -->
+        <div class="section-heading">
+            <i class="fa-solid fa-skull-crossbones text-info"></i> Медкарта, Немезис и Последние Слова
+        </div>
+        <div class="row g-3">
+            <div class="col-lg-4">
+                <div class="medbay-card">
+                    <h6 class="text-info mb-2">Полученный урон (6 типов)</h6>
+                    <div class="small text-warning mb-2" id="plr-main-cause"></div>
+                    <div class="chart-box" style="height:230px;"><canvas id="chart-plr-damage"></canvas></div>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="medbay-card">
+                    <h6 class="text-info mb-2">Главный Немезис (кто убивал)</h6>
+                    <table class="wrapped-table mb-3" id="plr-nemesis-table"></table>
+                    <h6 class="text-info mb-2">Твои последние слова</h6>
+                    <div id="plr-last-phrases"></div>
+                </div>
+            </div>
+            <div class="col-lg-4">
+                <div class="medbay-card">
+                    <h6 class="text-info mb-2">Личная карта смертей (Box Station Z=2)</h6>
+                    <div class="heatmap-canvas-wrap">
+                        <canvas id="plr-deathmap-canvas" width="1024" height="1024"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Syndicate Personal Section -->
+        <div class="section-heading">
+            <i class="fa-solid fa-user-secret text-danger"></i> Секретное досье Синдиката
+        </div>
+        <div class="syndie-section" id="plr-syndie-section">
+            <div class="row g-3">
+                <div class="col-lg-4">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Боевая эффективность</h6>
+                        <div id="plr-antag-summary" class="small"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Твои роли</h6>
+                        <table class="wrapped-table" id="plr-antag-roles-table"></table>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="syndie-card">
+                        <h6 class="text-danger fw-bold mb-2">Любимый арсенал (Аплинк / Гены / Магия)</h6>
+                        <div id="plr-antag-gear-box" class="small"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== SHARE POSTER SECTION ==================== -->
+    <div id="poster-section" class="d-none">
+        <div class="section-heading">
+            <i class="fa-solid fa-share-nodes text-info"></i> Карточка для шеринга (Discord / Telegram)
+        </div>
+        <div class="nt-card">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div class="small text-muted">
+                    Готовый постер 1200×630 с ключевыми итогами года.
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-success" id="btn-download-poster">
+                        <i class="fa-solid fa-download me-1"></i> Скачать PNG
+                    </button>
+                </div>
+            </div>
+            <div class="poster-preview-wrap">
+                <canvas id="wrapped-poster-canvas" width="1200" height="630"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+{{ template "footer.html" . }}
+
+<script src="/web/static/scripts/wrapped.js" defer></script>
