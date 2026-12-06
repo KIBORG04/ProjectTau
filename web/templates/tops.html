@@ -1,6 +1,6 @@
 {{ template "header.html" .}}
 
-<section class="page-file">
+<section class="page-file ratings-board">
     <header class="page-heading">
         <h1>Рейтинги</h1>
     </header>
@@ -23,7 +23,7 @@
         {{ range $element := .topSlice }}
             {{ if eq $element.Tag 0 }}
                 <div class="col-12 col-md-6 col-xl-4">
-                    <section class="case-card">
+                    <section class="case-card evidence-slip">
                         <h4>Топ-10 {{ $element.Title }}</h4>
                         <div class="table-responsive">
                             <table ID="{{ $element.ID }}" class="table table-sm table-striped">
@@ -56,7 +56,7 @@
         {{ range $element := .topSlice }}
             {{ if eq $element.Tag 1 }}
                 <div class="col-12 col-md-6 col-xl-4">
-                    <section class="case-card">
+                    <section class="case-card evidence-slip">
                         <h4>Топ-10 {{ $element.Title }}</h4>
                         <div class="table-responsive">
                             <table ID="{{ $element.ID }}" class="table table-sm table-striped">
