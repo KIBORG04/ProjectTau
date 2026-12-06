@@ -1,3 +1,11 @@
+{{ define "round-pin" }}
+<button type="button" class="round-pin" aria-label="На карандаш · раунд № {{ .RoundID }}" aria-pressed="false"
+        data-round-id="{{ .RoundID }}" data-map="{{ .Map }}" data-mode="{{ .Mode }}"
+        data-duration="{{ .Duration }}" data-result="{{ .ModeResult }}" hidden>
+    <i class="fa-solid fa-thumbtack" aria-hidden="true"></i><span>На карандаш</span>
+</button>
+{{ end }}
+
 <!--Embed the header.html template at this location-->
 {{ template "header.html" .}}
 
@@ -7,6 +15,32 @@
     </header>
     {{ template "filters.html" . }}
 
+
+    <section class="round-board" id="case-board" aria-labelledby="round-board-title" hidden>
+        <header class="round-board-heading">
+            <h2 id="round-board-title" tabindex="-1">На карандаше <span id="round-board-count"></span></h2>
+            <p id="round-board-key" hidden>Подсвечено то, чем раунды различаются.</p>
+        </header>
+        <p class="round-board-empty">Соберите до трёх раундов. Нажмите на булавку рядом с номером в журнале или на странице раунда.</p>
+        <div class="round-board-cards"></div>
+        <template id="round-board-card">
+            <article class="case-card evidence-slip round-board-card">
+                <header>
+                    <h3><a></a></h3>
+                    <button class="round-board-remove" type="button"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+                </header>
+                <dl>
+                    <div><dt>Карта</dt><dd data-fact="map"></dd></div>
+                    <div><dt>Режим</dt><dd data-fact="mode"></dd></div>
+                    <div><dt>Длительность</dt><dd data-fact="duration"></dd></div>
+                    <div><dt>Исход</dt><dd data-fact="result"></dd></div>
+                </dl>
+                <label>Заметка
+                    <textarea rows="2" maxlength="160" placeholder="Что проверить?"></textarea>
+                </label>
+            </article>
+        </template>
+    </section>
 
     <div class="rounds-toolbar">
         <form class="case-search-fields" id="round-search">
@@ -41,7 +75,11 @@
                 <tbody>
                 {{ range .roots }}
                     <tr>
-                        <th scope="row"><a href="/round/{{ .RoundID }}">{{ .RoundID }}</a></th>
+                        <th scope="row" data-order="{{ .RoundID }}">
+                            <div class="round-row-number"><a href="/round/{{ .RoundID }}">{{ .RoundID }}</a>
+                                {{ template "round-pin" . }}
+                            </div>
+                        </th>
                         <td>{{ .Date }} {{ .StartTime }}-{{ .EndTime }}</td>
                         <td>{{ .Duration }}</td>
                         <td>{{ .Map }}</td>
@@ -90,12 +128,14 @@
             lengthChange: false,
             pageLength: 50,
             searching: false,
-            order: [[0, 'dsc']]
+            order: [[0, 'desc']]
         });
     });
 
     var replaced = $("#rounds").html().replace(/T00:00:00Z/g, '');
     $("#rounds").html(replaced);
 </script>
+
+<script src="/web/static/scripts/round-board.js" defer></script>
 
 {{ template "footer.html" . }}

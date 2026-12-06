@@ -1082,3 +1082,129 @@ img { max-width: 100%; }
     .round-crew .dataTables_filter input { width: 100%; margin-inline: 0; }
     .round-table-hint { display: block; margin: 0 0 .45rem; color: var(--muted-ink); font-size: .79rem; }
 }
+
+.round-board {
+    margin: .95rem 0 1.15rem;
+    padding: .8rem clamp(.65rem, 2vw, 1.25rem) 1rem;
+    border: 1px solid #6d8493;
+    border-radius: 4px;
+    background: var(--paper-grain), linear-gradient(155deg, #19354a, #102637);
+    box-shadow: inset 0 0 0 3px #0e2332, 2px 3px 0 #7a8a8e45;
+    color: var(--light-ink);
+}
+.round-board-heading, .round-board-card > header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .25rem .6rem;
+}
+.round-board-heading h2 {
+    margin: 0;
+    color: var(--light-ink);
+    font: 600 2.15rem/.99 var(--archive-hand);
+}
+#round-board-count {
+    color: #b7d1df;
+    font: .78rem var(--archive-mono);
+    vertical-align: middle;
+}
+.round-board-heading p, .round-board-empty {
+    margin: .35rem 0 0;
+    color: var(--dim-ink);
+    font-size: .86rem;
+}
+.round-board-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .9rem;
+}
+.round-board-card {
+    margin: .85rem 0 .1rem;
+    background-color: #fbefdb;
+    color: var(--ink);
+    transform: rotate(-.55deg);
+}
+.round-board-card:nth-child(2) { background-color: #e9eff0; transform: rotate(.6deg); }
+.round-board-card:nth-child(2)::before { left: 18%; right: auto; transform: rotate(-8deg); }
+.round-board-card:nth-child(3) { background-color: #f0e2d7; transform: rotate(-.35deg); }
+.round-board-card h3 {
+    margin: 0;
+    font: 600 1.6rem/1.05 var(--archive-hand);
+}
+.round-board-card h3 a { color: var(--link); }
+.round-board-card dl { margin: .5rem 0; }
+.round-board-card dl div {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    gap: .3rem;
+    align-items: baseline;
+    padding: .19rem 0;
+    border-top: 1px dashed #7e8f9773;
+    font-size: .86rem;
+}
+.round-board-card dt { color: var(--muted-ink); font-size: .8rem; }
+.round-board-card dd { margin: 0; overflow-wrap: anywhere; }
+.round-board-difference { background: linear-gradient(103deg, #c0d9e382, #bddce9b8 85%, transparent 98%); }
+.round-board-card label {
+    display: block;
+    color: var(--stamp);
+    font: 600 1.25rem/1 var(--archive-hand);
+}
+.round-board-card textarea {
+    display: block;
+    width: 100%;
+    margin-top: .2rem;
+    padding: .26rem .4rem;
+    border: 1px solid #8a9da7b0;
+    border-radius: 2px;
+    background: #fcf9eb85;
+    color: var(--ink);
+    font: .875rem/1.35 system-ui, sans-serif;
+    resize: vertical;
+}
+.round-row-number, .round-case-tools:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: .3rem;
+}
+.round-pin, .round-board-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .35rem;
+    min-height: 2rem;
+    min-width: 2rem;
+    padding: .18rem .35rem;
+    border: 1px solid #8197a27a;
+    border-radius: 2px 4px 2px 2px;
+    background: #f8f2e6;
+    color: var(--link);
+    font-size: .85rem;
+    font-weight: 700;
+}
+.round-pin[hidden] { display: none; }
+.round-pin[aria-pressed="true"] { border-color: var(--link); background: var(--link); color: var(--paper-light); }
+.round-pin i { transform: rotate(17deg); }
+.round-board-remove { color: var(--stamp); }
+.round-pin:hover, .round-board-remove:hover { box-shadow: 0 0 0 1px currentColor; }
+#rounds .round-pin span { display: none; }
+.round-case-tools { flex-wrap: wrap; margin-inline-start: auto; }
+.round-board-notice {
+    position: fixed;
+    z-index: 20;
+    inset: auto .75rem .75rem auto;
+    max-width: min(calc(100% - 1.5rem), 28rem);
+    margin: 0;
+    padding: .55rem .85rem;
+    border: 1px solid #8399a2;
+    border-radius: 3px;
+    background: #fbf3e5;
+    color: var(--ink);
+    box-shadow: var(--paper-shadow);
+    pointer-events: none;
+}
+.round-board-notice:empty { padding: 0; border: 0; }
+@media (max-width: 575px) {
+    .round-case-tools { margin-inline-start: 0; }
+}

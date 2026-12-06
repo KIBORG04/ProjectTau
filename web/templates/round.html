@@ -35,6 +35,10 @@
         {{ if .root.Factions }}<a href="#factions">Фракции</a>{{ end }}
         <a href="#crew-sheet">Экипаж</a>
         <a href="#casualties">Смерти</a>
+        <span class="round-case-tools" hidden>
+            {{ template "round-pin" .root }}
+            <a href="/rounds#case-board">К доске раундов</a>
+        </span>
     </nav>
 
     <div class="round-materials{{ if .root.Factions }} round-materials-split{{ end }}">
@@ -185,5 +189,7 @@
         });
     });
 </script>
+
+<script src="/web/static/scripts/round-board.js" defer></script>
 
 {{ template "footer.html" . }}
