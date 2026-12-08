@@ -929,6 +929,9 @@
         // Heatmap
         renderServerHeatmap(d.heatmap);
 
+        // Blackbox Telemetry & EORG Arena
+        renderServerTelemetry(d.telemetry);
+
         // Syndicate & Cult Meta
         renderAntagTable("#srv-factions-table", "Фракция", d.antag_meta.team_factions || []);
         renderAntagTable("#srv-solo-table", "Роль", d.antag_meta.solo_roles || []);
@@ -1008,6 +1011,165 @@
         // Quotes & Medals/Achievements
         renderServerQuotes();
         renderServerMedalsAchievements();
+    }
+
+    function renderServerTelemetry(tel) {
+        if (!tel || !tel.available) {
+            $("#srv-telemetry-section").addClass("d-none");
+            return;
+        }
+        $("#srv-telemetry-section").removeClass("d-none");
+
+        // 1. Reliability & Alerts
+        const rel = tel.reliability || {};
+        const cult = tel.culture || {};
+        $("#srv-tel-reliability").html(`
+            <div class="row g-2 mb-2 text-center">
+                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-success">${rel.uptime_pct || 0}%</div><div class="text-muted" style="font-size:0.72rem">Аптайм</div></div></div>
+                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-info">${fmtNum(rel.total_started)}</div><div class="text-muted" style="font-size:0.72rem">Стартов</div></div></div>
+                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-danger">${fmtNum(rel.server_crashes)}</div><div class="text-muted" style="font-size:0.72rem">Крашей</div></div></div>
+            </div>
+            <div class="d-flex flex-wrap gap-1 mb-2">
+                <span class="badge bg-info text-dark">Штатных: ${fmtNum(rel.proper_completions)}</span>
+                <span class="badge bg-danger">Ядерка: ${fmtNum(rel.nuke_completions)}</span>
+                <span class="badge bg-warning text-dark">Рестарт-голосований: ${fmtNum(rel.restart_votes)}</span>
+                <span class="badge bg-secondary">Админ-ребутов: ${fmtNum(rel.admin_reboots)}</span>
+            </div>
+            <div class="text-muted">
+                Среднее лобби: <b>${rel.avg_lobby_min || 0} мин.</b> · Финишный онлайн: <b>${rel.avg_end_clients || 0}</b>
+                ${rel.ghost_share_pct > 0 ? `(призраков: <b>${rel.ghost_share_pct}%</b>)` : ""}
+            </div>
+        `);
+
+        $("#srv-tel-alerts").html(`
+            <div class="d-flex flex-wrap gap-1 mb-2">
+                <span class="badge bg-info text-dark">Синий код: ${fmtNum(cult.blue_alerts)}</span>
+                <span class="badge bg-danger">Красный код: ${fmtNum(cult.red_alerts)}</span>
+                <span class="badge bg-warning text-dark">Вызовов ОБР: ${fmtNum(cult.ert_dispatches)}</span>
+                <span class="badge bg-dark">Ахелпов: ${fmtNum(cult.ahelps_handled)}</span>
+                <span class="badge bg-dark">Наручников: ${fmtNum(cult.handcuff_events)}</span>
+                <span class="badge bg-dark">Смывов мусорки: ${fmtNum(cult.disposal_flushes)}</span>
+            </div>
+        `);
+
+        const nw = cult.nuclear_wars || [];
+        if (nw.length > 0) {
+            $("#srv-tel-nukewars").html(
+                `<div class="wrapped-inset py-1 px-2">
+                    <div class="fw-semibold text-danger mb-1"><i class="fa-solid fa-radiation me-1"></i>Объявлений Ядерной войны: ${nw.length}</div>` +
+                    nw.slice(0, 5).map(e => {
+                        const who = e.ckey
+                            ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(e.ckey)}">${esc(e.label)}</span>`
+                            : esc(e.label);
+                        const rnd = e.round_id ? ` <a class="wrapped-link" href="/round/${e.round_id}">#${e.round_id}</a>` : "";
+                        return `<div class="text-muted" style="font-size:0.78rem;">• ${who}${rnd}</div>`;
+                    }).join("") +
+                `</div>`
+            );
+        } else {
+            $("#srv-tel-nukewars").empty();
+        }
+
+        // 2. Deadliest Station Rooms
+        renderProgressList("#srv-tel-deadliest-rooms", (tel.deadliest_rooms || []).slice(0, 10), "bg-danger");
+
+        // 3. Radio Pulse & PDA
+        const radio = tel.radio || {};
+        $("#srv-tel-radio-summary").html(`
+            <div class="d-flex flex-wrap gap-1 mb-2">
+                <span class="badge bg-info text-dark">Эфир: ${fmtNum(radio.total_radio_msgs)} сообщ.</span>
+                <span class="badge bg-warning text-dark">ПДА: ${fmtNum(radio.pda_messages)}</span>
+                ${radio.request_console_msgs > 0 ? `<span class="badge bg-dark">Консоли: ${fmtNum(radio.request_console_msgs)}</span>` : ""}
+            </div>
+        `);
+        renderProgressList("#srv-tel-radio-bars", (radio.channels || []).slice(0, 9), "bg-info");
+
+        // 4. Chemistry, Tea & Ramen
+        const chem = tel.chemicals || {};
+        const teaRamen = (chem.tea_units || 0) + (chem.ramen_units || 0);
+        if (teaRamen > 0) {
+            $("#srv-tel-chem-callout").html(
+                `<div class="wrapped-inset py-1 px-2">
+                    <i class="fa-solid fa-mug-hot text-warning me-1"></i>Чая (<b>${fmtNum(chem.tea_units)}u</b>) и рамена (<b>${fmtNum(chem.ramen_units)}u</b>) заварено <b>${fmtNum(teaRamen)}u</b> — против <b>${fmtNum(chem.bicaridine_units)}u</b> бикаридина!
+                </div>`
+            );
+        } else {
+            $("#srv-tel-chem-callout").empty();
+        }
+        renderProgressList("#srv-tel-chem-bars", (chem.top_chemicals || []).slice(0, 8), "bg-success");
+
+        // 5. Lobby Demand vs Jobbans
+        const lobby = tel.lobby || {};
+        renderProgressList("#srv-tel-lobby-demand", (lobby.top_demand || []).slice(0, 7), "bg-info");
+        const banned = lobby.top_banned || [];
+        if (banned.length > 0) {
+            $("#srv-tel-lobby-banned").html(
+                banned.map(b => `<span class="badge bg-dark me-1 mb-1">${esc(b.name)}: <b>${fmtNum(b.count)}</b></span>`).join("")
+            );
+        } else {
+            $("#srv-tel-lobby-banned").html('<span class="text-muted">Нет данных</span>');
+        }
+
+        // 6. Robotics, Religions & Station Life
+        const rob = tel.robotics || {};
+        let robHtml = `<div class="mb-1">Каркасов боргов: <b>${fmtNum(rob.frames_built)}</b> · ИИ: <b>${fmtNum(rob.ais_created)}</b> · Мехов: <b>${fmtNum(rob.total_mechs)}</b></div>`;
+        if (rob.cyborg_modules && rob.cyborg_modules.length > 0) {
+            robHtml += `<div class="text-muted mb-1" style="font-size:0.75rem;">Модули киборгов:</div><div class="mb-2">` +
+                rob.cyborg_modules.slice(0, 6).map(m => `<span class="badge bg-dark me-1 mb-1">${esc(m.name)}: ${m.count}</span>`).join("") + `</div>`;
+        }
+        if (rob.mechs_built && rob.mechs_built.length > 0) {
+            robHtml += `<div class="text-muted mb-1" style="font-size:0.75rem;">Построенные мехи:</div><div>` +
+                rob.mechs_built.slice(0, 6).map(m => `<span class="badge bg-warning text-dark me-1 mb-1">${esc(m.name)}: ${m.count}</span>`).join("") + `</div>`;
+        }
+        $("#srv-tel-robotics").html(robHtml);
+
+        let cultHtml = "";
+        if (cult.top_religions && cult.top_religions.length > 0) {
+            cultHtml += `<div class="mb-1"><i class="fa-solid fa-book-bible text-warning me-1"></i><b>Религии:</b> ` +
+                cult.top_religions.slice(0, 4).map(r => `${esc(r.name)} (${r.count})`).join(", ") + `</div>`;
+        }
+        if (cult.top_deities && cult.top_deities.length > 0) {
+            cultHtml += `<div class="mb-2"><i class="fa-solid fa-sun text-warning me-1"></i><b>Божества:</b> ` +
+                cult.top_deities.slice(0, 4).map(r => `${esc(r.name)} (${r.count})`).join(", ") + `</div>`;
+        }
+        cultHtml += `<div class="d-flex flex-wrap gap-1">
+            <span class="badge bg-dark">Аркада: ${fmtNum(cult.arcade_wins_normal)} побед (+${fmtNum(cult.arcade_wins_emagged)} EMAG) / ${fmtNum(cult.arcade_losses_total)} сливов</span>
+            <span class="badge bg-dark">Ньюскастер: ${fmtNum(cult.newscaster_stories)} статей · ${fmtNum(cult.newspapers_printed)} газет</span>
+            ${cult.cargo_export_credits > 0 ? `<span class="badge bg-dark">Экспорт Карго: ${fmtNum(cult.cargo_export_items)} поз. (${fmtNum(cult.cargo_export_credits)}$)</span>` : ""}
+        </div>`;
+        $("#srv-tel-culture").html(cultHtml);
+
+        // 7. EORG Deathmatch Arena
+        const arena = tel.arena || {};
+        if (arena.total_deaths > 0) {
+            $("#srv-tel-arena-box").removeClass("d-none");
+            $("#srv-tel-arena-kpis").html(`
+                <div class="col-4"><div class="syndie-card text-center py-2"><div class="fs-4 fw-bold text-danger">${fmtNum(arena.total_deaths)}</div><div class="small text-muted">Смертей на арене</div></div></div>
+                <div class="col-4"><div class="syndie-card text-center py-2"><div class="fs-4 fw-bold text-warning">${fmtNum(arena.total_kills)}</div><div class="small text-muted">Подтверждённых фрагов</div></div></div>
+                <div class="col-4"><div class="syndie-card text-center py-2"><div class="fs-4 fw-bold text-info">${fmtNum(arena.unique_gladiators)}</div><div class="small text-muted">Гладиаторов (ckey)</div></div></div>
+            `);
+            renderSimpleRankTable("#srv-tel-arena-killers", ["Гладиатор", "Фрагов"], arena.top_killers || [], "ckey");
+            renderSimpleRankTable("#srv-tel-arena-victims", ["Боец", "Смертей"], arena.top_victims || [], "ckey");
+
+            const kdRows = arena.top_kd || [];
+            if (kdRows.length > 0) {
+                let kdHtml = `<thead><tr><th>#</th><th>Гладиатор</th><th class="text-end">K/D</th><th class="text-end">Фраги / Смерти</th></tr></thead><tbody>`;
+                kdRows.forEach((row, i) => {
+                    kdHtml += `<tr>
+                        <td class="text-muted">${i + 1}</td>
+                        <td><span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(row.ckey)}">${esc(row.ckey)}</span></td>
+                        <td class="text-end fw-bold text-warning">${row.kd.toFixed(2)}</td>
+                        <td class="text-end small text-muted">${row.kills} / ${row.deaths}</td>
+                    </tr>`;
+                });
+                kdHtml += `</tbody>`;
+                $("#srv-tel-arena-kd").html(kdHtml);
+            } else {
+                $("#srv-tel-arena-kd").html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
+            }
+        } else {
+            $("#srv-tel-arena-box").addClass("d-none");
+        }
     }
 
     function renderServerDemocracy(dem, hof) {
@@ -2154,6 +2316,17 @@
         }
         $("#plr-death-timing").html(timingHtml || '<span class="text-muted">Смертей по времени не зафиксировано</span>');
 
+        // Personal Favorite Death Rooms (from erro_death.pod)
+        const dRooms = d.deaths.top_death_rooms || [];
+        if (dRooms.length > 0) {
+            $("#plr-death-rooms").html(
+                `<div class="text-muted mb-1"><i class="fa-solid fa-door-closed text-info me-1"></i>Твои бермудские отсеки:</div>` +
+                dRooms.map(rm => `<span class="badge bg-dark me-1 mb-1">${esc(rm.name)}: <b>${rm.count}</b></span>`).join("")
+            ).removeClass("d-none");
+        } else {
+            $("#plr-death-rooms").addClass("d-none").empty();
+        }
+
         // Nemesis, Victims & Last Phrases
         renderSimpleRankTable("#plr-nemesis-table", ["Убийца", "Раз"], d.deaths.top_nemesis || [], "char");
         $("#plr-kills-sub").text(`Всего фрагов: ${fmtNum(d.deaths.kills_total || 0)}`);
@@ -2165,6 +2338,22 @@
         $("#plr-deathmap-title").text(activePlrMap.title || "Box Station");
         renderPlayerDeathMapControls(d.deaths, activePlrMap);
         renderPlayerDeathMap(activePlrMap.points || [], activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key);
+
+        // Personal EORG Deathmatch Arena
+        if (d.has_arena_data && d.arena) {
+            const ar = d.arena;
+            const rankBadge = ar.kills_rank > 0 ? formatRankBadge(ar.kills_rank, ar.kills_peers, ar.kills_top_pct, true) : "";
+            $("#plr-arena-summary").html(`
+                <div class="mb-2">Фрагов на арене: <b class="fs-5 text-warning">${fmtNum(ar.kills)}</b> ${rankBadge}</div>
+                <div class="mb-2">Смертей на арене: <b class="text-danger">${fmtNum(ar.deaths)}</b>${ar.self_kills > 0 ? ` <span class="text-muted">(самоподрывов: ${ar.self_kills})</span>` : ""}</div>
+                <div>Коэффициент K/D: <b class="text-info">${Number(ar.kd_ratio || 0).toFixed(2)}</b></div>
+            `);
+            renderSimpleRankTable("#plr-arena-nemesis", ["Соперник (ckey)", "Раз"], ar.top_nemesis || [], "ckey");
+            renderSimpleRankTable("#plr-arena-victims", ["Жертва (ckey)", "Раз"], ar.top_victims || [], "ckey");
+            $("#plr-arena-section").removeClass("d-none");
+        } else {
+            $("#plr-arena-section").addClass("d-none");
+        }
 
         // Syndicate Dossier
         if (d.has_antag_data) {

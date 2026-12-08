@@ -113,6 +113,15 @@ func TestWrappedHelpers(t *testing.T) {
 	if got := wrapped.CanonicalKey("Ra&#39;arsh Jar&#39;shir"); got != "ra'arsh jar'shir" {
 		t.Fatalf("unexpected canonical key: %q", got)
 	}
+	if got := wrapped.TranslateRadioChannel("SEC"); got != "Служба Безопасности" {
+		t.Fatalf("unexpected radio channel translation: %q", got)
+	}
+	if got := wrapped.TranslateChemicalName("hot_hell_ramen"); got != "Адский рамен" {
+		t.Fatalf("unexpected chemical translation: %q", got)
+	}
+	if got := wrapped.TranslateAreaName("Central Primary Hallway"); got != "Центральный коридор" {
+		t.Fatalf("unexpected area translation: %q", got)
+	}
 
 	dist := &wrapped.RankedDist{
 		ValuesDesc: []int{100, 50, 50, 20, 10},
@@ -170,6 +179,14 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		return
 	}
 
+	hasSampleCSV := false
+	sampleDir := `C:\Users\Alexey\Downloads\results`
+	if info, err := os.Stat(sampleDir); err == nil && info.IsDir() {
+		wrapped.SetErroCSVDir(sampleDir)
+		t.Cleanup(func() { wrapped.SetErroCSVDir("") })
+		hasSampleCSV = true
+	}
+
 	years, err := wrapped.GetAvailableYears()
 	if err != nil {
 		t.Fatalf("GetAvailableYears failed: %v", err)
@@ -211,6 +228,30 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if len(srv.HallOfFame.CentcommVerdicts) == 0 || len(srv.HallOfFame.TopCaptains) == 0 || len(srv.HallOfFame.DeadliestJobs) == 0 {
 		t.Errorf("expected verdicts=%d captains=%d deadliest=%d", len(srv.HallOfFame.CentcommVerdicts), len(srv.HallOfFame.TopCaptains), len(srv.HallOfFame.DeadliestJobs))
+	}
+	if hasSampleCSV {
+		if !srv.Telemetry.Available {
+			t.Errorf("expected srv.Telemetry.Available=true with sample CSV dir")
+		}
+		if srv.Telemetry.Radio.TotalRadioMsgs <= 100000 || srv.Telemetry.Radio.PDAMessages <= 10000 {
+			t.Errorf("unexpected radio totals: %+v", srv.Telemetry.Radio)
+		}
+		if srv.Telemetry.Chemicals.TeaUnits <= 100000 || len(srv.Telemetry.Chemicals.TopChemicals) < 5 {
+			t.Errorf("unexpected chemical totals: %+v", srv.Telemetry.Chemicals)
+		}
+		if len(srv.Telemetry.DeadliestRooms) < 5 {
+			t.Errorf("expected >= 5 DeadliestRooms, got %d", len(srv.Telemetry.DeadliestRooms))
+		}
+		for _, rm := range srv.Telemetry.DeadliestRooms {
+			if rm.Name == "Deathmatch Arena" {
+				t.Errorf("Deathmatch Arena leaked into station DeadliestRooms")
+			}
+		}
+		if srv.Telemetry.Arena.TotalDeaths <= 1000 || len(srv.Telemetry.Arena.TopKillers) == 0 {
+			t.Errorf("unexpected Arena stats: %+v", srv.Telemetry.Arena)
+		} else if srv.Telemetry.Arena.TopKillers[0].Name != "anzerg86" || srv.Telemetry.Arena.TopKillers[0].Count != 83 {
+			t.Errorf("expected TopKillers[0]={anzerg86, 83}, got %+v", srv.Telemetry.Arena.TopKillers[0])
+		}
 	}
 	hasHuman := false
 	for _, sp := range srv.HallOfFame.Species {
@@ -307,6 +348,28 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if !foundKillRank1 {
 		t.Errorf("expected Carl Reid to hold Rank #1 on Боевой счёт (фраги), got rankings: %+v", plr.Rankings)
+	}
+	if hasSampleCSV && len(plr.Deaths.TopDeathRooms) == 0 {
+		t.Errorf("expected Carl Reid to have non-empty TopDeathRooms from erro_death")
+	}
+	if hasSampleCSV {
+		topGladiator := srv.Telemetry.Arena.TopKillers[0].Name
+		arenaPlr, err := wrapped.GetPlayerWrapped(2026, topGladiator, nil)
+		if err != nil {
+			t.Fatalf("GetPlayerWrapped(%s) failed: %v", topGladiator, err)
+		}
+		if !arenaPlr.HasArenaData || arenaPlr.Arena.Kills != 83 || arenaPlr.Arena.KillsRank != 1 {
+			t.Errorf("expected %s Arena kills=83 rank=1, got %+v (has=%v)", topGladiator, arenaPlr.Arena, arenaPlr.HasArenaData)
+		}
+		foundArenaRank1 := false
+		for _, rnk := range arenaPlr.Rankings {
+			if rnk.Title == "Гладиатор Арены (EORG)" && rnk.Rank == 1 {
+				foundArenaRank1 = true
+			}
+		}
+		if !foundArenaRank1 {
+			t.Errorf("expected %s to hold Rank #1 on Гладиатор Арены (EORG), got rankings: %+v", topGladiator, arenaPlr.Rankings)
+		}
 	}
 
 	// Top Captain from Hall of Fame should hold Rank #1 on Captain or Captain Finishes

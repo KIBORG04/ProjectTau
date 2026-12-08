@@ -368,9 +368,101 @@
             </div>
         </div>
 
+        <!-- Server Blackbox Telemetry & EORG Arena (from erro_* tables) -->
+        <div id="srv-telemetry-section" class="d-none">
+            <div class="section-heading">
+                <span class="section-code">TEL-05</span>
+                <i class="fa-solid fa-microchip text-info"></i> Чёрный ящик станции и Арена Смертельных Игр (EORG)
+            </div>
+            <!-- Row 1: Reliability & Alerts, Deadliest Rooms, Radio Pulse -->
+            <div class="row g-3">
+                <div class="col-lg-4">
+                    <div class="nt-card h-100">
+                        <h6 class="text-info mb-2"><i class="fa-solid fa-server me-1"></i>Аптайм раундов и ЧП</h6>
+                        <div id="srv-tel-reliability" class="small mb-2"></div>
+                        <hr class="my-2">
+                        <div id="srv-tel-alerts" class="small mb-2"></div>
+                        <div id="srv-tel-nukewars" class="small"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="medbay-card h-100">
+                        <h6 class="text-info mb-2"><i class="fa-solid fa-door-closed me-1"></i>Самые смертоносные отсеки</h6>
+                        <div class="small text-muted mb-2">Топ комнат станции по логам смертей (без EORG арены)</div>
+                        <div id="srv-tel-deadliest-rooms"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="nt-card h-100">
+                        <h6 class="text-info mb-2"><i class="fa-solid fa-walkie-talkie me-1"></i>Пульс радиоэфира и ПДА</h6>
+                        <div id="srv-tel-radio-summary" class="small mb-2"></div>
+                        <div id="srv-tel-radio-bars"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Row 2: Chemistry, Lobby Demand/Bans, Robotics & Culture -->
+            <div class="row g-3 mt-1">
+                <div class="col-lg-4">
+                    <div class="medbay-card h-100">
+                        <h6 class="text-info mb-2"><i class="fa-solid fa-flask-vial me-1"></i>Химия, Чай и Рамен</h6>
+                        <div id="srv-tel-chem-callout" class="small mb-2"></div>
+                        <div id="srv-tel-chem-bars"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="nt-card h-100">
+                        <h6 class="text-info mb-2"><i class="fa-solid fa-list-check me-1"></i>Лобби: кем хотят играть</h6>
+                        <div class="small text-muted mb-1">Топ профессий с приоритетом HIGH в лобби:</div>
+                        <div id="srv-tel-lobby-demand" class="mb-3"></div>
+                        <hr class="my-2">
+                        <div class="small text-muted mb-1">Чаще всего заджоббанены у готовых игроков:</div>
+                        <div id="srv-tel-lobby-banned" class="small"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="gold-card h-100">
+                        <h6 class="text-warning mb-2"><i class="fa-solid fa-robot me-1"></i>Робототехника, Религии и Быт</h6>
+                        <div id="srv-tel-robotics" class="small mb-2"></div>
+                        <hr class="my-2">
+                        <div id="srv-tel-culture" class="small"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Row 3: EORG Deathmatch Arena -->
+            <div class="syndie-section mt-3" id="srv-tel-arena-box">
+                <div class="syndie-notice-bar">
+                    <i class="fa-solid fa-burst me-1"></i>
+                    THUNDERDOME // АРЕНА СМЕРТЕЛЬНЫХ ИГР (EORG) — ПОСЛЕРАУНДОВАЯ МЯСОРУБКА
+                </div>
+                <div id="srv-tel-arena-kpis" class="row g-2 mb-3"></div>
+                <div class="row g-3">
+                    <div class="col-lg-4">
+                        <div class="syndie-card h-100">
+                            <h6 class="fw-bold mb-2"><i class="fa-solid fa-trophy text-warning me-1"></i>Топ гладиаторов (фраги)</h6>
+                            <table class="wrapped-table" id="srv-tel-arena-killers"></table>
+                        </div>
+                    </div>
+                    <div class="col-lg-4">
+                        <div class="syndie-card h-100">
+                            <h6 class="fw-bold mb-2"><i class="fa-solid fa-skull text-danger me-1"></i>Чаще всех падали на арене</h6>
+                            <table class="wrapped-table" id="srv-tel-arena-victims"></table>
+                        </div>
+                    </div>
+                    <div class="col-lg-4">
+                        <div class="syndie-card h-100">
+                            <h6 class="fw-bold mb-2"><i class="fa-solid fa-crosshairs text-info me-1"></i>Лучший K/D на арене (≥10 боёв)</h6>
+                            <table class="wrapped-table" id="srv-tel-arena-kd"></table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- Syndicate & Cult Meta -->
         <div class="section-heading">
-            <span class="section-code">SYN-05</span>
+            <span class="section-code">SYN-06</span>
             <i class="fa-solid fa-user-secret text-danger"></i> Отчёт Синдиката и Культа Крови
         </div>
         <div class="syndie-section">
@@ -419,7 +511,7 @@
 
         <!-- Hall of Fame & Records -->
         <div class="section-heading">
-            <span class="section-code">HOF-06</span>
+            <span class="section-code">HOF-07</span>
             <i class="fa-solid fa-trophy text-warning"></i> Зал Славы и Золотые Цитаты
             <span class="ms-auto small text-muted fw-normal">Нажмите на имя или ckey, чтобы открыть личное досье</span>
         </div>
@@ -634,6 +726,7 @@
                     <div class="small text-warning mb-2" id="plr-main-cause"></div>
                     <div class="chart-box" style="height:210px;"><canvas id="chart-plr-damage"></canvas></div>
                     <div id="plr-death-timing" class="small mt-2 pt-2 border-top border-secondary"></div>
+                    <div id="plr-death-rooms" class="small mt-2 pt-2 border-top border-secondary d-none"></div>
                 </div>
             </div>
             <div class="col-lg-4">
@@ -682,6 +775,34 @@
                         <div class="hm-legend-gradient hm-grad-deaths"></div>
                     </div>
                     <div id="plr-hm-topspots" class="hm-personal-spots mt-2"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Personal EORG Deathmatch Arena Card -->
+        <div id="plr-arena-section" class="syndie-section mt-3 d-none">
+            <div class="syndie-notice-bar">
+                <i class="fa-solid fa-burst me-1"></i>
+                THUNDERDOME DOSSIER // АРЕНА СМЕРТЕЛЬНЫХ ИГР (EORG)
+            </div>
+            <div class="row g-3">
+                <div class="col-lg-4">
+                    <div class="syndie-card h-100">
+                        <h6 class="fw-bold mb-2">Боевой счёт на арене</h6>
+                        <div id="plr-arena-summary" class="small"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="syndie-card h-100">
+                        <h6 class="fw-bold mb-2">Кто чаще убивал тебя на арене</h6>
+                        <table class="wrapped-table" id="plr-arena-nemesis"></table>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="syndie-card h-100">
+                        <h6 class="fw-bold mb-2">Твои любимые жертвы на арене</h6>
+                        <table class="wrapped-table" id="plr-arena-victims"></table>
+                    </div>
                 </div>
             </div>
         </div>

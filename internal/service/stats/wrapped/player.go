@@ -200,6 +200,14 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 		)::int;
 	`, ckey, ckey, ckey, ckey).Scan(&exactCount)
 
+	if exactCount == 0 {
+		if eb := GetErroYearBundle(year); eb != nil {
+			if _, ok := eb.ArenaPlayers[ckey]; ok {
+				exactCount = 1
+			}
+		}
+	}
+
 	if exactCount > 0 {
 		resp.ResolvedCkey = ckey
 		resp.ExactMatch = true
@@ -433,9 +441,14 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 			TopVictims:    []NameCount{},
 			DeathPoints:   []HeatPoint{},
 			DeathMaps:     []PlayerDeathMapLayer{},
+			TopDeathRooms: []NameCount{},
 			LastPhrases:   []QuoteItem{},
 			DeathMapTitle: "Box Station",
 			DeathMapImage: "/web/static/images/nanomap_exodus_1.png",
+		},
+		Arena: PlayerArenaDossier{
+			TopNemesis: []NameCount{},
+			TopVictims: []NameCount{},
 		},
 		Targeted: PlayerTargetedDossier{
 			ObjectiveTypes: []NameCount{},
@@ -517,6 +530,8 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		`, resp.Ckey).Scan(&crawlerMins)
 		resp.CrawlerHours = crawlerMins / 60
 	}
+
+	fillPlayerErroStats(year, resp)
 
 	for m := 1; m <= 12; m++ {
 		resp.Crew.Monthly = append(resp.Crew.Monthly, PlayerMonthlyStat{
@@ -1888,6 +1903,17 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 	if item := addIntRank("combat", "Контракты на твою голову", "цель Синдиката", "fa-bullseye", "gold", fmt.Sprintf("%d раз", resp.Targeted.TimesTargeted), resp.Targeted.TimesTargeted, 3, dists.TargetedCount, ""); item != nil {
 		items = append(items, *item)
 	}
+	if resp.HasArenaData && resp.Arena.Kills > 0 && dists.ArenaKills != nil {
+		rank, total, topPct, _ := dists.ArenaKills.EvalInt(resp.Arena.Kills)
+		if rank > 0 {
+			resp.Arena.KillsRank = rank
+			resp.Arena.KillsTopPct = topPct
+			resp.Arena.KillsPeers = total
+		}
+		if item := addIntRank("combat", "Гладиатор Арены (EORG)", "Арена EORG", "fa-burst", "syndicate", fmt.Sprintf("%d фрагов", resp.Arena.Kills), resp.Arena.Kills, 3, dists.ArenaKills, "ArenaKills"); item != nil {
+			items = append(items, *item)
+		}
+	}
 
 	// Social, Wealth & Awards
 	commsTotal := resp.Crew.AnnouncesCount + resp.Crew.FaxesCount
@@ -2069,8 +2095,56 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 	}
 }
 
+func fillPlayerErroStats(year int, resp *PlayerWrappedResponse) {
+	eb := GetErroYearBundle(year)
+	if eb == nil {
+		return
+	}
+
+	// 1. Personal favorite station death rooms (excluding Deathmatch Arena)
+	if len(resp.Characters) > 0 && len(eb.CharDeathRooms) > 0 {
+		roomTotals := make(map[string]int)
+		seenChar := make(map[string]struct{}, len(resp.Characters))
+		for _, ch := range resp.Characters {
+			ck := CanonicalKey(ch)
+			if ck == "" {
+				continue
+			}
+			if _, dup := seenChar[ck]; dup {
+				continue
+			}
+			seenChar[ck] = struct{}{}
+			for pod, cnt := range eb.CharDeathRooms[ck] {
+				roomTotals[TranslateAreaName(pod)] += cnt
+			}
+		}
+		resp.Deaths.TopDeathRooms = topMapCounts(roomTotals, 6)
+	}
+
+	// 2. Personal EORG Deathmatch Arena stats (matched by canonical ckey)
+	if resp.Ckey != "" {
+		ck := NormalizeCkey(resp.Ckey)
+		if ap, ok := eb.ArenaPlayers[ck]; ok && (ap.Kills > 0 || ap.Deaths > 0) {
+			resp.HasArenaData = true
+			denom := ap.Deaths
+			if denom < 1 {
+				denom = 1
+			}
+			kd := math.Round((float64(ap.Kills)/float64(denom))*100) / 100
+			resp.Arena = PlayerArenaDossier{
+				Kills:      ap.Kills,
+				Deaths:     ap.Deaths,
+				SelfKills:  ap.SelfKills,
+				KDRatio:    kd,
+				TopNemesis: topMapCounts(ap.Nemesis, 5),
+				TopVictims: topMapCounts(ap.Victims, 5),
+			}
+		}
+	}
+}
+
 func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
-	if !resp.HasCrewData && !resp.HasAntagData {
+	if !resp.HasCrewData && !resp.HasAntagData && !resp.HasArenaData {
 		return PlayerArchetype{
 			Title:       "Призрак Станции",
 			Subtitle:    "Данных за этот год не обнаружено",
@@ -2101,6 +2175,15 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 				Description: "Ваше досье в Центкоме помечено тремя красными печатями. Главный кошмар Службы Безопасности за весь год.",
 				Theme:       "syndicate",
 				Icon:        "fa-crown",
+			}
+		}
+		if rnk.Title == "Гладиатор Арены (EORG)" && rnk.RawValue >= 15 {
+			return PlayerArchetype{
+				Title:       "Чемпион Арены Смертельных Игр (#1)",
+				Subtitle:    fmt.Sprintf("Абсолютный лидер послераундовой арены: %s среди %d бойцов", rnk.ValueLabel, rnk.TotalPeers),
+				Description: "Когда смена заканчивается и гаснет свет — начинается ваше шоу. Никто не покидает Громовой Купол живым.",
+				Theme:       "syndicate",
+				Icon:        "fa-burst",
 			}
 		}
 	}

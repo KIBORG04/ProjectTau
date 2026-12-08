@@ -545,3 +545,160 @@ func TranslateAntagRoleMeta(role string) (ruTitle string, icon string) {
 	}
 	return role, "fa-mask"
 }
+
+var radioChannelRuMap = map[string]string{
+	"COM": "Общий канал",
+	"SEC": "Служба Безопасности",
+	"ENG": "Инженерия",
+	"HEA": "Командование",
+	"CAR": "Карго и снабжение",
+	"SCI": "Наука (РнД)",
+	"MED": "Медбей",
+	"SYN": "Канал Синдиката",
+	"DTH": "Эскадрон Смерти",
+	"VOX": "Канал Воксов",
+	"MIN": "Шахтёры",
+	"OTH": "Прочие частоты",
+}
+
+// TranslateRadioChannel maps blackbox radio_usage channel codes to Russian names.
+func TranslateRadioChannel(code string) string {
+	key := strings.ToUpper(strings.TrimSpace(code))
+	if ru, ok := radioChannelRuMap[key]; ok {
+		return ru
+	}
+	return key
+}
+
+var chemicalNameRuMap = map[string]string{
+	"bicaridine":     "Бикаридин",
+	"tea":            "Чай",
+	"anti_toxin":     "Диловен (Антитоксин)",
+	"tricordrazine":  "Трикордразин",
+	"tramadol":       "Трамадол",
+	"dexalinp":       "Дексалин Плюс",
+	"dexalin":        "Дексалин",
+	"hot_ramen":      "Горячий рамен",
+	"hot_hell_ramen": "Адский рамен",
+	"dermaline":      "Дермалин",
+	"clonexadone":    "Клонексадон",
+	"kelotane":       "Келотан",
+	"oxycodone":      "Оксикодон",
+	"inaprovaline":   "Инапровалин",
+	"alkysine":       "Алкизин",
+	"spaceacillin":   "Спейсациллин",
+	"peridaxon":      "Перидаксон",
+	"hyronalin":      "Гироналин",
+	"imidazoline":    "Имидазолин",
+	"sterilizine":    "Стерилизин",
+	"cryoxadone":     "Криоксадон",
+	"synaptizine":    "Синаптизин",
+	"ryetalyn":       "Рьеталин",
+	"leporazine":     "Лепоразин",
+	"hot_coco":       "Горячий какао",
+	"coffee":         "Кофе",
+	"vodka":          "Водка",
+	"space_drugs":    "Космонаркотики",
+	"thermite":       "Термит",
+	"lube":           "Космосмазка",
+	"space_lube":     "Космосмазка",
+	"mutagen":        "Мутаген",
+	"blackpowder":    "Порох",
+	"napalm":         "Напалм",
+	"phlogiston":     "Флогистон",
+	"ethanol":        "Этанол",
+	"paracetamol":    "Парацетамол",
+	"epinephrine":    "Адреналин",
+	"rejuvenators":   "Регенератор",
+}
+
+// TranslateChemicalName maps SS13 chemical_reaction reagent IDs to readable Russian labels.
+func TranslateChemicalName(id string) string {
+	key := strings.ToLower(strings.TrimSpace(id))
+	if ru, ok := chemicalNameRuMap[key]; ok {
+		return ru
+	}
+	pretty := strings.ReplaceAll(key, "_", " ")
+	if pretty == "" {
+		return "Неизвестный реагент"
+	}
+	runes := []rune(pretty)
+	runes[0] = []rune(strings.ToUpper(string(runes[0])))[0]
+	return string(runes)
+}
+
+var stationAreaRuMap = map[string]string{
+	"Central Primary Hallway":         "Центральный коридор",
+	"Starboard Primary Hallway":       "Коридор (правый борт)",
+	"Port Primary Hallway":            "Коридор (левый борт)",
+	"Fore Primary Hallway":            "Носовой коридор",
+	"Aft Primary Hallway":             "Кормовой коридор",
+	"Cryogenics":                      "Криогеника",
+	"Space":                           "Открытый космос",
+	"Emergency Treatment Centre":      "Приёмный покой",
+	"Medbay":                          "Медбей",
+	"Medbay Lobby":                    "Холл Медбея",
+	"Operating Theatre 1":             "Операционная 1",
+	"Operating Theatre 2":             "Операционная 2",
+	"Entry Shuttles Hallway":          "Коридор прибытия",
+	"Escape Shuttle Hallway":          "Коридор эвакуации",
+	"Escape Shuttle":                  "Шаттл эвакуации",
+	"Mine":                            "Шахта (Астероид)",
+	"Mining Outpost":                  "Аванпост шахтёров",
+	"Engineering Maintenance":         "Инженерные техи",
+	"Medbay Maintenance":              "Техи Медбея",
+	"Bar Maintenance":                 "Техи Бара",
+	"Dormitories Maintenance":         "Техи Дормов",
+	"Cargo Maintenance":               "Техи Карго",
+	"Brig":                            "Бриг",
+	"Security":                        "Служба Безопасности",
+	"Security Checkpoint":             "КПП СБ",
+	"Security Lobby":                  "Холл СБ",
+	"Armory":                          "Оружейная СБ",
+	"Bar":                             "Бар",
+	"Kitchen":                         "Кухня",
+	"Cargo Bay":                       "Карго",
+	"Cargo Office":                    "Офис Карго",
+	"Chemistry":                       "Химия",
+	"Dormitories":                     "Дормы",
+	"Bridge":                          "Мостик",
+	"Captain's Quarters":              "Каюта Капитана",
+	"Science":                         "Научный отдел",
+	"Research Division":               "Исследовательский отдел",
+	"Robotics":                        "Робототехника",
+	"Genetics":                        "Генетика",
+	"Virology":                        "Вирусология",
+	"Chapel":                          "Церковь",
+	"Hydroponics":                     "Гидропоника",
+	"Custodial Closet":                "Каморка уборщика",
+	"Recycler":                        "Утилизатор",
+	"Engineering":                     "Инженерный отсек",
+	"Atmospherics":                    "Атмосферный отсек",
+	"Tool Storage":                    "Склад инструментов",
+	"EVA Storage":                     "Склад скафандров (EVA)",
+	"Library":                         "Библиотека",
+	"Morgue":                          "Морг",
+	"Arrival Shuttle":                 "Шаттл прибытия",
+	"Arrivals":                        "Прибытие",
+	"Head of Personnel's Office":      "Офис ГП",
+	"AI Upload Chamber":               "Загрузочная ИИ",
+	"AI Satellite":                    "Спутник ИИ",
+	"Teleporter":                      "Телепорт",
+	"Xenobiology":                     "Ксенобиология",
+	"Xenoarchaeology":                 "Ксеноархеология",
+	"Syndicate Base":                  "База Синдиката",
+	"Derelict":                        "Заброшенная станция",
+	"Abandoned Satellite":             "Заброшенный спутник",
+}
+
+// TranslateAreaName maps SS13 erro_death.pod area names to Russian display names.
+func TranslateAreaName(pod string) string {
+	clean := CleanText(pod)
+	if clean == "" {
+		return "Неизвестный отсек"
+	}
+	if ru, ok := stationAreaRuMap[clean]; ok {
+		return ru
+	}
+	return clean
+}

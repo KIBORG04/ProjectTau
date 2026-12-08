@@ -1,0 +1,669 @@
+package wrapped
+
+import (
+	"log"
+	"math"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"ssstatistics/internal/errodb"
+)
+
+const erroCacheTTL = 30 * time.Minute
+
+const localDevErroCSVDir = `C:\Users\Alexey\Downloads\results`
+
+var (
+	jobPrefRegex    = regexp.MustCompile(`\|([^|]+)\|HIGH=(\d+)\|MEDIUM=(\d+)\|LOW=(\d+)\|NEVER=(\d+)\|BANNED=(\d+)\|YOUNG=(\d+)\|`)
+	nuclearWarRegex = regexp.MustCompile(`(?i)Declared by\s+([^/\s]+)(?:/\(([^)]*)\))?`)
+)
+
+type arenaPlayerAgg struct {
+	Kills     int
+	Deaths    int
+	SelfKills int
+	Nemesis   map[string]int
+	Victims   map[string]int
+}
+
+// ErroYearBundle holds cached server telemetry and O(1) per-player/per-character lookups
+// derived from erro_round, erro_feedback, and erro_death for a single calendar year.
+type ErroYearBundle struct {
+	Telemetry       ServerTelemetry
+	CharDeathRooms  map[string]map[string]int
+	ArenaPlayers    map[string]*arenaPlayerAgg
+	ArenaKillsDist  *RankedDist
+	ArenaDeathsDist *RankedDist
+}
+
+type cachedErroBundle struct {
+	bundle    *ErroYearBundle
+	expiresAt time.Time
+}
+
+var (
+	erroCfgMu          sync.RWMutex
+	erroCSVDirOverride string
+
+	erroCacheMu   sync.RWMutex
+	erroCache     = make(map[int]cachedErroBundle)
+	erroFetchLock sync.Mutex
+)
+
+// SetErroCSVDir sets an explicit CSV directory override (primarily for tests and local debugging)
+// and clears the erro telemetry cache + wrapped caches so subsequent calls reload cleanly.
+func SetErroCSVDir(dir string) {
+	erroCfgMu.Lock()
+	erroCSVDirOverride = strings.TrimSpace(dir)
+	erroCfgMu.Unlock()
+	ClearErroCache()
+}
+
+// ClearErroCache clears the cached erro_* bundles and server/player wrapped caches.
+func ClearErroCache() {
+	erroCacheMu.Lock()
+	erroCache = make(map[int]cachedErroBundle)
+	erroCacheMu.Unlock()
+
+	serverCacheMu.Lock()
+	serverCache = make(map[int]cachedServerWrapped)
+	serverCacheMu.Unlock()
+
+	playerCacheMu.Lock()
+	playerCache = make(map[string]cachedPlayerWrapped)
+	playerCacheMu.Unlock()
+}
+
+func dirExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func fileExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func loadErroYearRaw(year int) (*errodb.YearRawData, error) {
+	// 1. Programmatic CSV override (tests/debug)
+	erroCfgMu.RLock()
+	overrideDir := erroCSVDirOverride
+	erroCfgMu.RUnlock()
+	if overrideDir != "" && dirExists(overrideDir) {
+		return errodb.LoadYearDataFromCSVDir(overrideDir, year)
+	}
+
+	// 2. Explicit env var CSV dir
+	if envDir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CSV_DIR")); envDir != "" && dirExists(envDir) {
+		return errodb.LoadYearDataFromCSVDir(envDir, year)
+	}
+
+	// 3. Production SSH+MySQL config (reusing config/online_stats.yaml)
+	cfgPath := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CONFIG"))
+	if cfgPath == "" {
+		cfgPath = "config/online_stats.yaml"
+	}
+	if fileExists(cfgPath) {
+		cfg, err := errodb.LoadDBConfig(cfgPath)
+		if err != nil {
+			log.Printf("[wrapped] failed to parse %s: %v\n", cfgPath, err)
+		} else if cfg.SSHHost != "" || (cfg.Host != "" && cfg.User != "") {
+			return errodb.FetchYearDataFromMySQL(cfg, year)
+		}
+	}
+
+	// 4. Local Windows dev fallback when prod online_stats.yaml is absent
+	if dirExists(localDevErroCSVDir) {
+		log.Printf("[wrapped] errodb: using local CSV dir %s for year %d\n", localDevErroCSVDir, year)
+		return errodb.LoadYearDataFromCSVDir(localDevErroCSVDir, year)
+	}
+
+	return nil, nil
+}
+
+// GetErroYearBundle returns cached telemetry and lookup maps for the given calendar year.
+// Returns nil on graceful degradation (no CSV/MySQL configured or transient error).
+func GetErroYearBundle(year int) *ErroYearBundle {
+	erroCacheMu.RLock()
+	if entry, ok := erroCache[year]; ok && time.Now().Before(entry.expiresAt) {
+		erroCacheMu.RUnlock()
+		return entry.bundle
+	}
+	erroCacheMu.RUnlock()
+
+	erroFetchLock.Lock()
+	defer erroFetchLock.Unlock()
+
+	// Re-check under fetch lock to prevent concurrent SSH stampede
+	erroCacheMu.RLock()
+	if entry, ok := erroCache[year]; ok && time.Now().Before(entry.expiresAt) {
+		erroCacheMu.RUnlock()
+		return entry.bundle
+	}
+	erroCacheMu.RUnlock()
+
+	raw, err := loadErroYearRaw(year)
+	if err != nil {
+		log.Printf("[wrapped] errodb load failed for year %d (degrading gracefully): %v\n", year, err)
+		erroCacheMu.Lock()
+		erroCache[year] = cachedErroBundle{
+			bundle:    nil,
+			expiresAt: time.Now().Add(5 * time.Minute),
+		}
+		erroCacheMu.Unlock()
+		return nil
+	}
+
+	var bundle *ErroYearBundle
+	if raw != nil {
+		bundle = buildErroYearBundle(raw)
+	}
+
+	erroCacheMu.Lock()
+	erroCache[year] = cachedErroBundle{
+		bundle:    bundle,
+		expiresAt: time.Now().Add(erroCacheTTL),
+	}
+	erroCacheMu.Unlock()
+
+	return bundle
+}
+
+func topMapCounts(m map[string]int, limit int) []NameCount {
+	if len(m) == 0 {
+		return []NameCount{}
+	}
+	out := make([]NameCount, 0, len(m))
+	for k, v := range m {
+		if v <= 0 || strings.TrimSpace(k) == "" {
+			continue
+		}
+		out = append(out, NameCount{Name: k, Count: v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count == out[j].Count {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Count > out[j].Count
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
+
+func buildRankedDistFromMap(m map[string]int, minVal int) *RankedDist {
+	type pair struct {
+		name string
+		val  int
+	}
+	pairs := make([]pair, 0, len(m))
+	sum := 0
+	for k, v := range m {
+		if v < minVal || k == "" {
+			continue
+		}
+		pairs = append(pairs, pair{name: k, val: v})
+		sum += v
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].val == pairs[j].val {
+			return pairs[i].name < pairs[j].name
+		}
+		return pairs[i].val > pairs[j].val
+	})
+	vals := make([]int, len(pairs))
+	for i, p := range pairs {
+		vals[i] = p.val
+	}
+	return &RankedDist{
+		ValuesDesc: vals,
+		Mean:       float64(sum) / float64(len(pairs)),
+		LeaderName: pairs[0].name,
+		LeaderVal:  pairs[0].val,
+	}
+}
+
+func cleanReligionText(s string) string {
+	s = CleanText(s)
+	s = strings.ReplaceAll(s, `\'`, `'`)
+	s = strings.ReplaceAll(s, `\"`, `"`)
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) < 2 {
+		return ""
+	}
+	return s
+}
+
+func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
+	b := &ErroYearBundle{
+		CharDeathRooms: make(map[string]map[string]int),
+		ArenaPlayers:   make(map[string]*arenaPlayerAgg),
+	}
+
+	tel := ServerTelemetry{
+		Source: raw.Source,
+		Radio: RadioTelemetry{
+			Channels: []NameCount{},
+		},
+		Chemicals: ChemicalTelemetry{
+			TopChemicals: []NameCount{},
+		},
+		Robotics: RoboticsTelemetry{
+			CyborgModules: []NameCount{},
+			MechsBuilt:    []NameCount{},
+		},
+		Lobby: LobbyTelemetry{
+			TopDemand: []NameCount{},
+			TopBanned: []NameCount{},
+		},
+		Culture: StationCultureTelemetry{
+			TopReligions: []NameCount{},
+			TopDeities:   []NameCount{},
+			NuclearWars:  []NuclearWarEvent{},
+		},
+		DeadliestRooms: []NameCount{},
+		Arena: ServerArenaStats{
+			TopKillers: []NameCount{},
+			TopVictims: []NameCount{},
+			TopKD:      []ArenaKDStat{},
+		},
+	}
+
+	if len(raw.Rounds) == 0 && len(raw.Feedback) == 0 && len(raw.Deaths) == 0 {
+		b.Telemetry = tel
+		return b
+	}
+	tel.Available = true
+
+	// 1. Aggregate erro_round
+	var maxRoundTime time.Time
+	for _, r := range raw.Rounds {
+		if r.HasStart && r.StartAt.After(maxRoundTime) {
+			maxRoundTime = r.StartAt
+		} else if r.HasInit && r.InitAt.After(maxRoundTime) {
+			maxRoundTime = r.InitAt
+		}
+	}
+	crashCutoff := maxRoundTime.Add(-6 * time.Hour)
+
+	var lobbySumMin float64
+	var lobbyCount int
+	for _, r := range raw.Rounds {
+		tel.Reliability.TotalStarted++
+		if r.HasInit && r.HasStart && !r.StartAt.Before(r.InitAt) {
+			diffMin := r.StartAt.Sub(r.InitAt).Minutes()
+			if diffMin >= 0 && diffMin <= 60 {
+				lobbySumMin += diffMin
+				lobbyCount++
+			}
+		}
+
+		es := strings.TrimSpace(r.EndState)
+		esLow := strings.ToLower(es)
+		switch {
+		case esLow == "proper completion":
+			tel.Reliability.ProperCompletions++
+		case esLow == "nuke":
+			tel.Reliability.NukeCompletions++
+		case esLow == "restart vote":
+			tel.Reliability.RestartVotes++
+		case strings.Contains(esLow, "admin reboot"):
+			tel.Reliability.AdminReboots++
+		case esLow == "graceful shutdown":
+			tel.Reliability.GracefulShutdowns++
+		case es == "" && r.HasStart && !r.HasEnd && !r.HasShutdown:
+			if maxRoundTime.IsZero() || r.StartAt.Before(crashCutoff) {
+				tel.Reliability.ServerCrashes++
+			}
+		}
+	}
+	if tel.Reliability.TotalStarted > 0 {
+		up := 100.0 * float64(tel.Reliability.TotalStarted-tel.Reliability.ServerCrashes) / float64(tel.Reliability.TotalStarted)
+		tel.Reliability.UptimePct = math.Round(up*10) / 10
+	}
+	if lobbyCount > 0 {
+		tel.Reliability.AvgLobbyMin = math.Round((lobbySumMin/float64(lobbyCount))*10) / 10
+	}
+
+	// 2. Aggregate erro_feedback
+	radioMap := make(map[string]int)
+	chemMap := make(map[string]float64)
+	lobbyDemandMap := make(map[string]int)
+	lobbyBannedMap := make(map[string]int)
+	cyborgModMap := make(map[string]int)
+	mechMap := make(map[string]int)
+	religionMap := make(map[string]int)
+	deityMap := make(map[string]int)
+
+	cyborgModuleLabels := map[string]string{
+		"cyborg_miner":       "Шахтёрский",
+		"cyborg_science":     "Научный",
+		"cyborg_engineering": "Инженерный",
+		"cyborg_security":    "СБ",
+		"cyborg_medical":     "Медицинский",
+		"cyborg_janitor":     "Уборщик",
+		"cyborg_service":     "Сервисный",
+		"cyborg_standard":    "Стандартный",
+		"cyborg_peacekeeper": "Миротворец",
+	}
+	mechLabels := map[string]string{
+		"mecha_odysseus_created":    "Odysseus",
+		"mecha_ripley_created":      "Ripley",
+		"mecha_ultra_created":       "Ultra",
+		"mecha_firefighter_created": "Firefighter",
+		"mecha_durand_created":      "Durand",
+		"mecha_vindicator_created":  "Vindicator",
+		"mecha_gygax_created":       "Gygax",
+		"mecha_honker_created":      "H.O.N.K.",
+	}
+
+	var endClientsSum, endClientsCnt int
+	var endGhostsSum, endGhostsCnt int
+
+	for _, f := range raw.Feedback {
+		switch f.VarName {
+		case "round_end_clients":
+			if f.VarValue > 0 {
+				endClientsSum += f.VarValue
+				endClientsCnt++
+			}
+		case "round_end_ghosts":
+			if f.VarValue >= 0 {
+				endGhostsSum += f.VarValue
+				endGhostsCnt++
+			}
+		case "radio_usage":
+			for _, tok := range strings.Fields(f.Details) {
+				idx := strings.LastIndex(tok, "-")
+				if idx <= 0 {
+					continue
+				}
+				code := strings.ToUpper(tok[:idx])
+				val, err := strconv.Atoi(tok[idx+1:])
+				if err != nil || val <= 0 {
+					continue
+				}
+				switch code {
+				case "PDA":
+					tel.Radio.PDAMessages += val
+				case "RC":
+					tel.Radio.RequestConsoleMsgs += val
+				default:
+					radioMap[TranslateRadioChannel(code)] += val
+					tel.Radio.TotalRadioMsgs += val
+				}
+			}
+		case "chemical_reaction":
+			for _, tok := range strings.Fields(f.Details) {
+				idx := strings.LastIndex(tok, "|")
+				if idx <= 0 {
+					continue
+				}
+				chemID := strings.ToLower(strings.TrimSpace(tok[:idx]))
+				amt, err := strconv.ParseFloat(tok[idx+1:], 64)
+				if err != nil || amt <= 0 {
+					continue
+				}
+				chemMap[chemID] += amt
+			}
+		case "job_preferences":
+			for _, m := range jobPrefRegex.FindAllStringSubmatch(f.Details, -1) {
+				if len(m) < 8 {
+					continue
+				}
+				jobName := strings.TrimSpace(m[1])
+				hi, _ := strconv.Atoi(m[2])
+				ban, _ := strconv.Atoi(m[6])
+				ruJob, _, _ := TranslateJobMeta(jobName)
+				if hi > 0 {
+					lobbyDemandMap[ruJob] += hi
+				}
+				if ban > 0 {
+					lobbyBannedMap[ruJob] += ban
+				}
+			}
+		case "cyborg_frames_built":
+			tel.Robotics.FramesBuilt += f.VarValue
+		case "cyborg_birth":
+			tel.Robotics.CyborgsBorn += f.VarValue
+		case "cyborg_mmis_filled":
+			tel.Robotics.MMIsFilled += f.VarValue
+		case "cyborg_ais_created":
+			tel.Robotics.AIsCreated += f.VarValue
+		case "alert_comms_blue":
+			tel.Culture.BlueAlerts += f.VarValue
+		case "alert_comms_green":
+			tel.Culture.GreenAlerts += f.VarValue
+		case "alert_keycard_auth_red":
+			tel.Culture.RedAlerts += f.VarValue
+		case "ERT":
+			tel.Culture.ERTDispatches++
+		case "ahelp_handling":
+			tel.Culture.AhelpsHandled += f.VarValue
+		case "handcuffs":
+			tel.Culture.HandcuffEvents += len(strings.Fields(f.Details))
+		case "disposal_auto_flush":
+			tel.Culture.DisposalFlushes += f.VarValue
+		case "newscaster_channels":
+			tel.Culture.NewscasterChannels += f.VarValue
+		case "newscaster_stories":
+			tel.Culture.NewscasterStories += f.VarValue
+		case "newscaster_newspapers_printed":
+			tel.Culture.NewspapersPrinted += f.VarValue
+		case "arcade_win_normal":
+			tel.Culture.ArcadeWinsNormal += f.VarValue
+		case "arcade_win_emagged":
+			tel.Culture.ArcadeWinsEmagged += f.VarValue
+		case "arcade_loss_hp_normal", "arcade_loss_mana_normal", "arcade_loss_hp_emagged", "arcade_loss_mana_emagged":
+			tel.Culture.ArcadeLossesTotal += f.VarValue
+		case "religion_name":
+			if clean := cleanReligionText(f.Details); clean != "" {
+				religionMap[clean]++
+			}
+		case "religion_deity":
+			if clean := cleanReligionText(f.Details); clean != "" {
+				deityMap[clean]++
+			}
+		case "export_sold_amount":
+			for _, tok := range strings.Fields(f.Details) {
+				if idx := strings.LastIndex(tok, "|"); idx > 0 {
+					if v, err := strconv.Atoi(tok[idx+1:]); err == nil && v > 0 {
+						tel.Culture.CargoExportItems += v
+					}
+				}
+			}
+		case "export_sold_cost":
+			for _, tok := range strings.Fields(f.Details) {
+				if idx := strings.LastIndex(tok, "|"); idx > 0 {
+					if v, err := strconv.Atoi(tok[idx+1:]); err == nil && v > 0 {
+						tel.Culture.CargoExportCredits += v
+					}
+				}
+			}
+		case "NUCLEAR_WAR":
+			rawDet := strings.TrimSpace(f.Details)
+			ev := NuclearWarEvent{
+				RoundID: int32(f.RoundID),
+				Label:   rawDet,
+			}
+			if m := nuclearWarRegex.FindStringSubmatch(rawDet); len(m) >= 2 {
+				ev.Ckey = NormalizeCkey(m[1])
+				if len(m) >= 3 && strings.TrimSpace(m[2]) != "" {
+					ev.Label = strings.TrimSpace(m[1]) + " (" + strings.TrimSpace(m[2]) + ")"
+				} else {
+					ev.Label = strings.TrimSpace(m[1])
+				}
+			}
+			if ev.Label != "" {
+				tel.Culture.NuclearWars = append(tel.Culture.NuclearWars, ev)
+			}
+		default:
+			if lbl, ok := cyborgModuleLabels[f.VarName]; ok && f.VarValue > 0 {
+				cyborgModMap[lbl] += f.VarValue
+			} else if lbl, ok := mechLabels[f.VarName]; ok && f.VarValue > 0 {
+				mechMap[lbl] += f.VarValue
+				tel.Robotics.TotalMechs += f.VarValue
+			}
+		}
+	}
+
+	if endClientsCnt > 0 {
+		tel.Reliability.AvgEndClients = math.Round((float64(endClientsSum)/float64(endClientsCnt))*10) / 10
+	}
+	if endGhostsCnt > 0 {
+		tel.Reliability.AvgEndGhosts = math.Round((float64(endGhostsSum)/float64(endGhostsCnt))*10) / 10
+	}
+	if endClientsSum > 0 && endGhostsSum > 0 {
+		tel.Reliability.GhostSharePct = math.Round((float64(endGhostsSum)*100.0/float64(endClientsSum))*10) / 10
+	}
+
+	tel.Radio.Channels = topMapCounts(radioMap, 10)
+
+	chemIntMap := make(map[string]int, len(chemMap))
+	for id, amt := range chemMap {
+		rounded := int(math.Round(amt))
+		if rounded <= 0 {
+			continue
+		}
+		tel.Chemicals.TotalUnits += rounded
+		switch id {
+		case "tea":
+			tel.Chemicals.TeaUnits += rounded
+		case "hot_ramen", "hot_hell_ramen":
+			tel.Chemicals.RamenUnits += rounded
+		case "bicaridine":
+			tel.Chemicals.BicaridineUnits += rounded
+		}
+		chemIntMap[TranslateChemicalName(id)] += rounded
+	}
+	tel.Chemicals.TopChemicals = topMapCounts(chemIntMap, 10)
+
+	tel.Robotics.CyborgModules = topMapCounts(cyborgModMap, 9)
+	tel.Robotics.MechsBuilt = topMapCounts(mechMap, 8)
+	tel.Lobby.TopDemand = topMapCounts(lobbyDemandMap, 8)
+	tel.Lobby.TopBanned = topMapCounts(lobbyBannedMap, 6)
+	tel.Culture.TopReligions = topMapCounts(religionMap, 6)
+	tel.Culture.TopDeities = topMapCounts(deityMap, 6)
+
+	// 3. Aggregate erro_death (separating Station Rooms vs EORG Deathmatch Arena)
+	roomMap := make(map[string]int)
+	getArenaPlr := func(ck string) *arenaPlayerAgg {
+		p, ok := b.ArenaPlayers[ck]
+		if !ok {
+			p = &arenaPlayerAgg{
+				Nemesis: make(map[string]int),
+				Victims: make(map[string]int),
+			}
+			b.ArenaPlayers[ck] = p
+		}
+		return p
+	}
+
+	for _, d := range raw.Deaths {
+		pod := strings.TrimSpace(d.Pod)
+		if pod == "" {
+			continue
+		}
+		if strings.EqualFold(pod, "Deathmatch Arena") {
+			vKey := NormalizeCkey(d.Name)
+			if vKey == "" {
+				continue
+			}
+			tel.Arena.TotalDeaths++
+			vp := getArenaPlr(vKey)
+			vp.Deaths++
+
+			kKey := NormalizeCkey(d.Laname)
+			if kKey == "" {
+				continue
+			}
+			if kKey == vKey {
+				vp.SelfKills++
+				continue
+			}
+			tel.Arena.TotalKills++
+			kp := getArenaPlr(kKey)
+			kp.Kills++
+			kp.Victims[vKey]++
+			vp.Nemesis[kKey]++
+			continue
+		}
+
+		// Regular station death
+		roomMap[TranslateAreaName(pod)]++
+
+		cleanName := CleanText(d.Name)
+		if cleanName != "" && !isStationMobOrJunk(cleanName) {
+			ck := CanonicalKey(cleanName)
+			if b.CharDeathRooms[ck] == nil {
+				b.CharDeathRooms[ck] = make(map[string]int)
+			}
+			b.CharDeathRooms[ck][pod]++
+		}
+	}
+
+	tel.DeadliestRooms = topMapCounts(roomMap, 12)
+
+	// Build Arena leaderboards & peer distributions
+	tel.Arena.UniqueGladiators = len(b.ArenaPlayers)
+	arenaKillsMap := make(map[string]int, len(b.ArenaPlayers))
+	arenaDeathsMap := make(map[string]int, len(b.ArenaPlayers))
+	kdList := make([]ArenaKDStat, 0)
+
+	for ck, p := range b.ArenaPlayers {
+		if p.Kills > 0 {
+			arenaKillsMap[ck] = p.Kills
+		}
+		if p.Deaths > 0 {
+			arenaDeathsMap[ck] = p.Deaths
+		}
+		if p.Kills+p.Deaths >= 10 && p.Kills >= 5 {
+			denom := p.Deaths
+			if denom < 1 {
+				denom = 1
+			}
+			kd := math.Round((float64(p.Kills)/float64(denom))*100) / 100
+			kdList = append(kdList, ArenaKDStat{
+				Ckey:   ck,
+				Kills:  p.Kills,
+				Deaths: p.Deaths,
+				KD:     kd,
+			})
+		}
+	}
+
+	sort.Slice(kdList, func(i, j int) bool {
+		if kdList[i].KD == kdList[j].KD {
+			return kdList[i].Kills > kdList[j].Kills
+		}
+		return kdList[i].KD > kdList[j].KD
+	})
+	if len(kdList) > 6 {
+		kdList = kdList[:6]
+	}
+
+	tel.Arena.TopKillers = topMapCounts(arenaKillsMap, 8)
+	tel.Arena.TopVictims = topMapCounts(arenaDeathsMap, 8)
+	tel.Arena.TopKD = kdList
+
+	b.ArenaKillsDist = buildRankedDistFromMap(arenaKillsMap, 2)
+	b.ArenaDeathsDist = buildRankedDistFromMap(arenaDeathsMap, 2)
+	b.Telemetry = tel
+	return b
+}

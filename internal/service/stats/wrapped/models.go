@@ -310,6 +310,117 @@ type ServerHallOfFame struct {
 	DeadliestJobs    []JobDangerStat     `json:"deadliest_jobs"`
 }
 
+// RoundReliability summarizes total server rounds, uptime, crashes, and end-of-round online from erro_round/erro_feedback.
+type RoundReliability struct {
+	TotalStarted      int     `json:"total_started"`
+	ProperCompletions int     `json:"proper_completions"`
+	NukeCompletions   int     `json:"nuke_completions"`
+	RestartVotes      int     `json:"restart_votes"`
+	AdminReboots      int     `json:"admin_reboots"`
+	GracefulShutdowns int     `json:"graceful_shutdowns"`
+	ServerCrashes     int     `json:"server_crashes"`
+	UptimePct         float64 `json:"uptime_pct"`
+	AvgLobbyMin       float64 `json:"avg_lobby_min"`
+	AvgEndClients     float64 `json:"avg_end_clients"`
+	AvgEndGhosts      float64 `json:"avg_end_ghosts"`
+	GhostSharePct     float64 `json:"ghost_share_pct"`
+}
+
+// RadioTelemetry summarizes radio channel traffic, PDA messages, and request consoles.
+type RadioTelemetry struct {
+	TotalRadioMsgs     int         `json:"total_radio_msgs"`
+	PDAMessages        int         `json:"pda_messages"`
+	RequestConsoleMsgs int         `json:"request_console_msgs"`
+	Channels           []NameCount `json:"channels"`
+}
+
+// ChemicalTelemetry summarizes station chemical reactions brewed during the year.
+type ChemicalTelemetry struct {
+	TotalUnits      int         `json:"total_units"`
+	TeaUnits        int         `json:"tea_units"`
+	RamenUnits      int         `json:"ramen_units"`
+	BicaridineUnits int         `json:"bicaridine_units"`
+	TopChemicals    []NameCount `json:"top_chemicals"`
+}
+
+// RoboticsTelemetry summarizes cyborg construction, modules, AIs, and exosuit mechs.
+type RoboticsTelemetry struct {
+	FramesBuilt   int         `json:"frames_built"`
+	CyborgsBorn   int         `json:"cyborgs_born"`
+	MMIsFilled    int         `json:"mmis_filled"`
+	AIsCreated    int         `json:"ais_created"`
+	TotalMechs    int         `json:"total_mechs"`
+	CyborgModules []NameCount `json:"cyborg_modules"`
+	MechsBuilt    []NameCount `json:"mechs_built"`
+}
+
+// LobbyTelemetry summarizes ready-player job demand and lobby job-ban counts.
+type LobbyTelemetry struct {
+	TopDemand []NameCount `json:"top_demand"`
+	TopBanned []NameCount `json:"top_banned"`
+}
+
+// NuclearWarEvent captures a formal NUCLEAR_WAR declaration from erro_feedback.
+type NuclearWarEvent struct {
+	RoundID int32  `json:"round_id"`
+	Ckey    string `json:"ckey"`
+	Label   string `json:"label"`
+}
+
+// StationCultureTelemetry summarizes alerts, ERT, religions, arcade, newscaster, disposals, and cargo exports.
+type StationCultureTelemetry struct {
+	BlueAlerts         int               `json:"blue_alerts"`
+	GreenAlerts        int               `json:"green_alerts"`
+	RedAlerts          int               `json:"red_alerts"`
+	ERTDispatches      int               `json:"ert_dispatches"`
+	AhelpsHandled      int               `json:"ahelps_handled"`
+	HandcuffEvents     int               `json:"handcuff_events"`
+	DisposalFlushes    int               `json:"disposal_flushes"`
+	NewscasterChannels int               `json:"newscaster_channels"`
+	NewscasterStories  int               `json:"newscaster_stories"`
+	NewspapersPrinted  int               `json:"newspapers_printed"`
+	ArcadeWinsNormal   int               `json:"arcade_wins_normal"`
+	ArcadeWinsEmagged  int               `json:"arcade_wins_emagged"`
+	ArcadeLossesTotal  int               `json:"arcade_losses_total"`
+	CargoExportItems   int               `json:"cargo_export_items"`
+	CargoExportCredits int               `json:"cargo_export_credits"`
+	TopReligions       []NameCount       `json:"top_religions"`
+	TopDeities         []NameCount       `json:"top_deities"`
+	NuclearWars        []NuclearWarEvent `json:"nuclear_wars"`
+}
+
+// ArenaKDStat holds K/D standings for a post-round EORG Deathmatch Arena gladiator.
+type ArenaKDStat struct {
+	Ckey   string  `json:"ckey"`
+	Kills  int     `json:"kills"`
+	Deaths int     `json:"deaths"`
+	KD     float64 `json:"kd"`
+}
+
+// ServerArenaStats holds server-wide post-round EORG Deathmatch Arena stats.
+type ServerArenaStats struct {
+	TotalDeaths      int           `json:"total_deaths"`
+	TotalKills       int           `json:"total_kills"`
+	UniqueGladiators int           `json:"unique_gladiators"`
+	TopKillers       []NameCount   `json:"top_killers"`
+	TopVictims       []NameCount   `json:"top_victims"`
+	TopKD            []ArenaKDStat `json:"top_kd"`
+}
+
+// ServerTelemetry aggregates blackbox/game-server metrics from erro_round, erro_feedback, and erro_death.
+type ServerTelemetry struct {
+	Available      bool                    `json:"available"`
+	Source         string                  `json:"source,omitempty"`
+	Reliability    RoundReliability        `json:"reliability"`
+	Radio          RadioTelemetry          `json:"radio"`
+	Chemicals      ChemicalTelemetry       `json:"chemicals"`
+	Robotics       RoboticsTelemetry       `json:"robotics"`
+	Lobby          LobbyTelemetry          `json:"lobby"`
+	Culture        StationCultureTelemetry `json:"culture"`
+	DeadliestRooms []NameCount             `json:"deadliest_rooms"`
+	Arena          ServerArenaStats        `json:"arena"`
+}
+
 // ServerWrappedResponse is the complete payload for the server year-in-review.
 type ServerWrappedResponse struct {
 	Year            int                    `json:"year"`
@@ -323,6 +434,7 @@ type ServerWrappedResponse struct {
 	Chronicles      []ChronicleItem        `json:"chronicles"`
 	ChaosEconomy    ServerChaosEconomy     `json:"chaos_and_economy"`
 	Heatmap         ServerHeatmap          `json:"heatmap"`
+	Telemetry       ServerTelemetry        `json:"telemetry"`
 	AntagMeta       ServerAntagMeta        `json:"antag_meta"`
 	Democracy       ServerDemocracyRatings `json:"democracy"`
 	HallOfFame      ServerHallOfFame       `json:"hall_of_fame"`
@@ -508,6 +620,7 @@ type PlayerDeathDossier struct {
 	DeathMapImage string                `json:"death_map_image"`
 	DeathPoints   []HeatPoint           `json:"death_points"`
 	DeathMaps     []PlayerDeathMapLayer `json:"death_maps"`
+	TopDeathRooms []NameCount           `json:"top_death_rooms"`
 	LastPhrases   []QuoteItem           `json:"last_phrases"`
 }
 
@@ -539,6 +652,19 @@ type PlayerAntagDossier struct {
 	TopWizardSpells []PurchaseStat `json:"top_wizard_spells"`
 }
 
+// PlayerArenaDossier holds personal post-round EORG Deathmatch Arena stats keyed by ckey.
+type PlayerArenaDossier struct {
+	Kills       int         `json:"kills"`
+	Deaths      int         `json:"deaths"`
+	SelfKills   int         `json:"self_kills"`
+	KDRatio     float64     `json:"kd_ratio"`
+	KillsRank   int         `json:"kills_rank,omitempty"`
+	KillsTopPct int         `json:"kills_top_pct,omitempty"`
+	KillsPeers  int         `json:"kills_peers,omitempty"`
+	TopNemesis  []NameCount `json:"top_nemesis"`
+	TopVictims  []NameCount `json:"top_victims"`
+}
+
 // PlayerWrappedResponse is the complete payload for the personal year-in-review.
 type PlayerWrappedResponse struct {
 	Year         int                   `json:"year"`
@@ -548,12 +674,14 @@ type PlayerWrappedResponse struct {
 	Characters   []string              `json:"characters"`
 	HasCrewData  bool                  `json:"has_crew_data"`
 	HasAntagData bool                  `json:"has_antag_data"`
+	HasArenaData bool                  `json:"has_arena_data"`
 	Archetype    PlayerArchetype       `json:"archetype"`
 	Percentiles  []PercentileBadge     `json:"percentiles"`
 	Rankings     []PlayerRankingItem   `json:"rankings"`
 	Benchmarks   []PeerBenchmark       `json:"benchmarks"`
 	Crew         PlayerCrewDossier     `json:"crew"`
 	Deaths       PlayerDeathDossier    `json:"deaths"`
+	Arena        PlayerArenaDossier    `json:"arena"`
 	Targeted     PlayerTargetedDossier `json:"targeted"`
 	Antag        PlayerAntagDossier    `json:"antag"`
 }

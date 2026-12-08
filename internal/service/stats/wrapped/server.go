@@ -135,6 +135,8 @@ type YearDistributions struct {
 	LingVictims     *RankedDist
 	YearMMRDelta    *RankedDist
 	MMRGlobal       *RankedDist
+	ArenaKills      *RankedDist
+	ArenaDeaths     *RankedDist
 }
 
 type cachedServerWrapped struct {
@@ -262,6 +264,11 @@ func GetServerWrapped(year int) (*ServerWrappedResponse, error) {
 	fillServerDemocracy(resp, dateFrom, dateTo)
 	fillServerHallOfFame(resp, year, dateFrom, dateTo)
 	fillPercentileDistributions(year, dateFrom, dateTo, dists)
+	if erroBundle := GetErroYearBundle(year); erroBundle != nil && erroBundle.Telemetry.Available {
+		resp.Telemetry = erroBundle.Telemetry
+		dists.ArenaKills = erroBundle.ArenaKillsDist
+		dists.ArenaDeaths = erroBundle.ArenaDeathsDist
+	}
 
 	serverCacheMu.Lock()
 	serverCache[year] = cachedServerWrapped{
