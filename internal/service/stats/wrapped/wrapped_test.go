@@ -1,6 +1,7 @@
 package wrapped_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -438,38 +439,47 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	router := gin.New()
 	api := router.Group("/api/wrapped")
 	api.GET("/years", controller.WrappedYearsAPIGET)
-	api.GET("/:year/server", controller.WrappedServerAPIGET)
-	api.GET("/:year/omnibox", controller.WrappedOmniboxAPIGET)
-	api.GET("/:year/player", controller.WrappedPlayerAPIGET)
+	api.POST("/server", controller.WrappedServerAPIPOST)
+	api.POST("/omnibox", controller.WrappedOmniboxAPIPOST)
+	api.POST("/player", controller.WrappedPlayerAPIPOST)
 
-	for _, path := range []string{
-		"/api/wrapped/years",
-		"/api/wrapped/2026/server",
-		"/api/wrapped/2026/omnibox?q=carl",
-		"/api/wrapped/2026/player?chars=Carl%20Reid",
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/wrapped/years", ""},
+		{http.MethodPost, "/api/wrapped/server", `{"year": 2026}`},
+		{http.MethodPost, "/api/wrapped/omnibox", `{"year": 2026, "q": "carl"}`},
+		{http.MethodPost, "/api/wrapped/player", `{"year": 2026, "chars": ["Carl Reid"]}`},
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		var req *http.Request
+		if tc.method == http.MethodPost {
+			req = httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+		} else {
+			req = httptest.NewRequest(tc.method, tc.path, nil)
+		}
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
-			t.Errorf("GET %s returned status %d: %s", path, rec.Code, rec.Body.String())
+			t.Errorf("%s %s returned status %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
 			continue
 		}
 		if !json.Valid(rec.Body.Bytes()) {
-			t.Errorf("GET %s returned invalid JSON", path)
+			t.Errorf("%s %s returned invalid JSON", tc.method, tc.path)
 		}
 	}
 
-	// Verify WrappedGET OG context
+	// Verify WrappedGET neutral noindex context
 	ctxRec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(ctxRec)
-	c.Request = httptest.NewRequest(http.MethodGet, "/wrapped/2026/thelone", nil)
-	c.Params = gin.Params{{Key: "year", Value: "2026"}, {Key: "ckey", Value: "thelone"}}
+	c.Request = httptest.NewRequest(http.MethodGet, "/wrapped?ckey=thelone", nil)
 	code, tpl, data := controller.WrappedGET(c)
 	if code != http.StatusOK || tpl != "wrapped.html" {
 		t.Errorf("WrappedGET returned (%d, %s)", code, tpl)
 	}
-	if data["ogTitle"] == nil || data["ogDescription"] == nil || data["initialCkey"] != "thelone" {
+	if data["ogTitle"] == nil || data["ogDescription"] == nil || data["noindex"] != true || data["initialCkey"] != nil {
 		t.Errorf("unexpected WrappedGET context: %+v", data)
 	}
 }

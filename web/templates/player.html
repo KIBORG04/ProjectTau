@@ -105,13 +105,19 @@
 </section>
 
 <script>
-    const playerCkey = window.location.pathname.split("/").pop();
+    const playerCkey = decodeURIComponent(window.location.pathname.split("/").pop() || "");
     if (playerCkey) {
         const safeText = $("<div>").text(playerCkey).html();
-        $("#playerWrappedLink").html(
-            `<a href="/wrapped?ckey=${encodeURIComponent(playerCkey)}" class="btn btn-sm btn-primary">` +
+        const wrappedBtn = $(
+            `<a href="/wrapped" class="btn btn-sm btn-primary">` +
             `<i class="fa-solid fa-folder-open me-1" aria-hidden="true"></i>Итоги года для ${safeText}</a>`
         );
+        wrappedBtn.on("click", function () {
+            try {
+                sessionStorage.setItem("wrapped_pending_ckey", playerCkey);
+            } catch (e) { /* ignore storage errors */ }
+        });
+        $("#playerWrappedLink").empty().append(wrappedBtn);
     }
     $("#characters").ready(function () {
         $.ajax({

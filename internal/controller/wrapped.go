@@ -1,9 +1,10 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -11,50 +12,56 @@ import (
 	"ssstatistics/internal/service/stats/wrapped"
 )
 
-func parseWrappedYear(c *gin.Context) (int, bool) {
-	raw := c.Param("year")
-	if raw == "" {
-		raw = c.Query("year")
-	}
-	if raw == "" {
+func wrappedNoIndexMiddleware(c *gin.Context) {
+	c.Header("X-Robots-Tag", "noindex, nofollow")
+	c.Header("Cache-Control", "private, no-store")
+	c.Next()
+}
+
+func validateWrappedYear(year int) (int, bool) {
+	if year == 0 {
 		return wrapped.DefaultYear(), true
 	}
-	yr, err := strconv.Atoi(raw)
-	if err != nil || yr < 2010 || yr > 2100 {
+	if year < 2010 || year > 2100 {
 		return 0, false
 	}
-	return yr, true
+	return year, true
+}
+
+type wrappedYearRequest struct {
+	Year int `json:"year"`
+}
+
+type wrappedPlayerCharsRequest struct {
+	Year int    `json:"year"`
+	Ckey string `json:"ckey"`
+}
+
+type wrappedSearchRequest struct {
+	Year  int    `json:"year"`
+	Query string `json:"q"`
+}
+
+type wrappedPlayerRequest struct {
+	Year  int      `json:"year"`
+	Ckey  string   `json:"ckey"`
+	Chars []string `json:"chars"`
 }
 
 func WrappedGET(c *gin.Context) (int, string, gin.H) {
-	year, ok := parseWrappedYear(c)
-	if !ok {
-		year = wrapped.DefaultYear()
-	}
-	ckey := strings.TrimSpace(c.Param("ckey"))
-	if ckey == "" {
-		ckey = strings.TrimSpace(c.Query("ckey"))
-	}
-	chars := strings.TrimSpace(c.Query("chars"))
+	c.Header("X-Robots-Tag", "noindex, nofollow")
+	c.Header("Cache-Control", "private, no-store")
 
+	year := wrapped.DefaultYear()
 	ogTitle := fmt.Sprintf("Досье Центкома: Итоги %d года — Tau Ceti Station", year)
 	ogDescription := fmt.Sprintf("Сводка смен, катастроф, смертей, голосований и спецопераций Синдиката за %d год на Tau Ceti Station.", year)
-	if ckey != "" {
-		ogTitle = fmt.Sprintf("Личное досье %s — Итоги %d | Tau Ceti", ckey, year)
-		ogDescription = fmt.Sprintf("Персональный отчёт Центкома для %s за %d год: архетип, смены, боевые товарищи, Немезис и статистика антагониста.", ckey, year)
-	} else if chars != "" {
-		firstChar := strings.Split(chars, "|")[0]
-		ogTitle = fmt.Sprintf("Личное досье %s — Итоги %d | Tau Ceti", firstChar, year)
-		ogDescription = fmt.Sprintf("Персональная статистика персонажа %s за %d год на Tau Ceti Station.", firstChar, year)
-	}
 
 	return http.StatusOK, "wrapped.html", gin.H{
 		"initialYear":   year,
-		"initialCkey":   ckey,
-		"initialChars":  chars,
+		"noindex":       true,
 		"ogTitle":       ogTitle,
 		"ogDescription": ogDescription,
-		"ogUrlPath":     c.Request.URL.RequestURI(),
+		"ogUrlPath":     "/wrapped",
 	}
 }
 
@@ -67,8 +74,13 @@ func WrappedYearsAPIGET(c *gin.Context) {
 	c.JSON(http.StatusOK, years)
 }
 
-func WrappedServerAPIGET(c *gin.Context) {
-	year, ok := parseWrappedYear(c)
+func WrappedServerAPIPOST(c *gin.Context) {
+	var req wrappedYearRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
@@ -81,13 +93,18 @@ func WrappedServerAPIGET(c *gin.Context) {
 	c.JSON(http.StatusOK, data)
 }
 
-func WrappedPlayerCharactersAPIGET(c *gin.Context) {
-	year, ok := parseWrappedYear(c)
+func WrappedPlayerCharactersAPIPOST(c *gin.Context) {
+	var req wrappedPlayerCharsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
 	}
-	rawCkey := strings.TrimSpace(c.Query("ckey"))
+	rawCkey := strings.TrimSpace(req.Ckey)
 	if rawCkey == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "укажите ckey"})
 		return
@@ -104,13 +121,18 @@ func WrappedPlayerCharactersAPIGET(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
-func WrappedSearchCharacterAPIGET(c *gin.Context) {
-	year, ok := parseWrappedYear(c)
+func WrappedSearchCharacterAPIPOST(c *gin.Context) {
+	var req wrappedSearchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
 	}
-	q := strings.TrimSpace(c.Query("q"))
+	q := strings.TrimSpace(req.Query)
 	if utf8.RuneCountInString(q) < 2 {
 		c.JSON(http.StatusOK, []wrapped.CharacterSearchItem{})
 		return
@@ -123,13 +145,18 @@ func WrappedSearchCharacterAPIGET(c *gin.Context) {
 	c.JSON(http.StatusOK, items)
 }
 
-func WrappedOmniboxAPIGET(c *gin.Context) {
-	year, ok := parseWrappedYear(c)
+func WrappedOmniboxAPIPOST(c *gin.Context) {
+	var req wrappedSearchRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
 	}
-	q := strings.TrimSpace(c.Query("q"))
+	q := strings.TrimSpace(req.Query)
 	if utf8.RuneCountInString(q) < 2 {
 		c.JSON(http.StatusOK, wrapped.OmniboxResponse{
 			Ckeys:      []wrapped.OmniboxCkeyItem{},
@@ -145,24 +172,21 @@ func WrappedOmniboxAPIGET(c *gin.Context) {
 	c.JSON(http.StatusOK, res)
 }
 
-func WrappedPlayerAPIGET(c *gin.Context) {
-	year, ok := parseWrappedYear(c)
+func WrappedPlayerAPIPOST(c *gin.Context) {
+	var req wrappedPlayerRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
 	}
-	rawCkey := strings.TrimSpace(c.Query("ckey"))
+	rawCkey := strings.TrimSpace(req.Ckey)
 
 	var explicitChars []string
-	if charsParam := strings.TrimSpace(c.Query("chars")); charsParam != "" {
-		for _, part := range strings.Split(charsParam, "|") {
-			part = strings.TrimSpace(part)
-			if part != "" {
-				explicitChars = append(explicitChars, part)
-			}
-		}
-	}
-	for _, item := range c.QueryArray("char") {
+	for _, item := range req.Chars {
 		item = strings.TrimSpace(item)
 		if item != "" {
 			explicitChars = append(explicitChars, item)

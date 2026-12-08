@@ -54,6 +54,16 @@
         return Number(n || 0).toLocaleString("ru-RU");
     }
 
+    function postJSON(url, payload) {
+        return $.ajax({
+            url: url,
+            method: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            data: JSON.stringify(payload || {}),
+        });
+    }
+
     function destroyChart(id) {
         if (state.charts[id]) {
             state.charts[id].destroy();
@@ -91,17 +101,6 @@
         img.src = target;
     }
 
-    function updateUrl() {
-        const params = new URLSearchParams();
-        params.set("year", String(state.year));
-        if (state.mode === "player") {
-            if (state.ckey) params.set("ckey", state.ckey);
-            if (state.chars.length > 0) params.set("chars", state.chars.join("|"));
-        }
-        const nextUrl = `/wrapped?${params.toString()}`;
-        window.history.replaceState({}, "", nextUrl);
-    }
-
     function setLoading(loading, errMsg) {
         $("#wrapped-status").toggleClass("d-none", !loading);
         if (errMsg) {
@@ -112,7 +111,7 @@
     }
 
     function syncActionButtons(hasContent) {
-        $("#btn-copy-share-link, #btn-copy-poster-top, #btn-jump-poster, #poster-section")
+        $("#btn-copy-poster-top, #btn-jump-poster, #poster-section")
             .toggleClass("d-none", !hasContent);
     }
 
@@ -130,13 +129,25 @@
     }
 
     async function init() {
-        const initYear = parseInt(rootEl.dataset.initialYear || "2026", 10);
-        const urlParams = new URLSearchParams(window.location.search);
-        state.year = parseInt(urlParams.get("year") || String(initYear), 10) || initYear;
-        state.ckey = (urlParams.get("ckey") || rootEl.dataset.initialCkey || "").trim();
-        const rawChars = (urlParams.get("chars") || rootEl.dataset.initialChars || "").trim();
-        state.chars = rawChars ? rawChars.split("|").map(s => s.trim()).filter(Boolean) : [];
-        if (state.ckey || state.chars.length > 0) {
+        const initYear = parseInt(rootEl.dataset.initialYear || "2026", 10) || 2026;
+        state.year = initYear;
+        state.ckey = "";
+        state.chars = [];
+
+        if (window.location.search || window.location.hash) {
+            window.history.replaceState({}, "", "/wrapped");
+        }
+
+        let pendingCkey = "";
+        try {
+            pendingCkey = (sessionStorage.getItem("wrapped_pending_ckey") || "").trim();
+            if (pendingCkey) {
+                sessionStorage.removeItem("wrapped_pending_ckey");
+            }
+        } catch (e) { /* ignore storage errors */ }
+
+        if (pendingCkey) {
+            state.ckey = pendingCkey;
             state.mode = "player";
         }
 
@@ -144,14 +155,9 @@
         await loadYears();
         syncModeButtons();
 
-        if (state.mode === "player") {
-            if (state.ckey) {
-                $("#player-search-input").val(state.ckey);
-                await runPlayerLookup(state.ckey, state.chars);
-            } else if (state.chars.length > 0) {
-                $("#player-search-input").val(state.chars[0]);
-                await openCharacterDossier(state.chars);
-            }
+        if (state.mode === "player" && state.ckey) {
+            $("#player-search-input").val(state.ckey);
+            await runPlayerLookup(state.ckey, []);
         } else {
             await loadServerWrapped(state.year);
         }
@@ -189,7 +195,6 @@
             $(this).addClass("active");
             $("#header-year-badge").text(yr);
             $("#cta-year-span").text(yr);
-            updateUrl();
             if (state.mode === "server") {
                 await loadServerWrapped(yr);
             } else if (state.ckey) {
@@ -202,7 +207,6 @@
         $("#btn-mode-server").on("click", async function () {
             state.mode = "server";
             syncModeButtons();
-            updateUrl();
             if (state.serverData && state.serverData.year === state.year) {
                 setLoading(false);
                 $("#server-dashboard").removeClass("d-none");
@@ -216,7 +220,6 @@
         $("#btn-mode-player").on("click", function () {
             state.mode = "player";
             syncModeButtons();
-            updateUrl();
             if (state.playerData && state.playerData.year === state.year) {
                 setLoading(false);
                 $("#player-dashboard").removeClass("d-none");
@@ -458,10 +461,6 @@
         $("#btn-copy-poster-img").on("click", () => copyPosterToClipboard("#btn-copy-poster-img"));
         $("#btn-copy-poster-top").on("click", () => copyPosterToClipboard("#btn-copy-poster-top"));
 
-        $("#btn-copy-share-link").on("click", function () {
-            copyTextWithFeedback(window.location.href, $(this), '<i class="fa-solid fa-check me-1"></i> Скопировано!');
-        });
-
         $(document).on("click", function (e) {
             if (!$(e.target).closest(".position-relative").length) {
                 $(".autocomplete-list").addClass("d-none");
@@ -497,7 +496,7 @@
             }
             timer = setTimeout(async () => {
                 try {
-                    const res = await $.getJSON(`/api/wrapped/${state.year}/omnibox`, { q });
+                    const res = await postJSON("/api/wrapped/omnibox", { year: state.year, q });
                     const ckeys = res.ckeys || [];
                     const chars = res.characters || [];
                     if (ckeys.length === 0 && chars.length === 0) {
@@ -552,7 +551,7 @@
             }
             timer = setTimeout(async () => {
                 try {
-                    const items = await $.getJSON(`/api/wrapped/${state.year}/search_character`, { q });
+                    const items = await postJSON("/api/wrapped/search_character", { year: state.year, q });
                     if (!Array.isArray(items) || items.length === 0) {
                         $(dropSel).addClass("d-none").empty();
                         return;
@@ -583,7 +582,7 @@
         const looksLikeCharOnly = /[\s'"]/.test(val) || /[а-яА-ЯёЁ]/.test(val);
         if (looksLikeCharOnly) {
             try {
-                const chars = await $.getJSON(`/api/wrapped/${state.year}/search_character`, { q: val });
+                const chars = await postJSON("/api/wrapped/search_character", { year: state.year, q: val });
                 if (Array.isArray(chars) && chars.length > 0) {
                     const exact = chars.find(c => c.name.toLowerCase() === val.toLowerCase());
                     await openCharacterDossier([exact ? exact.name : chars[0].name]);
@@ -597,7 +596,7 @@
         // Single token: try ckey first, fall back to character name in year
         setLoading(true);
         try {
-            const disc = await $.getJSON(`/api/wrapped/${state.year}/player/characters`, { ckey: val });
+            const disc = await postJSON("/api/wrapped/player/characters", { year: state.year, ckey: val });
             if (disc && disc.resolved_ckey) {
                 await applyDiscoveredCharacters(disc, []);
                 return;
@@ -605,7 +604,7 @@
         } catch (e) { /* try character fallback */ }
 
         try {
-            const chars = await $.getJSON(`/api/wrapped/${state.year}/search_character`, { q: val });
+            const chars = await postJSON("/api/wrapped/search_character", { year: state.year, q: val });
             if (Array.isArray(chars) && chars.length > 0) {
                 const exact = chars.find(c => c.name.toLowerCase() === val.toLowerCase());
                 await openCharacterDossier([exact ? exact.name : chars[0].name]);
@@ -623,7 +622,6 @@
         renderCharChips();
         $("#chars-bar-title").html(`Выбранный персонаж:`);
         $("#player-chars-bar").removeClass("d-none");
-        updateUrl();
         await loadPlayerWrapped("", chars);
     }
 
@@ -653,7 +651,6 @@
     async function applySelectedChars() {
         const chosen = state.discoveredChars.filter(c => c.active).map(c => c.name);
         state.chars = chosen;
-        updateUrl();
         await loadPlayerWrapped(state.ckey, chosen);
         $("#chars-sync-status").text("✓ Обновлено");
         setTimeout(() => {
@@ -667,7 +664,7 @@
         setLoading(true);
         $("#player-dashboard").addClass("d-none");
         try {
-            const disc = await $.getJSON(`/api/wrapped/${state.year}/player/characters`, { ckey: rawCkey });
+            const disc = await postJSON("/api/wrapped/player/characters", { year: state.year, ckey: rawCkey });
             await applyDiscoveredCharacters(disc, presetChars);
         } catch (xhr) {
             setLoading(false, xhr.responseJSON?.error || "Не удалось найти игрока с таким ckey.");
@@ -697,7 +694,6 @@
         renderCharChips();
         $("#chars-bar-title").html(`Персонажи <b>${esc(state.ckey)}</b>:`);
         $("#player-chars-bar").removeClass("d-none");
-        updateUrl();
         await loadPlayerWrapped(state.ckey, state.chars);
     }
 
@@ -721,7 +717,7 @@
         $("#server-dashboard").addClass("d-none");
         syncActionButtons(false);
         try {
-            const data = await $.getJSON(`/api/wrapped/${year}/server`);
+            const data = await postJSON("/api/wrapped/server", { year });
             state.serverData = data;
             state.heatmapMapKey = (data.heatmap.maps && data.heatmap.maps[0]) ? data.heatmap.maps[0].map_key : "box";
             state.heatmapActiveHotspot = -1;
@@ -741,10 +737,11 @@
         $("#player-dashboard").addClass("d-none");
         syncActionButtons(false);
         try {
-            const params = {};
-            if (ckey) params.ckey = ckey;
-            if (chars && chars.length > 0) params.chars = chars.join("|");
-            const data = await $.getJSON(`/api/wrapped/${state.year}/player`, params);
+            const data = await postJSON("/api/wrapped/player", {
+                year: state.year,
+                ckey: ckey || "",
+                chars: Array.isArray(chars) ? chars : [],
+            });
             state.playerData = data;
             state.plrPhraseOffset = 0;
             state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
@@ -2961,15 +2958,6 @@
                 setTimeout(() => btn.html(orig), 2200);
             });
         }, "image/png");
-    }
-
-    function copyTextWithFeedback(text, btn, successHtml) {
-        if (!navigator.clipboard) return;
-        navigator.clipboard.writeText(text).then(() => {
-            const orig = btn.html();
-            btn.html(successHtml);
-            setTimeout(() => btn.html(orig), 1800);
-        });
     }
 
     // ==================== TABLE & CHART HELPERS ====================

@@ -164,6 +164,10 @@ func GetAvailableYears() ([]YearOption, error) {
 	}
 	yearsCacheMu.RUnlock()
 
+	if r.Database == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
 	var years []YearOption
 	err := r.Database.Raw(`
 		SELECT EXTRACT(YEAR FROM date)::int AS year, COUNT(*)::int AS rounds

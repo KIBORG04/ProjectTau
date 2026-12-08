@@ -4,6 +4,7 @@
 <head>
     <title>{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SSStatistics — статистика Tau Ceti Station{{ end }}</title>
     <meta name="theme-color" content="#091422">
+    {{ if .noindex }}<meta name="robots" content="noindex, nofollow">{{ end }}
 
     <!-- Yandex.Metrika counter -->
     <script type="text/javascript" >
