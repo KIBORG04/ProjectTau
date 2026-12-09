@@ -63,6 +63,7 @@ type HotspotZone struct {
 	Rank         int     `json:"rank"`
 	X            int     `json:"x"`
 	Y            int     `json:"y"`
+	AreaName     string  `json:"area_name,omitempty"`
 	ZoneCount    int     `json:"zone_count"`
 	PeakCount    int     `json:"peak_count"`
 	SharePct     float64 `json:"share_pct"`
@@ -72,6 +73,79 @@ type HotspotZone struct {
 	SamplePhrase string  `json:"sample_phrase,omitempty"`
 	SampleAuthor string  `json:"sample_author,omitempty"`
 	SampleRound  int32   `json:"sample_round,omitempty"`
+}
+
+// SafeZone represents a statistically calm interior zone on a station Z=2 map.
+type SafeZone struct {
+	Rank             int     `json:"rank"`
+	X                int     `json:"x"`
+	Y                int     `json:"y"`
+	AreaName         string  `json:"area_name"`
+	SurvivalPct      float64 `json:"survival_pct"`
+	DeathFreePct     float64 `json:"death_free_pct"`
+	ExplosionFreePct float64 `json:"explosion_free_pct"`
+	EMPFreePct       float64 `json:"emp_free_pct"`
+	Deaths           int     `json:"deaths"`
+	Explosions       int     `json:"explosions"`
+	EMPs             int     `json:"emps"`
+	IncidentRounds   int     `json:"incident_rounds"`
+	DeathRounds      int     `json:"death_rounds"`
+	ExplosionRounds  int     `json:"explosion_rounds"`
+	EMPRounds        int     `json:"emp_rounds"`
+	SaferFactor      float64 `json:"safer_factor,omitempty"`
+	CalmStreak       int     `json:"calm_streak,omitempty"`
+}
+
+// SafeRoomStat summarizes shift survival odds for a named station compartment.
+type SafeRoomStat struct {
+	Name             string  `json:"name"`
+	RawName          string  `json:"raw_name,omitempty"`
+	X                int     `json:"x"`
+	Y                int     `json:"y"`
+	TotalDeaths      int     `json:"total_deaths"`
+	DeathRounds      int     `json:"death_rounds"`
+	NearbyExplosions int     `json:"nearby_explosions"`
+	NearbyEMPs       int     `json:"nearby_emps"`
+	IncidentRounds   int     `json:"incident_rounds"`
+	SurvivalPct      float64 `json:"survival_pct"`
+	DeathFreePct     float64 `json:"death_free_pct"`
+	Source           string  `json:"source,omitempty"`
+}
+
+// MapSafetyProfile aggregates safe-zone and compartment survival metrics for one station map.
+type MapSafetyProfile struct {
+	TotalRounds         int            `json:"total_rounds"`
+	NukedRounds         int            `json:"nuked_rounds"`
+	NukePct             float64        `json:"nuke_pct"`
+	SafeTileRatioPct    float64        `json:"safe_tile_ratio_pct"`
+	SafeZones           []SafeZone     `json:"safe_zones"`
+	DeathSafeZones      []SafeZone     `json:"death_safe_zones"`
+	HazardSafeZones     []SafeZone     `json:"hazard_safe_zones"`
+	SafestAntiDeath     *SafeZone      `json:"safest_anti_death,omitempty"`
+	SafestBombShelter   *SafeZone      `json:"safest_bomb_shelter,omitempty"`
+	SafestCyborgBunker  *SafeZone      `json:"safest_cyborg_bunker,omitempty"`
+	SafestRooms         []SafeRoomStat `json:"safest_rooms"`
+	DeadliestRoom       *SafeRoomStat  `json:"deadliest_room,omitempty"`
+	DeadliestHotspotPct float64        `json:"deadliest_hotspot_pct,omitempty"`
+}
+
+// ShiftTimeBucket aggregates deaths, explosions, and EMPs in a shift-time window.
+type ShiftTimeBucket struct {
+	Label      string `json:"label"`
+	Deaths     int    `json:"deaths"`
+	Explosions int    `json:"explosions"`
+	EMPs       int    `json:"emps"`
+}
+
+// ShiftHazardProfile captures when during a shift deaths and explosions typically strike.
+type ShiftHazardProfile struct {
+	Available            bool              `json:"available"`
+	AvgFirstBloodMin     int               `json:"avg_first_blood_min"`
+	AvgFirstExplosionMin int               `json:"avg_first_explosion_min"`
+	QuietOpeningPct      float64           `json:"quiet_opening_pct"`
+	PeakWindowLabel      string            `json:"peak_window_label"`
+	PeakWindowSharePct   float64           `json:"peak_window_share_pct"`
+	Buckets              []ShiftTimeBucket `json:"buckets"`
 }
 
 // AntagStat represents winrate & counts for a faction or solo role.
@@ -206,21 +280,23 @@ type MapHeatLayer struct {
 	AntagHotspots        []HotspotZone `json:"antag_hotspots"`
 	SecHotspots          []HotspotZone `json:"sec_hotspots"`
 	ExplosionHotspots    []HotspotZone `json:"explosion_hotspots"`
-	HeavyExpHotspots     []HotspotZone `json:"heavy_exp_hotspots"`
-	EMPHotspots          []HotspotZone `json:"emp_hotspots"`
+	HeavyExpHotspots     []HotspotZone    `json:"heavy_exp_hotspots"`
+	EMPHotspots          []HotspotZone    `json:"emp_hotspots"`
+	Safety               MapSafetyProfile `json:"safety"`
 }
 
 // ServerHeatmap holds station Z=2 death, explosion, and EMP points across supported maps.
 type ServerHeatmap struct {
-	MapName          string         `json:"map_name"`
-	TotalBoxDeaths   int            `json:"total_box_deaths"`
-	TotalBoxExplodes int            `json:"total_box_explodes"`
-	TotalBoxEMPs     int            `json:"total_box_emps"`
-	DeadliestTile    HeatPoint      `json:"deadliest_tile"`
-	DeathPoints      []HeatPoint    `json:"death_points"`
-	ExplosionPoints  []HeatPoint    `json:"explosion_points"`
-	EMPPoints        []HeatPoint    `json:"emp_points"`
-	Maps             []MapHeatLayer `json:"maps"`
+	MapName          string             `json:"map_name"`
+	TotalBoxDeaths   int                `json:"total_box_deaths"`
+	TotalBoxExplodes int                `json:"total_box_explodes"`
+	TotalBoxEMPs     int                `json:"total_box_emps"`
+	DeadliestTile    HeatPoint          `json:"deadliest_tile"`
+	DeathPoints      []HeatPoint        `json:"death_points"`
+	ExplosionPoints  []HeatPoint        `json:"explosion_points"`
+	EMPPoints        []HeatPoint        `json:"emp_points"`
+	Maps             []MapHeatLayer     `json:"maps"`
+	ShiftTimeline    ShiftHazardProfile `json:"shift_timeline"`
 }
 
 // StealTargetStat tracks popularity and success rate of Syndicate steal objectives.
@@ -282,13 +358,14 @@ type ServerDemocracyRatings struct {
 	TopRatedRounds      []RecordRound    `json:"top_rated_rounds"`
 }
 
-// JobDangerStat tracks death rate per station role.
+// JobDangerStat tracks death and survival rates per station role.
 type JobDangerStat struct {
-	Job        string  `json:"job"`
-	Department string  `json:"department"`
-	Shifts     int     `json:"shifts"`
-	Deaths     int     `json:"deaths"`
-	DeathRate  float64 `json:"death_rate"`
+	Job          string  `json:"job"`
+	Department   string  `json:"department"`
+	Shifts       int     `json:"shifts"`
+	Deaths       int     `json:"deaths"`
+	DeathRate    float64 `json:"death_rate"`
+	SurvivalRate float64 `json:"survival_rate,omitempty"`
 }
 
 // ServerHallOfFame aggregates leaderboards, records, and memorable moments.
@@ -308,6 +385,7 @@ type ServerHallOfFame struct {
 	CentcommVerdicts []NameCount         `json:"centcomm_verdicts"`
 	TopCaptains      []NameCount         `json:"top_captains"`
 	DeadliestJobs    []JobDangerStat     `json:"deadliest_jobs"`
+	SafestJobs       []JobDangerStat     `json:"safest_jobs"`
 }
 
 // RoundReliability summarizes total server rounds, uptime, crashes, and end-of-round online from erro_round/erro_feedback.

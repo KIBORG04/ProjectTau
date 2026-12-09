@@ -32,6 +32,23 @@ type arenaPlayerAgg struct {
 	Victims   map[string]int
 }
 
+// ErroRoomAgg holds aggregated Z=2 room death counts, distinct rounds, and centroid per station map.
+type ErroRoomAgg struct {
+	RawName     string
+	MapName     string
+	TotalDeaths int
+	DeathRounds int
+	CentroidX   int
+	CentroidY   int
+}
+
+// ErroCoordLabel maps an observed Z=2 tile coordinate to its dominant compartment name.
+type ErroCoordLabel struct {
+	X    int
+	Y    int
+	Room string
+}
+
 // ErroYearBundle holds cached server telemetry and O(1) per-player/per-character lookups
 // derived from erro_round, erro_feedback, and erro_death for a single calendar year.
 type ErroYearBundle struct {
@@ -40,6 +57,8 @@ type ErroYearBundle struct {
 	ArenaPlayers    map[string]*arenaPlayerAgg
 	ArenaKillsDist  *RankedDist
 	ArenaDeathsDist *RankedDist
+	MapRooms        map[string][]ErroRoomAgg
+	MapRoomCoords   map[string][]ErroCoordLabel
 }
 
 type cachedErroBundle struct {
@@ -250,10 +269,29 @@ func cleanReligionText(s string) string {
 	return s
 }
 
+func parseErroCoord(coord string) (x, y, z int, ok bool) {
+	parts := strings.Split(coord, ",")
+	if len(parts) < 3 {
+		return 0, 0, 0, false
+	}
+	xv, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+	yv, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+	zv, err3 := strconv.Atoi(strings.TrimSpace(parts[2]))
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0, 0, 0, false
+	}
+	if xv < 1 || xv > 255 || yv < 1 || yv > 255 {
+		return 0, 0, 0, false
+	}
+	return xv, yv, zv, true
+}
+
 func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 	b := &ErroYearBundle{
 		CharDeathRooms: make(map[string]map[string]int),
 		ArenaPlayers:   make(map[string]*arenaPlayerAgg),
+		MapRooms:       make(map[string][]ErroRoomAgg),
+		MapRoomCoords:  make(map[string][]ErroCoordLabel),
 	}
 
 	tel := ServerTelemetry{
@@ -562,6 +600,89 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 	tel.Culture.TopDeities = topMapCounts(deityMap, 6)
 
 	// 3. Aggregate erro_death (separating Station Rooms vs EORG Deathmatch Arena)
+	type roundInterval struct {
+		id      int
+		normMap string
+		startAt time.Time
+		endAt   time.Time
+	}
+	roundIntervals := make([]roundInterval, 0, len(raw.Rounds))
+	for _, rr := range raw.Rounds {
+		start := rr.StartAt
+		if !rr.HasStart {
+			if !rr.HasInit {
+				continue
+			}
+			start = rr.InitAt
+		}
+		end := start.Add(3 * time.Hour)
+		if rr.HasShutdown && !rr.ShutdownAt.Before(start) {
+			end = rr.ShutdownAt
+		} else if rr.HasEnd && !rr.EndAt.Before(start) {
+			end = rr.EndAt.Add(15 * time.Minute)
+		}
+		roundIntervals = append(roundIntervals, roundInterval{
+			id:      rr.ID,
+			normMap: NormalizeMapName(rr.MapName),
+			startAt: start,
+			endAt:   end,
+		})
+	}
+	sort.Slice(roundIntervals, func(i, j int) bool {
+		if roundIntervals[i].startAt.Equal(roundIntervals[j].startAt) {
+			return roundIntervals[i].id < roundIntervals[j].id
+		}
+		return roundIntervals[i].startAt.Before(roundIntervals[j].startAt)
+	})
+
+	matchDeathRound := func(tod time.Time) (int, string) {
+		if len(roundIntervals) == 0 || tod.IsZero() {
+			return 0, ""
+		}
+		idx := sort.Search(len(roundIntervals), func(i int) bool {
+			return roundIntervals[i].startAt.After(tod)
+		})
+		// Walk backward across recently started rounds to find enclosing interval
+		bestID := 0
+		bestMap := ""
+		for i := idx - 1; i >= 0 && i >= idx-12; i-- {
+			ri := roundIntervals[i]
+			if tod.Sub(ri.startAt) > 6*time.Hour {
+				break
+			}
+			if !tod.After(ri.endAt) {
+				// Prefer Box Station if multiple servers overlap, otherwise most recent enclosing
+				if bestID == 0 {
+					bestID = ri.id
+					bestMap = ri.normMap
+				}
+				if ri.normMap == "Box Station" {
+					return ri.id, ri.normMap
+				}
+			}
+		}
+		if bestID != 0 {
+			return bestID, bestMap
+		}
+		// Fallback to nearest prior round within 4 hours
+		if idx > 0 {
+			ri := roundIntervals[idx-1]
+			if tod.Sub(ri.startAt) <= 4*time.Hour {
+				return ri.id, ri.normMap
+			}
+		}
+		return 0, ""
+	}
+
+	type roomStatAcc struct {
+		deaths int
+		rounds map[int]struct{}
+		sumX   int
+		sumY   int
+	}
+	mapRoomAcc := make(map[string]map[string]*roomStatAcc)
+	mapCoordVotes := make(map[string]map[int]map[string]int)
+
 	roomMap := make(map[string]int)
 	getArenaPlr := func(ck string) *arenaPlayerAgg {
 		p, ok := b.ArenaPlayers[ck]
@@ -608,6 +729,43 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		// Regular station death
 		roomMap[TranslateAreaName(pod)]++
 
+		// Per-map Z=2 room coordinate & round tracking for safety analysis
+		if x, y, z, ok := parseErroCoord(d.Coord); ok && z == 2 {
+			normRoom := NormalizeStationRoomKey(pod)
+			if normRoom != "" {
+				rndID, normMap := matchDeathRound(d.Tod)
+				if normMap == "" {
+					normMap = "Box Station"
+				}
+				if mapRoomAcc[normMap] == nil {
+					mapRoomAcc[normMap] = make(map[string]*roomStatAcc)
+				}
+				ra := mapRoomAcc[normMap][normRoom]
+				if ra == nil {
+					ra = &roomStatAcc{rounds: make(map[int]struct{})}
+					mapRoomAcc[normMap][normRoom] = ra
+				}
+				ra.deaths++
+				ra.sumX += x
+				ra.sumY += y
+				if rndID > 0 {
+					ra.rounds[rndID] = struct{}{}
+				} else {
+					// Synthetic 2-hour bucket key when round match is unavailable
+					ra.rounds[-int(d.Tod.Unix()/7200)-1] = struct{}{}
+				}
+
+				if mapCoordVotes[normMap] == nil {
+					mapCoordVotes[normMap] = make(map[int]map[string]int)
+				}
+				ckey := (x << 8) | y
+				if mapCoordVotes[normMap][ckey] == nil {
+					mapCoordVotes[normMap][ckey] = make(map[string]int, 1)
+				}
+				mapCoordVotes[normMap][ckey][normRoom]++
+			}
+		}
+
 		cleanName := CleanText(d.Name)
 		if cleanName != "" && !isStationMobOrJunk(cleanName) {
 			ck := CanonicalKey(cleanName)
@@ -616,6 +774,52 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 			}
 			b.CharDeathRooms[ck][pod]++
 		}
+	}
+
+	for normMap, rooms := range mapRoomAcc {
+		aggList := make([]ErroRoomAgg, 0, len(rooms))
+		for rawName, ra := range rooms {
+			if ra.deaths <= 0 {
+				continue
+			}
+			aggList = append(aggList, ErroRoomAgg{
+				RawName:     rawName,
+				MapName:     normMap,
+				TotalDeaths: ra.deaths,
+				DeathRounds: len(ra.rounds),
+				CentroidX:   int(math.Round(float64(ra.sumX) / float64(ra.deaths))),
+				CentroidY:   int(math.Round(float64(ra.sumY) / float64(ra.deaths))),
+			})
+		}
+		sort.Slice(aggList, func(i, j int) bool {
+			if aggList[i].DeathRounds == aggList[j].DeathRounds {
+				return aggList[i].RawName < aggList[j].RawName
+			}
+			return aggList[i].DeathRounds < aggList[j].DeathRounds
+		})
+		b.MapRooms[normMap] = aggList
+	}
+
+	for normMap, byCoord := range mapCoordVotes {
+		coords := make([]ErroCoordLabel, 0, len(byCoord))
+		for ckey, votes := range byCoord {
+			bestRoom := ""
+			bestCnt := 0
+			for rm, cnt := range votes {
+				if cnt > bestCnt || (cnt == bestCnt && rm < bestRoom) {
+					bestRoom = rm
+					bestCnt = cnt
+				}
+			}
+			if bestRoom != "" {
+				coords = append(coords, ErroCoordLabel{
+					X:    ckey >> 8,
+					Y:    ckey & 0xff,
+					Room: bestRoom,
+				})
+			}
+		}
+		b.MapRoomCoords[normMap] = coords
 	}
 
 	tel.DeadliestRooms = topMapCounts(roomMap, 12)

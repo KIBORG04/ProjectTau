@@ -1140,6 +1140,10 @@
     background: linear-gradient(90deg, rgba(10, 34, 86, 0.45) 0%, #1256b8 25%, #1c9af2 54%, #40e4ff 82%, #f2ffff 100%);
 }
 
+.hm-legend-gradient.hm-grad-safety {
+    background: linear-gradient(90deg, rgba(220, 38, 38, 0.72) 0%, rgba(245, 158, 11, 0.35) 34%, rgba(16, 185, 129, 0.65) 68%, #34d399 88%, #a7f3d0 100%);
+}
+
 .hm-legend-note {
     font-size: 0.72rem;
     color: #8fa9c2;
@@ -1227,6 +1231,10 @@
     border-left-color: #38bdf8;
 }
 
+.hm-hotspot-card.hm-mode-safety {
+    border-left-color: #10b981;
+}
+
 .hm-hotspot-card:hover {
     background: rgba(23, 47, 74, 0.95);
     border-color: #77cdff;
@@ -1273,6 +1281,166 @@
     background: rgba(56, 189, 248, 0.2);
     color: #bae6fd;
     border-color: rgba(56, 189, 248, 0.55);
+}
+
+.hm-mode-safety .hm-hotspot-rank {
+    background: rgba(16, 185, 129, 0.22);
+    color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.6);
+}
+
+.hm-safety-pct {
+    font-family: var(--archive-mono);
+    font-weight: 700;
+    color: #34d399;
+}
+
+.hm-safety-tagline {
+    font-size: 0.72rem;
+    color: #bbf7d0;
+    margin-top: 0.2rem;
+    line-height: 1.28;
+}
+
+/* ==================== CENTCOM SURVIVAL BRIEFING ==================== */
+.safety-recipe-banner {
+    background: linear-gradient(90deg, rgba(35, 98, 72, 0.14) 0%, rgba(255, 252, 245, 0.85) 100%);
+    border: 1px solid rgba(56, 122, 92, 0.55);
+    border-left: 4px solid #2b7a57;
+    border-radius: 2px;
+    padding: 0.72rem 0.95rem;
+    color: var(--ink);
+}
+
+.safety-recipe-text {
+    font-size: 0.88rem;
+    line-height: 1.42;
+    flex: 1 1 320px;
+}
+
+.safety-rooms-list,
+.safety-spec-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.36rem;
+}
+
+.safety-room-btn {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    text-align: left;
+    background: rgba(255, 252, 245, 0.7);
+    border: 1px solid rgba(90, 110, 125, 0.34);
+    border-left: 3px solid #2b7a57;
+    border-radius: 2px;
+    padding: 0.36rem 0.55rem;
+    color: var(--ink);
+    cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.safety-room-btn:hover {
+    background: rgba(43, 122, 87, 0.11);
+    border-color: #2b7a57;
+    transform: translateX(2px);
+}
+
+.safety-room-btn.safety-spec-bomb {
+    border-left-color: #c27d0e;
+}
+
+.safety-room-btn.safety-spec-emp {
+    border-left-color: #104f7b;
+}
+
+.safety-room-name {
+    font-weight: 600;
+    font-size: 0.82rem;
+    line-height: 1.22;
+}
+
+.safety-room-meta {
+    font-size: 0.71rem;
+    color: var(--muted-ink);
+    line-height: 1.2;
+}
+
+.safety-pct-badge {
+    font-family: var(--archive-mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    padding: 0.14rem 0.42rem;
+    border-radius: 2px;
+    background: rgba(43, 122, 87, 0.15);
+    color: #1b5e3e;
+    border: 1px solid rgba(43, 122, 87, 0.45);
+    white-space: nowrap;
+}
+
+.safety-job-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.22rem 0;
+    border-bottom: 1px dashed rgba(90, 110, 125, 0.25);
+}
+
+.safety-job-row:last-child {
+    border-bottom: none;
+}
+
+.safety-timeline-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+}
+
+.safety-tl-row {
+    display: grid;
+    grid-template-columns: 48px 1fr 48px;
+    align-items: center;
+    gap: 0.45rem;
+    font-family: var(--archive-mono);
+    font-size: 0.72rem;
+}
+
+.safety-tl-label {
+    color: var(--muted-ink);
+    text-align: right;
+}
+
+.safety-tl-track {
+    height: 11px;
+    background: rgba(79, 104, 126, 0.15);
+    border: 1px solid rgba(79, 104, 126, 0.24);
+    border-radius: 2px;
+    overflow: hidden;
+    position: relative;
+}
+
+.safety-tl-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #4f687e, #903e4c);
+    border-radius: 1px;
+}
+
+.safety-tl-row.is-peak .safety-tl-fill {
+    background: linear-gradient(90deg, #c27d0e, #b91c1c);
+}
+
+.safety-tl-row.is-peak .safety-tl-label,
+.safety-tl-row.is-peak .safety-tl-val {
+    color: #9d2b2b;
+    font-weight: 700;
+}
+
+.safety-tl-val {
+    color: var(--ink);
+    text-align: right;
 }
 
 .hm-hotspot-meta {

@@ -175,6 +175,129 @@ func TestWrappedHelpers(t *testing.T) {
 	}
 }
 
+func TestStationMaskAndSafetyAnalysis(t *testing.T) {
+	// 1. Station hull masks for all 4 nanomaps
+	for _, mk := range []string{"box", "gamma", "falcon", "prometheus"} {
+		mask := wrapped.LoadStationMask(mk)
+		if mask == nil {
+			t.Fatalf("LoadStationMask(%q) returned nil", mk)
+		}
+		if mask.HullCount < 5000 || mask.HullCount > 40000 {
+			t.Fatalf("LoadStationMask(%q) unexpected HullCount=%d (want 5000..40000)", mk, mask.HullCount)
+		}
+		t.Logf("mask[%s]: hullTiles=%d bbox=(%d..%d, %d..%d)", mk, mask.HullCount, mask.MinX, mask.MaxX, mask.MinY, mask.MaxY)
+	}
+
+	// 2. Room normalization & habitability filters
+	if got := wrapped.NormalizeStationRoomKey("Holodeck - Wildlife Simulation"); got != "Holodeck" {
+		t.Fatalf("expected Holodeck, got %q", got)
+	}
+	if got := wrapped.NormalizeStationRoomKey("Second Dorm Room"); got != "Dormitories" {
+		t.Fatalf("expected Dormitories, got %q", got)
+	}
+	if wrapped.IsHabitableStationRoom("Engineering Maintenance") {
+		t.Fatalf("Maintenance should not be habitable")
+	}
+	if wrapped.IsHabitableStationRoom("Space") || wrapped.IsHabitableStationRoom("Deathmatch Arena") {
+		t.Fatalf("Space/Arena should not be habitable")
+	}
+	if !wrapped.IsHabitableStationRoom("Psych Room") || !wrapped.IsHabitableStationRoom("Barbershop") {
+		t.Fatalf("Psych Room and Barbershop should be habitable")
+	}
+
+	// 3. Zone label resolution (curated Box fallback + telemetry override)
+	boxMask := wrapped.LoadStationMask("box")
+	if lbl := wrapped.ResolveZoneLabel("box", 102, 119, nil, boxMask); lbl != "Парикмахерская" {
+		t.Fatalf("expected Парикмахерская near (102,119), got %q", lbl)
+	}
+	customCoords := []wrapped.ErroCoordLabel{{X: 161, Y: 96, Room: "Psych Room"}}
+	if lbl := wrapped.ResolveZoneLabel("box", 161, 96, customCoords, boxMask); lbl != "Кабинет психиатра" {
+		t.Fatalf("expected Кабинет психиатра from erro coords, got %q", lbl)
+	}
+
+	// 4. MapSafetyProfile on Box Station with synthetic concentrated hazards
+	deaths := make([]wrapped.RoundTileEvent, 0, 200)
+	for rid := int32(1); rid <= 100; rid++ {
+		// Heavy bloodbath around Central Hallway (119, 129)
+		deaths = append(deaths, wrapped.RoundTileEvent{RoundID: rid, X: 119, Y: 129, Radius: 0})
+		deaths = append(deaths, wrapped.RoundTileEvent{RoundID: rid, X: 120, Y: 129, Radius: 0})
+	}
+	exps := []wrapped.RoundTileEvent{
+		{RoundID: 1, X: 150, Y: 110, Radius: 4},
+		{RoundID: 2, X: 150, Y: 110, Radius: 4},
+	}
+	emps := []wrapped.RoundTileEvent{
+		{RoundID: 3, X: 154, Y: 135, Radius: 3},
+	}
+	deadliest := &wrapped.HotspotZone{Rank: 1, X: 119, Y: 129, ZoneCount: 200}
+	prof := wrapped.BuildMapSafetyProfile("box", boxMask, 1000, 12, deaths, exps, emps, deadliest, nil, nil)
+	if prof.TotalRounds != 1000 || prof.NukedRounds != 12 {
+		t.Fatalf("unexpected rounds/nuked: %+v", prof)
+	}
+	if len(prof.SafeZones) != 5 {
+		t.Fatalf("expected 5 safe zones, got %d", len(prof.SafeZones))
+	}
+	for i := 0; i < len(prof.SafeZones); i++ {
+		if prof.SafeZones[i].SurvivalPct < 99.0 {
+			t.Errorf("expected calm safe zone[%d] >= 99%%, got %+v", i, prof.SafeZones[i])
+		}
+		if prof.SafeZones[i].AreaName == "" {
+			t.Errorf("expected non-empty AreaName on safe zone[%d]", i)
+		}
+		for j := i + 1; j < len(prof.SafeZones); j++ {
+			dx := prof.SafeZones[i].X - prof.SafeZones[j].X
+			dy := prof.SafeZones[i].Y - prof.SafeZones[j].Y
+			if dx*dx+dy*dy < 18*18 {
+				t.Errorf("safe zones %d and %d too close: (%d,%d) vs (%d,%d)", i, j, prof.SafeZones[i].X, prof.SafeZones[i].Y, prof.SafeZones[j].X, prof.SafeZones[j].Y)
+			}
+		}
+	}
+	if len(prof.SafestRooms) < 5 {
+		t.Fatalf("expected >= 5 spatial fallback SafestRooms on box, got %d", len(prof.SafestRooms))
+	}
+	if prof.DeadliestRoom == nil || prof.DeadliestRoom.DeathRounds != 100 {
+		t.Fatalf("expected DeadliestRoom with 100 death rounds, got %+v", prof.DeadliestRoom)
+	}
+
+	// 5. Elapsed shift minute parsing & ShiftHazardProfile
+	if m, ok := wrapped.ParseElapsedShiftMinute("00:20"); !ok || m != 20 {
+		t.Fatalf("expected 20 for '00:20', got (%d, %v)", m, ok)
+	}
+	if m, ok := wrapped.ParseElapsedShiftMinute("01:44"); !ok || m != 104 {
+		t.Fatalf("expected 104 for '01:44', got (%d, %v)", m, ok)
+	}
+	if _, ok := wrapped.ParseElapsedShiftMinute("32:41"); ok {
+		t.Fatalf("expected out-of-range for '32:41'")
+	}
+
+	dMins := map[int32][]int{
+		1: {10, 48, 52},
+		2: {20, 50},
+		3: {30, 55},
+		4: {46, 58},
+	}
+	eMins := map[int32][]int{
+		1: {32},
+		2: {48},
+	}
+	tl := wrapped.BuildShiftHazardProfile(10, dMins, eMins, []int{40, 50})
+	if !tl.Available {
+		t.Fatalf("expected ShiftHazardProfile.Available=true")
+	}
+	if tl.AvgFirstBloodMin != 25 { // median of [10,20,30,46] = 25
+		t.Fatalf("expected AvgFirstBloodMin=25, got %d", tl.AvgFirstBloodMin)
+	}
+	if tl.AvgFirstExplosionMin != 40 { // median of [32,48] = 40
+		t.Fatalf("expected AvgFirstExplosionMin=40, got %d", tl.AvgFirstExplosionMin)
+	}
+	if tl.QuietOpeningPct != 90.0 { // 1 out of 10 rounds had death < 15m -> 90%
+		t.Fatalf("expected QuietOpeningPct=90.0, got %.1f", tl.QuietOpeningPct)
+	}
+	if tl.PeakWindowLabel != "45–60 мин." {
+		t.Fatalf("expected PeakWindowLabel='45–60 мин.', got %q", tl.PeakWindowLabel)
+	}
+}
+
 func TestWrappedReadOnlyIntegration(t *testing.T) {
 	if !setupReadOnlyDB(t) {
 		return
@@ -288,6 +411,60 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		}
 		if box.TotalHeavyExplodes <= 0 || len(box.HeavyExplosionPoints) == 0 {
 			t.Errorf("expected TotalHeavyExplodes > 0 and HeavyExplosionPoints non-empty, got (%d, %d)", box.TotalHeavyExplodes, len(box.HeavyExplosionPoints))
+		}
+		if box.Safety.TotalRounds <= 500 {
+			t.Errorf("expected Box Safety.TotalRounds > 500, got %d", box.Safety.TotalRounds)
+		}
+		if len(box.Safety.SafeZones) < 3 {
+			t.Errorf("expected >= 3 Box SafeZones, got %d", len(box.Safety.SafeZones))
+		} else {
+			for i := 0; i < len(box.Safety.SafeZones); i++ {
+				if box.Safety.SafeZones[i].SurvivalPct < 90.0 {
+					t.Errorf("unexpected low SurvivalPct on Box SafeZone[%d]: %+v", i, box.Safety.SafeZones[i])
+				}
+				for j := i + 1; j < len(box.Safety.SafeZones); j++ {
+					dx := box.Safety.SafeZones[i].X - box.Safety.SafeZones[j].X
+					dy := box.Safety.SafeZones[i].Y - box.Safety.SafeZones[j].Y
+					if dx*dx+dy*dy < 18*18 {
+						t.Errorf("safe zones %d and %d too close: (%d,%d) vs (%d,%d)", i, j, box.Safety.SafeZones[i].X, box.Safety.SafeZones[i].Y, box.Safety.SafeZones[j].X, box.Safety.SafeZones[j].Y)
+					}
+				}
+			}
+			t.Logf("Box #1 SafeZone: %s (%d,%d) — %.1f%% calm (%d deaths, %d exps, %d emps over %d rounds)",
+				box.Safety.SafeZones[0].AreaName, box.Safety.SafeZones[0].X, box.Safety.SafeZones[0].Y,
+				box.Safety.SafeZones[0].SurvivalPct, box.Safety.SafeZones[0].Deaths,
+				box.Safety.SafeZones[0].Explosions, box.Safety.SafeZones[0].EMPs, box.Safety.TotalRounds)
+		}
+		if len(box.Safety.SafestRooms) < 5 {
+			t.Errorf("expected >= 5 Box SafestRooms, got %d", len(box.Safety.SafestRooms))
+		} else {
+			t.Logf("Box #1 SafestRoom (%s): %s — %.1f%% calm (%d deaths, %d exps, %d emps)",
+				box.Safety.SafestRooms[0].Source, box.Safety.SafestRooms[0].Name,
+				box.Safety.SafestRooms[0].SurvivalPct, box.Safety.SafestRooms[0].TotalDeaths,
+				box.Safety.SafestRooms[0].NearbyExplosions, box.Safety.SafestRooms[0].NearbyEMPs)
+		}
+		if !srv.Heatmap.ShiftTimeline.Available {
+			t.Errorf("expected Heatmap.ShiftTimeline.Available=true on 2026 data")
+		} else {
+			tl := srv.Heatmap.ShiftTimeline
+			t.Logf("ShiftTimeline: firstBlood=%dm firstExp=%dm quietOpening=%.1f%% peak=%s (%.1f%%)",
+				tl.AvgFirstBloodMin, tl.AvgFirstExplosionMin,
+				tl.QuietOpeningPct, tl.PeakWindowLabel, tl.PeakWindowSharePct)
+			if tl.AvgFirstBloodMin < 10 || tl.AvgFirstBloodMin > 90 {
+				t.Errorf("unexpected AvgFirstBloodMin=%d (want 10..90)", tl.AvgFirstBloodMin)
+			}
+			if tl.AvgFirstExplosionMin < 5 || tl.AvgFirstExplosionMin > 90 {
+				t.Errorf("unexpected AvgFirstExplosionMin=%d (want 5..90)", tl.AvgFirstExplosionMin)
+			}
+			if tl.QuietOpeningPct < 50 || tl.QuietOpeningPct > 98 {
+				t.Errorf("unexpected QuietOpeningPct=%.1f (want 50..98)", tl.QuietOpeningPct)
+			}
+			if tl.PeakWindowLabel == "" {
+				t.Errorf("expected non-empty PeakWindowLabel")
+			}
+		}
+		if len(srv.HallOfFame.SafestJobs) < 3 {
+			t.Errorf("expected >= 3 SafestJobs, got %d", len(srv.HallOfFame.SafestJobs))
 		}
 	}
 

@@ -262,13 +262,14 @@ func GetServerWrapped(year int) (*ServerWrappedResponse, error) {
 	if err := fillServerOverviewAndChaos(resp, year, dateFrom, dateTo); err != nil {
 		return nil, err
 	}
+	erroBundle := GetErroYearBundle(year)
 	fillServerDistributions(resp, dateFrom, dateTo, nextYear)
-	fillServerHeatmap(resp, dateFrom, dateTo)
+	fillServerHeatmap(resp, dateFrom, dateTo, erroBundle)
 	fillServerAntagMeta(resp, dateFrom, dateTo)
 	fillServerDemocracy(resp, dateFrom, dateTo)
 	fillServerHallOfFame(resp, year, dateFrom, dateTo)
 	fillPercentileDistributions(year, dateFrom, dateTo, dists)
-	if erroBundle := GetErroYearBundle(year); erroBundle != nil && erroBundle.Telemetry.Available {
+	if erroBundle != nil && erroBundle.Telemetry.Available {
 		resp.Telemetry = erroBundle.Telemetry
 		dists.ArenaKills = erroBundle.ArenaKillsDist
 		dists.ArenaDeaths = erroBundle.ArenaDeathsDist
@@ -966,16 +967,16 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 	return chosen
 }
 
-func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
+func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, erroBundle *ErroYearBundle) {
 	resp.Heatmap.MapName = "Box Station (Z=2)"
 
 	supportedOrder := []string{"Box Station", "Gamma Station", "Falcon Station", "Prometheus Station"}
 	type coordKey struct{ x, y int }
 	type roleCountAcc struct {
-		total   int
-		antag   int
-		sec     int
-		byRole  map[string]int
+		total  int
+		antag  int
+		sec    int
+		byRole map[string]int
 	}
 	type expAcc struct {
 		total    int
@@ -983,10 +984,15 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		maxRange int
 	}
 	type mapAcc struct {
-		deaths  map[coordKey]*roleCountAcc
-		exps    map[coordKey]*expAcc
-		emps    map[coordKey]int
-		phrases []HeatmapPhraseSample
+		totalRounds int
+		nukedRounds int
+		deaths      map[coordKey]*roleCountAcc
+		exps        map[coordKey]*expAcc
+		emps        map[coordKey]int
+		deathEvents []RoundTileEvent
+		expEvents   []RoundTileEvent
+		empEvents   []RoundTileEvent
+		phrases     []HeatmapPhraseSample
 	}
 	accByMap := make(map[string]*mapAcc, len(supportedOrder))
 	for _, m := range supportedOrder {
@@ -997,27 +1003,61 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		}
 	}
 
-	var deathRows []struct {
-		MapName    string
-		X          int
-		Y          int
-		Role       string
-		Count      int
-		AntagCount int
+	// Per-map total rounds & nuked rounds for exact shift-level safety probabilities
+	var mapRoundRows []struct {
+		MapName     string
+		Rounds      int
+		NukedRounds int
 	}
 	r.Database.Raw(`
-		SELECT r.map AS map_name, d.death_x AS x, d.death_y AS y,
+		WITH dedup_scores AS (
+			SELECT DISTINCT ON (root_id) root_id, nuked
+			FROM scores
+			ORDER BY root_id, id DESC
+		)
+		SELECT r.map AS map_name,
+		       COUNT(r.round_id)::int AS rounds,
+		       COALESCE(SUM(CASE WHEN s.nuked > 0 THEN 1 ELSE 0 END), 0)::int AS nuked_rounds
+		FROM roots r
+		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
+		GROUP BY r.map;
+	`, dateFrom, dateTo).Scan(&mapRoundRows)
+	totalSupportedRounds := 0
+	for _, mr := range mapRoundRows {
+		if acc, ok := accByMap[NormalizeMapName(mr.MapName)]; ok {
+			acc.totalRounds += mr.Rounds
+			acc.nukedRounds += mr.NukedRounds
+			totalSupportedRounds += mr.Rounds
+		}
+	}
+
+	deathMinutesByRound := make(map[int32][]int)
+	expMinutesByRound := make(map[int32][]int)
+	empMinutes := make([]int, 0, 512)
+
+	var deathRows []struct {
+		MapName     string
+		RootID      int32
+		X           int
+		Y           int
+		Role        string
+		IsAntag     int
+		TimeOfDeath string
+	}
+	r.Database.Raw(`
+		SELECT r.map AS map_name, d.root_id, d.death_x AS x, d.death_y AS y,
 		       COALESCE(d.assigned_role, '') AS role,
-		       COUNT(*)::int AS count,
-		       SUM(CASE WHEN d.special_role <> '' OR d.assigned_role = 'MODE' THEN 1 ELSE 0 END)::int AS antag_count
+		       CASE WHEN d.special_role <> '' OR d.assigned_role = 'MODE' THEN 1 ELSE 0 END AS is_antag,
+		       COALESCE(d.time_of_death, '') AS time_of_death
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 		  AND d.death_z = 2
 		  AND d.death_x BETWEEN 1 AND 255
-		  AND d.death_y BETWEEN 1 AND 255
-		GROUP BY r.map, d.death_x, d.death_y, COALESCE(d.assigned_role, '');
+		  AND d.death_y BETWEEN 1 AND 255;
 	`, dateFrom, dateTo).Scan(&deathRows)
 	for _, row := range deathRows {
 		acc, ok := accByMap[NormalizeMapName(row.MapName)]
@@ -1030,14 +1070,23 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			cell = &roleCountAcc{byRole: make(map[string]int, 2)}
 			acc.deaths[k] = cell
 		}
-		cell.total += row.Count
-		cell.antag += row.AntagCount
+		cell.total++
+		cell.antag += row.IsAntag
 		role := strings.TrimSpace(row.Role)
 		if isSecOrCommandRole(role) {
-			cell.sec += row.Count
+			cell.sec++
 		}
 		if isInformativeHeatmapRole(role) {
-			cell.byRole[role] += row.Count
+			cell.byRole[role]++
+		}
+		acc.deathEvents = append(acc.deathEvents, RoundTileEvent{
+			RoundID: row.RootID,
+			X:       row.X,
+			Y:       row.Y,
+			Radius:  0,
+		})
+		if mins, ok := ParseElapsedShiftMinute(row.TimeOfDeath); ok {
+			deathMinutesByRound[row.RootID] = append(deathMinutesByRound[row.RootID], mins)
 		}
 	}
 
@@ -1078,26 +1127,28 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 	}
 
 	var expRows []struct {
-		MapName    string
-		X          int
-		Y          int
-		Count      int
-		HeavyCount int
-		MaxRange   int
+		MapName      string
+		RootID       int32
+		X            int
+		Y            int
+		DevRange     int
+		HeavyRange   int
+		LightRange   int
+		OccurredTime string
 	}
 	r.Database.Raw(`
-		SELECT r.map AS map_name, e.epicenter_x AS x, e.epicenter_y AS y,
-		       COUNT(*)::int AS count,
-		       SUM(CASE WHEN e.devastation_range >= 1 OR e.heavy_impact_range >= 3 THEN 1 ELSE 0 END)::int AS heavy_count,
-		       MAX(GREATEST(e.light_impact_range, e.heavy_impact_range, e.devastation_range))::int AS max_range
+		SELECT r.map AS map_name, e.root_id, e.epicenter_x AS x, e.epicenter_y AS y,
+		       e.devastation_range AS dev_range,
+		       e.heavy_impact_range AS heavy_range,
+		       e.light_impact_range AS light_range,
+		       COALESCE(e.occurred_time, '') AS occurred_time
 		FROM explosions e
 		JOIN roots r ON r.round_id = e.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 		  AND e.epicenter_z = 2
 		  AND e.epicenter_x BETWEEN 1 AND 255
-		  AND e.epicenter_y BETWEEN 1 AND 255
-		GROUP BY r.map, e.epicenter_x, e.epicenter_y;
+		  AND e.epicenter_y BETWEEN 1 AND 255;
 	`, dateFrom, dateTo).Scan(&expRows)
 	for _, row := range expRows {
 		acc, ok := accByMap[NormalizeMapName(row.MapName)]
@@ -1110,33 +1161,65 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			cell = &expAcc{}
 			acc.exps[k] = cell
 		}
-		cell.total += row.Count
-		cell.heavy += row.HeavyCount
-		if row.MaxRange > cell.maxRange {
-			cell.maxRange = row.MaxRange
+		cell.total++
+		if row.DevRange >= 1 || row.HeavyRange >= 3 {
+			cell.heavy++
+		}
+		maxR := row.LightRange
+		if row.HeavyRange > maxR {
+			maxR = row.HeavyRange
+		}
+		if row.DevRange > maxR {
+			maxR = row.DevRange
+		}
+		if maxR > cell.maxRange {
+			cell.maxRange = maxR
+		}
+		acc.expEvents = append(acc.expEvents, RoundTileEvent{
+			RoundID: row.RootID,
+			X:       row.X,
+			Y:       row.Y,
+			Radius:  clampEffectiveExplosionRadius(row.DevRange, row.HeavyRange, row.LightRange),
+		})
+		if mins, ok := ParseElapsedShiftMinute(row.OccurredTime); ok {
+			expMinutesByRound[row.RootID] = append(expMinutesByRound[row.RootID], mins)
 		}
 	}
 
 	var empRows []struct {
-		MapName string
-		X       int
-		Y       int
-		Count   int
+		MapName      string
+		RootID       int32
+		X            int
+		Y            int
+		HeavyRange   int
+		LightRange   int
+		OccurredTime string
 	}
 	r.Database.Raw(`
-		SELECT r.map AS map_name, e.epicenter_x AS x, e.epicenter_y AS y, COUNT(*)::int AS count
+		SELECT r.map AS map_name, e.root_id, e.epicenter_x AS x, e.epicenter_y AS y,
+		       e.heavy_impact_range AS heavy_range,
+		       e.light_impact_range AS light_range,
+		       COALESCE(e.occurred_time, '') AS occurred_time
 		FROM emp_explosions e
 		JOIN roots r ON r.round_id = e.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 		  AND e.epicenter_z = 2
 		  AND e.epicenter_x BETWEEN 1 AND 255
-		  AND e.epicenter_y BETWEEN 1 AND 255
-		GROUP BY r.map, e.epicenter_x, e.epicenter_y;
+		  AND e.epicenter_y BETWEEN 1 AND 255;
 	`, dateFrom, dateTo).Scan(&empRows)
 	for _, row := range empRows {
 		if acc, ok := accByMap[NormalizeMapName(row.MapName)]; ok {
-			acc.emps[coordKey{row.X, row.Y}] += row.Count
+			acc.emps[coordKey{row.X, row.Y}]++
+			acc.empEvents = append(acc.empEvents, RoundTileEvent{
+				RoundID: row.RootID,
+				X:       row.X,
+				Y:       row.Y,
+				Radius:  clampEffectiveEMPRadius(row.HeavyRange, row.LightRange),
+			})
+			if mins, ok := ParseElapsedShiftMinute(row.OccurredTime); ok {
+				empMinutes = append(empMinutes, mins)
+			}
 		}
 	}
 
@@ -1173,6 +1256,13 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		}
 		sortHeatPointsDesc(pts)
 		return pts, total
+	}
+
+	labelHotspots := func(zones []HotspotZone, mapKey string, erroCoords []ErroCoordLabel, mask *StationMask) []HotspotZone {
+		for i := range zones {
+			zones[i].AreaName = ResolveZoneLabel(mapKey, zones[i].X, zones[i].Y, erroCoords, mask)
+		}
+		return zones
 	}
 
 	resp.Heatmap.Maps = make([]MapHeatLayer, 0, len(supportedOrder))
@@ -1224,6 +1314,33 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			continue
 		}
 		key, title, imgURL := StationMapImage(normMap)
+		mask := LoadStationMask(key)
+		var erroRooms []ErroRoomAgg
+		var erroCoords []ErroCoordLabel
+		if erroBundle != nil {
+			erroRooms = erroBundle.MapRooms[normMap]
+			erroCoords = erroBundle.MapRoomCoords[normMap]
+		}
+
+		deathHS := labelHotspots(BuildHotspotZones(dPts, dTot, antagPts, acc.phrases), key, erroCoords, mask)
+		antagHS := labelHotspots(BuildHotspotZones(antagPts, antagTot, nil, acc.phrases), key, erroCoords, mask)
+		secHS := labelHotspots(BuildHotspotZones(secPts, secTot, nil, acc.phrases), key, erroCoords, mask)
+		expHS := labelHotspots(BuildHotspotZones(exPts, exTot, nil, nil), key, erroCoords, mask)
+		heavyHS := labelHotspots(BuildHotspotZones(heavyExPts, heavyExTot, nil, nil), key, erroCoords, mask)
+		empHS := labelHotspots(BuildHotspotZones(emPts, emTot, nil, nil), key, erroCoords, mask)
+
+		var deadliestHS *HotspotZone
+		if len(deathHS) > 0 {
+			deadliestHS = &deathHS[0]
+		}
+		safetyProf := BuildMapSafetyProfile(
+			key, mask,
+			acc.totalRounds, acc.nukedRounds,
+			acc.deathEvents, acc.expEvents, acc.empEvents,
+			deadliestHS,
+			erroRooms, erroCoords,
+		)
+
 		layer := MapHeatLayer{
 			MapKey:               key,
 			Title:                title,
@@ -1240,12 +1357,13 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			ExplosionPoints:      exPts,
 			HeavyExplosionPoints: heavyExPts,
 			EMPPoints:            emPts,
-			DeathHotspots:        BuildHotspotZones(dPts, dTot, antagPts, acc.phrases),
-			AntagHotspots:        BuildHotspotZones(antagPts, antagTot, nil, acc.phrases),
-			SecHotspots:          BuildHotspotZones(secPts, secTot, nil, acc.phrases),
-			ExplosionHotspots:    BuildHotspotZones(exPts, exTot, nil, nil),
-			HeavyExpHotspots:     BuildHotspotZones(heavyExPts, heavyExTot, nil, nil),
-			EMPHotspots:          BuildHotspotZones(emPts, emTot, nil, nil),
+			DeathHotspots:        deathHS,
+			AntagHotspots:        antagHS,
+			SecHotspots:          secHS,
+			ExplosionHotspots:    expHS,
+			HeavyExpHotspots:     heavyHS,
+			EMPHotspots:          empHS,
+			Safety:               safetyProf,
 		}
 		if len(dPts) > 0 {
 			layer.DeadliestTile = dPts[0]
@@ -1262,6 +1380,12 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			resp.Heatmap.EMPPoints = emPts
 		}
 	}
+
+	timelineRounds := totalSupportedRounds
+	if timelineRounds <= 0 {
+		timelineRounds = resp.Overview.TotalRounds
+	}
+	resp.Heatmap.ShiftTimeline = BuildShiftHazardProfile(timelineRounds, deathMinutesByRound, expMinutesByRound, empMinutes)
 }
 
 func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
@@ -2141,36 +2265,51 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		LEFT JOIN de USING (job);
 	`, dateFrom, dateTo, crewPos, dateFrom, dateTo, crewPos).Scan(&jobDeathRows)
 
-	buildDeadliest := func(minShifts int) []JobDangerStat {
+	buildJobStats := func(minShifts int, safestFirst bool, limit int) []JobDangerStat {
 		out := make([]JobDangerStat, 0)
 		for _, jr := range jobDeathRows {
 			if jr.Shifts < minShifts {
 				continue
 			}
+			dr := roundPct(jr.Deaths, jr.Shifts)
+			sr := math.Round((100.0-dr)*10.0) / 10.0
+			if sr < 0 {
+				sr = 0
+			}
 			out = append(out, JobDangerStat{
-				Job:        jr.Job,
-				Department: ClassifyDepartment(jr.Job),
-				Shifts:     jr.Shifts,
-				Deaths:     jr.Deaths,
-				DeathRate:  roundPct(jr.Deaths, jr.Shifts),
+				Job:          jr.Job,
+				Department:   ClassifyDepartment(jr.Job),
+				Shifts:       jr.Shifts,
+				Deaths:       jr.Deaths,
+				DeathRate:    dr,
+				SurvivalRate: sr,
 			})
 		}
 		sort.Slice(out, func(i, j int) bool {
 			if out[i].DeathRate == out[j].DeathRate {
 				return out[i].Shifts > out[j].Shifts
 			}
+			if safestFirst {
+				return out[i].DeathRate < out[j].DeathRate
+			}
 			return out[i].DeathRate > out[j].DeathRate
 		})
-		if len(out) > 8 {
-			out = out[:8]
+		if len(out) > limit {
+			out = out[:limit]
 		}
 		return out
 	}
-	deadliest := buildDeadliest(40)
+	deadliest := buildJobStats(40, false, 8)
 	if len(deadliest) < 5 {
-		deadliest = buildDeadliest(15)
+		deadliest = buildJobStats(15, false, 8)
 	}
 	resp.HallOfFame.DeadliestJobs = deadliest
+
+	safest := buildJobStats(40, true, 6)
+	if len(safest) < 5 {
+		safest = buildJobStats(15, true, 6)
+	}
+	resp.HallOfFame.SafestJobs = safest
 
 	// Medals showcase
 	var medalRows []struct {
@@ -2287,6 +2426,9 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 	}
 	if resp.HallOfFame.DeadliestJobs == nil {
 		resp.HallOfFame.DeadliestJobs = []JobDangerStat{}
+	}
+	if resp.HallOfFame.SafestJobs == nil {
+		resp.HallOfFame.SafestJobs = []JobDangerStat{}
 	}
 	if resp.Chronicles == nil {
 		resp.Chronicles = []ChronicleItem{}

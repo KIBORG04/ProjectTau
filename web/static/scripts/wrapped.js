@@ -345,12 +345,45 @@
             state.heatmapMapKey = key;
             state.heatmapActiveHotspot = -1;
             srvCam.setMap(key, true);
-            if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+            if (state.serverData) {
+                renderServerHeatmap(state.serverData.heatmap);
+                renderServerSurvivalBriefing(state.serverData);
+            }
         });
 
         $("#btn-hm-deaths").on("click", () => setHeatmapLayer("deaths"));
         $("#btn-hm-explosions").on("click", () => setHeatmapLayer("explosions"));
         $("#btn-hm-emps").on("click", () => setHeatmapLayer("emps"));
+        $("#btn-hm-safety").on("click", () => setHeatmapLayer("safety"));
+
+        $("#btn-jump-safety-layer").on("click", () => {
+            if (!state.serverData) return;
+            const layer = getActiveHeatmapLayer(state.serverData.heatmap);
+            const zones = layer?.safety?.safe_zones || [];
+            setHeatmapLayer("safety");
+            if (zones.length > 0) {
+                state.heatmapActiveHotspot = 0;
+                srvCam.zoomToTile(zones[0].x, zones[0].y, 240);
+                renderServerHeatmap(state.serverData.heatmap);
+            }
+            const consoleEl = document.querySelector(".heatmap-console");
+            if (consoleEl) consoleEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+
+        $(document).on("click", ".safety-locate-btn", function () {
+            const x = parseInt($(this).data("x"), 10);
+            const y = parseInt($(this).data("y"), 10);
+            const sf = $(this).data("subfilter") || "all";
+            if (!x || !y || !state.serverData) return;
+            state.heatmapMode = "safety";
+            state.heatmapSubFilter = sf;
+            state.heatmapActiveHotspot = -1;
+            syncHeatmapLayerButtons("safety");
+            srvCam.zoomToTile(x, y, 220);
+            renderServerHeatmap(state.serverData.heatmap);
+            const consoleEl = document.querySelector(".heatmap-console");
+            if (consoleEl) consoleEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
 
         $(document).on("click", ".hm-subfilter-btn", function () {
             const sf = $(this).data("subfilter");
@@ -416,6 +449,8 @@
             return {
                 pts: view.pts,
                 unit: view.unit,
+                mode: view.mode,
+                layer: view.layer,
                 redraw: () => drawServerHeatmapFrame(view),
             };
         });
@@ -468,13 +503,18 @@
         });
     }
 
+    function syncHeatmapLayerButtons(mode) {
+        $("#btn-hm-deaths").toggleClass("btn-danger active", mode === "deaths").toggleClass("btn-outline-danger", mode !== "deaths");
+        $("#btn-hm-explosions").toggleClass("btn-warning active", mode === "explosions").toggleClass("btn-outline-warning", mode !== "explosions");
+        $("#btn-hm-emps").toggleClass("btn-info active", mode === "emps").toggleClass("btn-outline-info", mode !== "emps");
+        $("#btn-hm-safety").toggleClass("btn-success active", mode === "safety").toggleClass("btn-outline-success", mode !== "safety");
+    }
+
     function setHeatmapLayer(mode) {
         state.heatmapMode = mode;
         state.heatmapSubFilter = "all";
         state.heatmapActiveHotspot = -1;
-        $("#btn-hm-deaths").toggleClass("btn-danger active", mode === "deaths").toggleClass("btn-outline-danger", mode !== "deaths");
-        $("#btn-hm-explosions").toggleClass("btn-warning active", mode === "explosions").toggleClass("btn-outline-warning", mode !== "explosions");
-        $("#btn-hm-emps").toggleClass("btn-info active", mode === "emps").toggleClass("btn-outline-info", mode !== "emps");
+        syncHeatmapLayerButtons(mode);
         if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
     }
 
@@ -923,8 +963,9 @@
         // Democracy, Ratings & Verdicts
         renderServerDemocracy(d.democracy || {}, d.hall_of_fame || {});
 
-        // Heatmap
+        // Heatmap & CentCom Survival Briefing
         renderServerHeatmap(d.heatmap);
+        renderServerSurvivalBriefing(d);
 
         // Blackbox Telemetry & EORG Arena
         renderServerTelemetry(d.telemetry);
@@ -1361,6 +1402,168 @@
     const GAUSS_DENSE = buildGaussianKernel(9, 3.8);
     const GAUSS_SPARSE = buildGaussianKernel(11, 4.4);
     const heatmapOverlayCache = new WeakMap();
+    const stationHullMaskCache = {};
+    const safetyOverlayCache = new WeakMap();
+
+    function getStationHullMask(img, mapKey) {
+        if (!img || !mapKey) return null;
+        if (stationHullMaskCache[mapKey]) return stationHullMaskCache[mapKey];
+        try {
+            const off = document.createElement("canvas");
+            off.width = 1024;
+            off.height = 1024;
+            const octx = off.getContext("2d");
+            octx.drawImage(img, 0, 0, 1024, 1024);
+            const data = octx.getImageData(0, 0, 1024, 1024).data;
+            const bgR = data[0], bgG = data[1], bgB = data[2];
+
+            const raw = new Uint8Array(256 * 256);
+            for (let tx = 1; tx <= 255; tx++) {
+                const pxBase = tx * 4 - 5;
+                for (let ty = 1; ty <= 255; ty++) {
+                    const pyBase = 1025 - ty * 4;
+                    let nonBg = 0;
+                    for (let dx = 0; dx < 4; dx++) {
+                        const px = Math.max(0, Math.min(1023, pxBase + dx));
+                        for (let dy = 0; dy < 4; dy++) {
+                            const py = Math.max(0, Math.min(1023, pyBase + dy));
+                            const idx = (py * 1024 + px) * 4;
+                            const diff = Math.abs(data[idx] - bgR) + Math.abs(data[idx + 1] - bgG) + Math.abs(data[idx + 2] - bgB);
+                            if (diff > 12) nonBg++;
+                        }
+                    }
+                    if (nonBg >= 8) raw[(tx << 8) | ty] = 1;
+                }
+            }
+
+            // 4-connected BFS to retain only the largest connected component (main station hull)
+            const visited = new Uint8Array(256 * 256);
+            const queue = new Int32Array(256 * 256);
+            let bestComp = [];
+            for (let tx = 1; tx <= 255; tx++) {
+                for (let ty = 1; ty <= 255; ty++) {
+                    const start = (tx << 8) | ty;
+                    if (!raw[start] || visited[start]) continue;
+                    visited[start] = 1;
+                    let head = 0, tail = 0;
+                    queue[tail++] = start;
+                    const comp = [];
+                    while (head < tail) {
+                        const cur = queue[head++];
+                        comp.push(cur);
+                        const cx = cur >> 8, cy = cur & 0xff;
+                        if (cx > 1) { const n = ((cx - 1) << 8) | cy; if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                        if (cx < 255) { const n = ((cx + 1) << 8) | cy; if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                        if (cy > 1) { const n = (cx << 8) | (cy - 1); if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                        if (cy < 255) { const n = (cx << 8) | (cy + 1); if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                    }
+                    if (comp.length > bestComp.length) bestComp = comp;
+                }
+            }
+
+            const mainHull = new Uint8Array(256 * 256);
+            for (let i = 0; i < bestComp.length; i++) mainHull[bestComp[i]] = 1;
+            stationHullMaskCache[mapKey] = mainHull;
+            return mainHull;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function getOrBuildSafetyOverlay(img, layer, subFilter, style) {
+        if (!img || !layer) return null;
+        const hull = getStationHullMask(img, layer.map_key);
+        if (!hull) return null;
+
+        let byKey = safetyOverlayCache.get(layer);
+        const cacheKey = `${subFilter}:${style}`;
+        if (byKey && byKey[cacheKey]) return byKey[cacheKey];
+        if (!byKey) {
+            byKey = {};
+            safetyOverlayCache.set(layer, byKey);
+        }
+
+        const tileHazard = new Float32Array(256 * 256);
+        const addPoints = (pts, weight, rad) => {
+            if (!pts || pts.length === 0) return;
+            const rSq = rad * rad;
+            const sigma2 = 2 * (rad * 0.48) * (rad * 0.48);
+            for (let i = 0; i < pts.length; i++) {
+                const p = pts[i];
+                if (p.x < 1 || p.x > 255 || p.y < 1 || p.y > 255 || p.count <= 0) continue;
+                const val = Math.log2(1 + p.count) * weight;
+                const x0 = Math.max(1, p.x - rad), x1 = Math.min(255, p.x + rad);
+                const y0 = Math.max(1, p.y - rad), y1 = Math.min(255, p.y + rad);
+                for (let tx = x0; tx <= x1; tx++) {
+                    const dx = tx - p.x;
+                    for (let ty = y0; ty <= y1; ty++) {
+                        const dy = ty - p.y;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 <= rSq) {
+                            tileHazard[(tx << 8) | ty] += val * Math.exp(-d2 / sigma2);
+                        }
+                    }
+                }
+            }
+        };
+
+        if (subFilter === "deaths") {
+            addPoints(layer.death_points, 1.0, 6);
+        } else if (subFilter === "hazards") {
+            addPoints(layer.explosion_points, 1.35, 7);
+            addPoints(layer.emp_points, 0.9, 6);
+        } else {
+            addPoints(layer.death_points, 1.0, 6);
+            addPoints(layer.explosion_points, 1.3, 7);
+            addPoints(layer.emp_points, 0.75, 6);
+        }
+
+        // Compute adaptive reference scale across non-zero hull tiles
+        const nonZero = [];
+        for (let k = 0; k < 65536; k++) {
+            if (hull[k] && tileHazard[k] > 0.05) nonZero.push(tileHazard[k]);
+        }
+        nonZero.sort((a, b) => a - b);
+        const refHazard = nonZero.length > 0
+            ? Math.max(2.2, nonZero[Math.min(nonZero.length - 1, Math.floor(nonZero.length * 0.78))])
+            : 3.0;
+
+        const off = document.createElement("canvas");
+        off.width = 1024;
+        off.height = 1024;
+        const octx = off.getContext("2d");
+
+        for (let tx = 1; tx <= 255; tx++) {
+            const rx = tx * 4 - 5;
+            for (let ty = 1; ty <= 255; ty++) {
+                const k = (tx << 8) | ty;
+                if (!hull[k]) continue;
+                const h = tileHazard[k];
+                const safety = Math.exp(-h / refHazard);
+                let fill = null;
+                if (safety >= 0.88) {
+                    const alpha = style === "tiles" ? 0.44 : 0.40;
+                    fill = `rgba(52, 211, 153, ${alpha})`;
+                } else if (safety >= 0.65) {
+                    const u = (safety - 0.65) / 0.23;
+                    const alpha = (0.14 + u * 0.22).toFixed(3);
+                    fill = `rgba(16, 185, 129, ${alpha})`;
+                } else if (safety <= 0.30) {
+                    const u = (0.30 - safety) / 0.30;
+                    const alpha = (0.16 + u * 0.34).toFixed(3);
+                    fill = `rgba(220, 38, 38, ${alpha})`;
+                }
+                if (fill) {
+                    octx.fillStyle = fill;
+                    octx.fillRect(rx, 1025 - ty * 4, 4, 4);
+                }
+            }
+        }
+
+        const res = { canvas: off };
+        byKey[cacheKey] = res;
+        return res;
+    }
 
     function createHeatmapCam(prefix) {
         return {
@@ -1695,7 +1898,7 @@
     function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx) {
         if (!hotspots || hotspots.length === 0) return;
         const scale = 1024 / cam.viewSize;
-        const accent = mode === "explosions" ? "#fbbf24" : (mode === "emps" ? "#38bdf8" : "#f87171");
+        const accent = mode === "safety" ? "#34d399" : (mode === "explosions" ? "#fbbf24" : (mode === "emps" ? "#38bdf8" : "#f87171"));
         ctx.save();
         hotspots.forEach((h, idx) => {
             const mx = h.x * 4 - 3;
@@ -1706,6 +1909,13 @@
 
             const isActive = idx === activeIdx;
             const ringR = isActive ? 22 : 16;
+
+            if (mode === "safety") {
+                ctx.fillStyle = isActive ? "rgba(52, 211, 153, 0.24)" : "rgba(16, 185, 129, 0.14)";
+                ctx.beginPath();
+                ctx.arc(sx, sy, ringR + 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
 
             ctx.strokeStyle = isActive ? "#ffffff" : accent;
             ctx.lineWidth = isActive ? 3 : 2;
@@ -1815,9 +2025,23 @@
             pts = layer.emp_points || [];
             hotspots = layer.emp_hotspots || [];
             total = layer.total_emps || 0;
+        } else if (mode === "safety") {
+            unit = "смен";
+            const safety = layer.safety || {};
+            if (subFilter === "deaths") {
+                hotspots = safety.death_safe_zones || safety.safe_zones || [];
+            } else if (subFilter === "hazards") {
+                hotspots = safety.hazard_safe_zones || safety.safe_zones || [];
+            } else {
+                state.heatmapSubFilter = "all";
+                subFilter = "all";
+                hotspots = safety.safe_zones || [];
+            }
+            pts = layer.death_points || [];
+            total = safety.total_rounds || 0;
         }
 
-        if ((!hotspots || hotspots.length === 0) && pts.length > 0) {
+        if (mode !== "safety" && (!hotspots || hotspots.length === 0) && pts.length > 0) {
             hotspots = computeClientHotspots(pts, total);
         }
 
@@ -1846,15 +2070,100 @@
                 const active = subFilter === o.key ? "active" : "";
                 sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
             }
+        } else if (mode === "safety") {
+            const opts = [
+                { key: "all", label: "Общая (все ЧП)" },
+                { key: "deaths", label: "Без смертей" },
+                { key: "hazards", label: "Без взрывов и ЭМИ" },
+            ];
+            for (const o of opts) {
+                const active = subFilter === o.key ? "active" : "";
+                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
+            }
         }
         $("#hm-subfilter-pills").html(sfHtml).toggleClass("d-none", !sfHtml);
 
+        $("#btn-hm-pins").html(
+            mode === "safety"
+                ? '<i class="fa-solid fa-shield-halved me-1"></i>Бункеры #1–5'
+                : '<i class="fa-solid fa-crosshairs me-1"></i>Очаги #1–5'
+        );
+
         const gradEl = $("#srv-hm-legend-grad");
-        gradEl.removeClass("hm-grad-deaths hm-grad-explosions hm-grad-emps").addClass(`hm-grad-${mode}`);
+        gradEl.removeClass("hm-grad-deaths hm-grad-explosions hm-grad-emps hm-grad-safety").addClass(`hm-grad-${mode}`);
+
+        if (mode === "safety") {
+            const safety = layer.safety || {};
+            const bestZone = hotspots && hotspots.length > 0 ? hotspots[0] : null;
+            const bestPct = bestZone
+                ? (subFilter === "deaths" ? bestZone.death_free_pct : (subFilter === "hazards" ? Math.min(bestZone.explosion_free_pct, bestZone.emp_free_pct) : bestZone.survival_pct))
+                : 0;
+
+            $("#srv-hm-legend-min").text("Зона риска");
+            $("#srv-hm-legend-mid").text("Умеренно");
+            $("#srv-hm-legend-max").text("Тихая гавань (99%+)");
+            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved text-success me-1"></i>Тихие гавани сектора');
+
+            $("#srv-hm-kpis").html(`
+                <div class="hm-kpi-cell">
+                    <div class="hm-kpi-label">Смен карты</div>
+                    <div class="hm-kpi-val">${fmtNum(safety.total_rounds || 0)}</div>
+                </div>
+                <div class="hm-kpi-cell">
+                    <div class="hm-kpi-label">Лучший бункер</div>
+                    <div class="hm-kpi-val text-success">${bestZone ? `${bestPct}%` : "—"}</div>
+                </div>
+                <div class="hm-kpi-cell">
+                    <div class="hm-kpi-label">Тихих тайлов</div>
+                    <div class="hm-kpi-val">${safety.safe_tile_ratio_pct || 0}%</div>
+                </div>
+            `);
+
+            if (!hotspots || hotspots.length === 0) {
+                $("#srv-hm-hotspots").html('<div class="text-muted small">Недостаточно данных для расчёта безопасных зон.</div>');
+                return;
+            }
+
+            let hsHtml = "";
+            hotspots.forEach((z, idx) => {
+                const active = idx === state.heatmapActiveHotspot ? "active" : "";
+                const mainPct = subFilter === "deaths"
+                    ? z.death_free_pct
+                    : (subFilter === "hazards" ? Math.min(z.explosion_free_pct, z.emp_free_pct) : z.survival_pct);
+                const tagline = z.incident_rounds === 0
+                    ? "0 смертей, взрывов и ЭМИ за весь год!"
+                    : `С вероятностью ${mainPct}% смена здесь пройдёт спокойно`;
+                const metaParts = [
+                    `(${z.x}, ${z.y})`,
+                    `смертей: ${fmtNum(z.deaths)}`,
+                    `взрывов: ${fmtNum(z.explosions)}`,
+                    `ЭМИ: ${fmtNum(z.emps)}`,
+                ];
+                if (z.calm_streak > 1) {
+                    metaParts.push(`1 ЧП раз в ~${fmtNum(z.calm_streak)} смен`);
+                }
+                if (z.safer_factor >= 2) {
+                    metaParts.push(`в ${z.safer_factor}× тише очага #1`);
+                }
+
+                hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-safety ${active}" data-hotspot-idx="${idx}">
+                    <div class="hm-hotspot-head">
+                        <span class="text-truncate"><span class="hm-hotspot-rank">#${z.rank || idx + 1}</span> <b>${esc(z.area_name || `Сектор (${z.x}, ${z.y})`)}</b></span>
+                        <span class="hm-safety-pct">${mainPct}%</span>
+                    </div>
+                    <div class="hm-safety-tagline">${esc(tagline)}</div>
+                    <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                </button>`;
+            });
+            $("#srv-hm-hotspots").html(hsHtml);
+            return;
+        }
+
         const maxTile = pts.length > 0 ? pts[0].count : 0;
         $("#srv-hm-legend-min").text(`Редко (1)`);
         $("#srv-hm-legend-mid").text(mode === "emps" ? "Зона импульсов" : (mode === "explosions" ? "Зона взрывов" : "Горячая зона"));
         $("#srv-hm-legend-max").text(maxTile > 0 ? `Пик тайла: ${fmtNum(maxTile)}` : "Пик");
+        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги сектора');
 
         const topTile = pts.length > 0 ? pts[0] : null;
         $("#srv-hm-kpis").html(`
@@ -1880,7 +2189,9 @@
         let hsHtml = "";
         hotspots.forEach((h, idx) => {
             const active = idx === state.heatmapActiveHotspot ? "active" : "";
-            const metaParts = [`Тайл (${h.x}, ${h.y})`, `пик ${fmtNum(h.peak_count)}`];
+            const metaParts = [];
+            if (h.area_name) metaParts.push(esc(h.area_name));
+            metaParts.push(`Тайл (${h.x}, ${h.y})`, `пик ${fmtNum(h.peak_count)}`);
             if (h.top_role) metaParts.push(esc(h.top_role));
             if (mode === "deaths" && h.antag_pct > 0) metaParts.push(`${h.antag_pct}% антаги`);
             if (mode === "explosions" && h.max_range > 0) metaParts.push(`радиус до ${h.max_range}`);
@@ -1905,7 +2216,7 @@
         const canvas = document.getElementById("srv-heatmap-canvas");
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
-        const { layer, mode, pts, hotspots } = view;
+        const { layer, mode, subFilter, pts, hotspots } = view;
 
         loadNanomap(layer.image_url, img => {
             ctx.fillStyle = "#050a10";
@@ -1920,6 +2231,22 @@
             ctx.fillRect(0, 0, 1024, 1024);
 
             drawTacticalGrid(ctx, srvCam);
+
+            if (mode === "safety") {
+                const safetyOverlay = getOrBuildSafetyOverlay(img, layer, subFilter, state.heatmapStyle);
+                if (safetyOverlay) {
+                    ctx.save();
+                    ctx.imageSmoothingEnabled = state.heatmapStyle === "heat";
+                    ctx.drawImage(safetyOverlay.canvas, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
+                    ctx.restore();
+                }
+                drawHoverTileHighlight(ctx, srvCam);
+                if (state.heatmapShowPins) {
+                    drawHotspotPins(ctx, srvCam, hotspots, "safety", state.heatmapActiveHotspot);
+                }
+                srvCam.syncUI();
+                return;
+            }
 
             if (pts.length === 0) {
                 ctx.fillStyle = "rgba(255,255,255,0.82)";
@@ -1965,7 +2292,14 @@
         $("#hm-exp-cnt").text(fmtNum(layer.total_explodes));
         $("#hm-emp-cnt").text(fmtNum(layer.total_emps));
 
-        if (layer.deadliest_tile && layer.deadliest_tile.count > 0) {
+        if (state.heatmapMode === "safety") {
+            const topSafe = (layer.safety?.safe_zones || [])[0];
+            if (topSafe) {
+                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${topSafe.survival_pct}% тихих смен`);
+            } else {
+                $("#hm-deadliest-info").text("");
+            }
+        } else if (layer.deadliest_tile && layer.deadliest_tile.count > 0) {
             const dt = layer.deadliest_tile;
             const roleNote = dt.top_role ? ` (${dt.top_role})` : "";
             $("#hm-deadliest-info").text(`Пиковый тайл: (${dt.x}, ${dt.y}) — ${fmtNum(dt.count)} смертей${roleNote}`);
@@ -1976,6 +2310,179 @@
         const view = getServerHeatmapViewData(hm);
         renderServerHeatmapControls(view);
         drawServerHeatmapFrame(view);
+    }
+
+    function renderServerSurvivalBriefing(d) {
+        const hm = d?.heatmap;
+        if (!hm) {
+            $("#srv-survival-briefing").addClass("d-none");
+            return;
+        }
+        const layer = getActiveHeatmapLayer(hm);
+        const safety = layer?.safety || {};
+        const timeline = hm.shift_timeline || {};
+        const safestJobs = d.hall_of_fame?.safest_jobs || [];
+        const hasZones = (safety.safe_zones || []).length > 0 || (safety.safest_rooms || []).length > 0;
+        if (!hasZones && !timeline.available) {
+            $("#srv-survival-briefing").addClass("d-none");
+            return;
+        }
+        $("#srv-survival-briefing").removeClass("d-none");
+
+        // 1. Dynamic CentCom Survival Recipe Banner
+        const topRoom = (safety.safest_rooms || [])[0];
+        const topZone = (safety.safe_zones || [])[0];
+        const bestSpot = topRoom
+            ? { name: topRoom.name, pct: topRoom.survival_pct, x: topRoom.x, y: topRoom.y }
+            : (topZone ? { name: topZone.area_name, pct: topZone.survival_pct, x: topZone.x, y: topZone.y } : null);
+        const bestJob = safestJobs[0];
+        const deadRoom = safety.deadliest_room;
+
+        let recipeParts = [];
+        if (bestSpot) {
+            recipeParts.push(
+                `<i class="fa-solid fa-shield-halved text-success me-1"></i><b>Рецепт выживания (${esc(layer.title)}):</b> ` +
+                `с вероятностью <b class="text-success">${bestSpot.pct}%</b> в отсеке <b>«${esc(bestSpot.name)}»</b> смена пройдёт без смертей, взрывов и ЭМИ`
+            );
+            if (deadRoom && deadRoom.death_rounds > 0 && bestSpot.pct > deadRoom.death_free_pct) {
+                recipeParts[0] += ` (против <b>${deadRoom.death_free_pct}%</b> в отсеке «${esc(deadRoom.name)}»).`;
+            } else {
+                recipeParts[0] += `.`;
+            }
+        }
+        if (bestJob) {
+            recipeParts.push(`Самая мирная роль — <b>${esc(bestJob.job)}</b> (выживаемость <b>${bestJob.survival_rate}%</b>).`);
+        }
+        if (timeline.available && timeline.peak_window_label) {
+            recipeParts.push(`Пик опасности: <b>${esc(timeline.peak_window_label)}</b> смены.`);
+        }
+        if (safety.nuked_rounds > 0) {
+            recipeParts.push(`<span class="text-muted">Исключение: ядерный подрыв (${fmtNum(safety.nuked_rounds)} смен · ${safety.nuke_pct}%), где спасает только шаттл.</span>`);
+        }
+        $("#srv-safety-recipe").html(recipeParts.join(" "));
+
+        // 2. Safest Compartments List
+        const rooms = (safety.safest_rooms || []).slice(0, 6);
+        if (rooms.length > 0) {
+            $("#srv-safety-rooms").html(rooms.map((rm, idx) => {
+                const meta = [];
+                meta.push(`смертей: ${fmtNum(rm.total_deaths)}`);
+                if (rm.nearby_explosions > 0) meta.push(`взрывов рядом: ${fmtNum(rm.nearby_explosions)}`);
+                if (rm.nearby_emps > 0) meta.push(`ЭМИ: ${fmtNum(rm.nearby_emps)}`);
+                if (rm.incident_rounds === 0) meta.push("0 ЧП за год");
+                return `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${rm.x}" data-y="${rm.y}" data-subfilter="all" title="Показать отсек на радаре">
+                    <div class="min-w-0">
+                        <div class="safety-room-name text-truncate">${idx + 1}. ${esc(rm.name)}</div>
+                        <div class="safety-room-meta">${meta.join(" · ")}</div>
+                    </div>
+                    <span class="safety-pct-badge">${rm.survival_pct}%</span>
+                </button>`;
+            }).join(""));
+        } else if ((safety.safe_zones || []).length > 0) {
+            $("#srv-safety-rooms").html(safety.safe_zones.slice(0, 5).map((z, idx) =>
+                `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${z.x}" data-y="${z.y}" data-subfilter="all" title="Показать зону на радаре">
+                    <div class="min-w-0">
+                        <div class="safety-room-name text-truncate">${idx + 1}. ${esc(z.area_name)}</div>
+                        <div class="safety-room-meta">(${z.x}, ${z.y}) · смертей: ${z.deaths} · взр.: ${z.explosions} · ЭМИ: ${z.emps}</div>
+                    </div>
+                    <span class="safety-pct-badge">${z.survival_pct}%</span>
+                </button>`
+            ).join(""));
+        } else {
+            $("#srv-safety-rooms").html('<div class="text-muted small">Нет данных по отсекам</div>');
+        }
+
+        if (deadRoom && deadRoom.death_rounds > 0) {
+            $("#srv-safety-contrast").html(
+                `<i class="fa-solid fa-skull text-danger me-1"></i>Для сравнения: в <b>«${esc(deadRoom.name)}»</b> гибнут в <b>${Math.round((100 - deadRoom.death_free_pct) * 10) / 10}%</b> смен (${fmtNum(deadRoom.total_deaths)} смертей).`
+            ).removeClass("d-none");
+        } else {
+            $("#srv-safety-contrast").addClass("d-none").empty();
+        }
+
+        // 3. Specialist Bunkers & Safest Jobs
+        const specs = [];
+        if (safety.safest_anti_death) {
+            const z = safety.safest_anti_death;
+            specs.push({ cls: "", icon: "fa-heart-pulse text-success", title: "Тихая гавань (от смертей)", z, pct: z.death_free_pct, sf: "deaths", sub: `${z.deaths} смертей за ${fmtNum(safety.total_rounds)} смен` });
+        }
+        if (safety.safest_bomb_shelter) {
+            const z = safety.safest_bomb_shelter;
+            specs.push({ cls: "safety-spec-bomb", icon: "fa-bomb text-warning", title: "Бомбоубежище (от взрывов)", z, pct: z.explosion_free_pct, sf: "hazards", sub: `${z.explosions} взрывов в радиусе` });
+        }
+        if (safety.safest_cyborg_bunker) {
+            const z = safety.safest_cyborg_bunker;
+            specs.push({ cls: "safety-spec-emp", icon: "fa-bolt text-info", title: "Бункер киборгов (анти-ЭМИ)", z, pct: z.emp_free_pct, sf: "hazards", sub: `${z.emps} ЭМИ в радиусе` });
+        }
+        if (specs.length > 0) {
+            $("#srv-safety-specialists").html(specs.map(s =>
+                `<button type="button" class="safety-room-btn safety-locate-btn ${s.cls}" data-x="${s.z.x}" data-y="${s.z.y}" data-subfilter="${s.sf}" title="Показать на радаре">
+                    <div class="min-w-0">
+                        <div class="safety-room-meta"><i class="fa-solid ${s.icon} me-1"></i>${esc(s.title)}</div>
+                        <div class="safety-room-name text-truncate">${esc(s.z.area_name)} <span class="text-muted fw-normal">(${s.z.x}, ${s.z.y})</span></div>
+                        <div class="safety-room-meta">${esc(s.sub)}</div>
+                    </div>
+                    <span class="safety-pct-badge">${s.pct}%</span>
+                </button>`
+            ).join(""));
+        } else {
+            $("#srv-safety-specialists").html('<div class="text-muted small">Нет данных</div>');
+        }
+
+        if (safestJobs.length > 0) {
+            $("#srv-safety-jobs").html(safestJobs.slice(0, 5).map(j =>
+                `<div class="safety-job-row">
+                    <span class="text-truncate">${esc(j.job)} <span class="text-muted">(${fmtNum(j.shifts)} см.)</span></span>
+                    <span class="fw-bold text-success text-nowrap">${j.survival_rate}%</span>
+                </div>`
+            ).join(""));
+        } else {
+            $("#srv-safety-jobs").html('<div class="text-muted">Нет данных</div>');
+        }
+
+        // 4. Shift Danger Timeline
+        if (timeline.available) {
+            $("#srv-safety-timeline-kpis").html(`
+                <div class="col-4">
+                    <div class="wrapped-inset py-1 px-1">
+                        <div class="fs-5 fw-bold text-danger">~${timeline.avg_first_blood_min || 0}м</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Первая кровь</div>
+                    </div>
+                </div>
+                <div class="col-4">
+                    <div class="wrapped-inset py-1 px-1">
+                        <div class="fs-5 fw-bold text-warning">~${timeline.avg_first_explosion_min || 0}м</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Первый взрыв</div>
+                    </div>
+                </div>
+                <div class="col-4">
+                    <div class="wrapped-inset py-1 px-1">
+                        <div class="fs-5 fw-bold text-success">${timeline.quiet_opening_pct || 0}%</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Тихие 0–15м</div>
+                    </div>
+                </div>
+            `);
+            const buckets = timeline.buckets || [];
+            const maxVal = Math.max(...buckets.map(b => b.deaths || 0), 1);
+            const peakLbl = (timeline.peak_window_label || "").replace(" мин.", "");
+            $("#srv-safety-timeline-sub").html(
+                timeline.peak_window_label
+                    ? `Пик смертей: <b class="text-danger">${esc(timeline.peak_window_label)}</b> (${timeline.peak_window_share_pct}% всех смертей)`
+                    : "Распределение смертей по минутам смены:"
+            );
+            $("#srv-safety-timeline-bars").html(buckets.map(b => {
+                const pct = Math.max(3, Math.round(((b.deaths || 0) * 100) / maxVal));
+                const isPeak = peakLbl && b.label === peakLbl ? "is-peak" : "";
+                return `<div class="safety-tl-row ${isPeak}" title="${esc(b.label)} мин.: ${fmtNum(b.deaths)} смертей, ${fmtNum(b.explosions)} взрывов, ${fmtNum(b.emps)} ЭМИ">
+                    <span class="safety-tl-label">${esc(b.label)}м</span>
+                    <div class="safety-tl-track"><div class="safety-tl-fill" style="width:${pct}%"></div></div>
+                    <span class="safety-tl-val">${fmtNum(b.deaths)}</span>
+                </div>`;
+            }).join(""));
+        } else {
+            $("#srv-safety-timeline-kpis").empty();
+            $("#srv-safety-timeline-bars").html('<div class="text-muted small">Временные метки смертей отсутствуют</div>');
+        }
     }
 
     function bindHeatmapCanvasInteraction(canvasSel, wrapSel, tipSel, cam, getContextFn) {
@@ -2006,54 +2513,102 @@
                 if (ctxInfo.redraw) ctxInfo.redraw();
             }
 
-            const pts = ctxInfo.pts || [];
-            let exactPt = null;
-            let nearSum = 0;
-            let bestPt = null;
-            let bestDist = 999;
-            for (const p of pts) {
-                if (p.x === tileX && p.y === tileY) {
-                    exactPt = p;
-                }
-                const dx = Math.abs(p.x - tileX);
-                const dy = Math.abs(p.y - tileY);
-                if (dx <= 2 && dy <= 2) {
-                    nearSum += p.count;
-                    const d2 = dx + dy;
-                    if (d2 < bestDist || (d2 === bestDist && (!bestPt || p.count > bestPt.count))) {
-                        bestDist = d2;
-                        bestPt = p;
-                    }
-                }
-            }
-
-            const targetPt = exactPt || bestPt;
             const lines = [];
-            if (targetPt) {
-                const header = exactPt
-                    ? `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`
-                    : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`;
-                lines.push(header);
-                if (nearSum > targetPt.count) {
-                    lines.push(`В зоне 5×5 рядом: <b>${fmtNum(nearSum)}</b>`);
-                }
-                if (targetPt.top_role) {
-                    lines.push(`Роль: <span class="text-info">${esc(targetPt.top_role)}</span>`);
-                }
-                if (targetPt.max_range > 0) {
-                    lines.push(`Макс. радиус: <b>${targetPt.max_range}</b> тайл.`);
-                }
-                if (targetPt.last_killer) {
-                    lines.push(`Убийца: <span class="text-danger">${esc(targetPt.last_killer)}</span>`);
-                }
-                if (targetPt.round_id > 0) {
-                    lines.push(`Раунд: <span class="text-warning">#${targetPt.round_id}</span>`);
-                }
-                if (targetPt.last_phrase) {
-                    lines.push(`<span class="fst-italic text-muted">«${esc(targetPt.last_phrase)}»</span>`);
+            if (ctxInfo.mode === "safety" && ctxInfo.layer) {
+                const layer = ctxInfo.layer;
+                const hull = stationHullMaskCache[layer.map_key];
+                const inStation = !hull || hull[(tileX << 8) | tileY] === 1;
+                if (!inStation) {
+                    lines.push(`Тайл (${tileX}, ${tileY}) — <span class="text-muted">открытый космос</span>`);
+                    lines.push(`<span class="text-warning">Без скафандра тут не выжить</span>`);
+                } else {
+                    const countInRadius = (arr, r) => {
+                        let sum = 0;
+                        const rSq = r * r;
+                        for (const p of (arr || [])) {
+                            const dx = p.x - tileX, dy = p.y - tileY;
+                            if (dx * dx + dy * dy <= rSq) sum += p.count;
+                        }
+                        return sum;
+                    };
+                    const dNear = countInRadius(layer.death_points, 5);
+                    const eNear = countInRadius(layer.explosion_points, 6);
+                    const mNear = countInRadius(layer.emp_points, 5);
+                    const totRounds = layer.safety?.total_rounds || 0;
+                    const estInc = dNear + eNear + mNear;
+                    const estCalm = totRounds > 0
+                        ? (estInc === 0 ? 100.0 : Math.min(99.9, Math.max(0, Math.round(Math.exp(-estInc / totRounds) * 1000) / 10)))
+                        : 0;
+
+                    // Nearest known zone/room label within 9 tiles
+                    let roomLabel = "";
+                    let bestD2 = 82;
+                    for (const z of [...(layer.safety?.safe_zones || []), ...(layer.safety?.safest_rooms || []), ...(layer.death_hotspots || [])]) {
+                        const dx = z.x - tileX, dy = z.y - tileY;
+                        const d2 = dx * dx + dy * dy;
+                        const nm = z.area_name || z.name;
+                        if (nm && d2 < bestD2) {
+                            bestD2 = d2;
+                            roomLabel = nm;
+                        }
+                    }
+
+                    lines.push(`Тайл (${tileX}, ${tileY})${roomLabel ? ` · <span class="text-info">${esc(roomLabel)}</span>` : ""}`);
+                    if (totRounds > 0) {
+                        const pctCls = estCalm >= 95 ? "text-success" : (estCalm >= 80 ? "text-warning" : "text-danger");
+                        lines.push(`Оценка тихой смены: <b class="${pctCls}">${estCalm}%</b>`);
+                    }
+                    lines.push(`В радиусе R=5: смертей <b>${fmtNum(dNear)}</b> · взрывов <b>${fmtNum(eNear)}</b> · ЭМИ <b>${fmtNum(mNear)}</b>`);
                 }
             } else {
-                lines.push(`Тайл (${tileX}, ${tileY}) — пусто`);
+                const pts = ctxInfo.pts || [];
+                let exactPt = null;
+                let nearSum = 0;
+                let bestPt = null;
+                let bestDist = 999;
+                for (const p of pts) {
+                    if (p.x === tileX && p.y === tileY) {
+                        exactPt = p;
+                    }
+                    const dx = Math.abs(p.x - tileX);
+                    const dy = Math.abs(p.y - tileY);
+                    if (dx <= 2 && dy <= 2) {
+                        nearSum += p.count;
+                        const d2 = dx + dy;
+                        if (d2 < bestDist || (d2 === bestDist && (!bestPt || p.count > bestPt.count))) {
+                            bestDist = d2;
+                            bestPt = p;
+                        }
+                    }
+                }
+
+                const targetPt = exactPt || bestPt;
+                if (targetPt) {
+                    const header = exactPt
+                        ? `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`
+                        : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`;
+                    lines.push(header);
+                    if (nearSum > targetPt.count) {
+                        lines.push(`В зоне 5×5 рядом: <b>${fmtNum(nearSum)}</b>`);
+                    }
+                    if (targetPt.top_role) {
+                        lines.push(`Роль: <span class="text-info">${esc(targetPt.top_role)}</span>`);
+                    }
+                    if (targetPt.max_range > 0) {
+                        lines.push(`Макс. радиус: <b>${targetPt.max_range}</b> тайл.`);
+                    }
+                    if (targetPt.last_killer) {
+                        lines.push(`Убийца: <span class="text-danger">${esc(targetPt.last_killer)}</span>`);
+                    }
+                    if (targetPt.round_id > 0) {
+                        lines.push(`Раунд: <span class="text-warning">#${targetPt.round_id}</span>`);
+                    }
+                    if (targetPt.last_phrase) {
+                        lines.push(`<span class="fst-italic text-muted">«${esc(targetPt.last_phrase)}»</span>`);
+                    }
+                } else {
+                    lines.push(`Тайл (${tileX}, ${tileY}) — пусто`);
+                }
             }
 
             const relLeft = e.clientX - rect.left;

@@ -689,6 +689,70 @@ var stationAreaRuMap = map[string]string{
 	"Syndicate Base":                  "База Синдиката",
 	"Derelict":                        "Заброшенная станция",
 	"Abandoned Satellite":             "Заброшенный спутник",
+	"Psych Room":                      "Кабинет психиатра",
+	"Cafeteria":                       "Кафетерий",
+	"Forensic's Office":               "Кабинет криминалиста",
+	"Blueshield Office":               "Офис Синего Щита",
+	"Barbershop":                      "Парикмахерская",
+	"Mail Office":                     "Почтовое отделение",
+	"Quartermaster's Office":          "Офис Квартирмейстера",
+	"Detective's Office":              "Офис Детектива",
+	"Chief Medical Officer's office":  "Кабинет Главврача",
+	"Research Director's Office":      "Кабинет Директора Науки",
+	"Chief Engineer's office":         "Офис Главного Инженера",
+	"Head of Security's Office":       "Кабинет ГСБ",
+	"Internal Affairs":                "Офис АВД",
+	"Chapel Office":                   "Кабинет капеллана",
+	"Holodeck":                        "Голодек",
+	"Coworking":                       "Коворкинг",
+	"Theatre":                         "Театр",
+	"Mech Bay":                        "Ангар мехов",
+	"Play Room":                       "Игровая комната",
+	"Fitness Room":                    "Спортзал",
+	"Gym":                             "Тренажёрный зал",
+	"Garden":                          "Сад",
+	"Genetics Lab":                    "Генетика",
+	"Robotics Lab":                    "Робототехника",
+	"Xenobiology Lab":                 "Ксенобиология",
+	"Telescience Lab":                 "Теленаука",
+	"Science Breaktime Room":          "Комната отдыха РнД",
+	"Medbay Breaktime Room":           "Комната отдыха Медбея",
+	"Medbay Reception":                "Регистратура Медбея",
+	"Medbay Storage":                  "Склад Медбея",
+	"Security Office":                 "Офис СБ",
+	"Security lobby":                  "Холл СБ",
+	"Captain's Office":                "Каюта Капитана",
+	"Heads of Staff Meeting Room":     "Зал совещаний",
+	"Vault":                           "Хранилище (Vault)",
+	"Primary Tool Storage":            "Склад инструментов",
+	"Auxiliary Tool Storage":          "Вспом. склад инструментов",
+	"Locker Room":                     "Раздевалка",
+	"Cargo Lobby":                     "Холл Карго",
+	"Engine Room":                     "Двигательный отсек",
+	"Engineering Break Room":          "Комната отдыха инженеров",
+	"Engineering Monitoring Room":     "Мониторинг инженерии",
+	"Toxins Mixing Room":              "Токсины",
+	"Toxins Storage":                  "Склад токсинов",
+	"Cloning Lab":                     "Клонирование",
+	"Server Room":                     "Серверная",
+	"Warden":                          "Кабинет Смотрителя",
+	"Prison Wing":                     "Тюремный блок",
+	"Cold Room":                       "Морозилка",
+	"Gateway":                         "Врата",
+	"Drone Fabrication":               "Сборка дронов",
+	"Recycleroffice":                  "Офис утилизатора",
+	"Brainstorm Center":               "Брейнсторм-центр",
+	"Research and Development":        "РнД",
+	"Dormitory Toilets":               "Туалет дормов",
+	"Patient's Rooms":                 "Палаты Медбея",
+	"Firing Range":                    "Тир",
+	"Interrogation":                   "Допросная",
+	"Arrival Shuttle Hallway":         "Коридор прибытия",
+	"Emergency Shuttle Station":       "Станция эвак-шаттла",
+	"Operation Observation Room":      "Смотровая операционной",
+	"Altar":                           "Алтарь церкви",
+	"Mining office":                   "Офис шахтёров",
+	"Bridge Primary Hallway":          "Коридор Мостика",
 }
 
 // TranslateAreaName maps SS13 erro_death.pod area names to Russian display names.
@@ -701,4 +765,92 @@ func TranslateAreaName(pod string) string {
 		return ru
 	}
 	return clean
+}
+
+// NormalizeStationRoomKey canonicalizes variant room names (e.g. Holodeck presets, Dorm rooms, Patient rooms).
+func NormalizeStationRoomKey(pod string) string {
+	clean := CleanText(pod)
+	if clean == "" {
+		return ""
+	}
+	low := strings.ToLower(clean)
+	switch {
+	case strings.HasPrefix(low, "holodeck"):
+		return "Holodeck"
+	case low == "first dorm room" || low == "second dorm room" || low == "third dorm room":
+		return "Dormitories"
+	case low == "patient room one" || low == "patient room two":
+		return "Patient's Rooms"
+	default:
+		return clean
+	}
+}
+
+var nonHabitableRoomExact = map[string]struct{}{
+	"deathmatch arena":              {},
+	"space":                         {},
+	"snow field":                    {},
+	"mine":                          {},
+	"mining outpost":                {},
+	"derelict":                      {},
+	"north-east of station":         {},
+	"toxins test site":              {},
+	"crematorium":                   {},
+	"incinerator":                   {},
+	"singularity area":              {},
+	"execution":                     {},
+	"solitary confinement":          {},
+	"waste disposal":                {},
+	"warehouse":                     {},
+	"technical storage":             {},
+	"north technical storage":       {},
+	"construction area":             {},
+	"assembly line":                 {},
+	"emergency bar":                 {},
+	"chapel mass driver":            {},
+	"ai chamber":                    {},
+	"ai upload chamber":             {},
+	"secure storage":                {},
+	"prison toilet":                 {},
+	"cmf altering room":             {},
+	"engineering equipment storage": {},
+	"toxins launch roon":            {},
+	"toxins launch room":            {},
+	"miscellaneous research":        {},
+	"emergency storage":             {},
+	"port emergency storage":        {},
+	"starboard emergency storage":   {},
+}
+
+// IsHabitableStationRoom reports whether an erro_death area is a recognizable crew-habitable station compartment
+// suitable for the "Safest Compartments" leaderboard.
+func IsHabitableStationRoom(pod string) bool {
+	norm := NormalizeStationRoomKey(pod)
+	if norm == "" {
+		return false
+	}
+	low := strings.ToLower(norm)
+	if _, bad := nonHabitableRoomExact[low]; bad {
+		return false
+	}
+	badSubstrings := []string{
+		"maintenance",
+		"solar",
+		"shuttle",
+		"satellite",
+		"telecoms",
+		"syndicate",
+		"abandoned",
+		"escape pod",
+		"emergency storage",
+	}
+	for _, sub := range badSubstrings {
+		if strings.Contains(low, sub) {
+			return false
+		}
+	}
+	if strings.HasPrefix(low, "nss ") {
+		return false
+	}
+	return true
 }

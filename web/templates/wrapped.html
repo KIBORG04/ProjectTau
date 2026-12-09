@@ -307,6 +307,9 @@
                         <button type="button" class="btn btn-outline-info" id="btn-hm-emps">
                             <i class="fa-solid fa-bolt me-1"></i> ЭМИ (<span id="hm-emp-cnt">0</span>)
                         </button>
+                        <button type="button" class="btn btn-outline-success" id="btn-hm-safety">
+                            <i class="fa-solid fa-shield-halved me-1"></i> Безопасность
+                        </button>
                     </div>
                 </div>
                 <div class="d-flex flex-wrap gap-2 align-items-center">
@@ -354,10 +357,62 @@
                 <div class="col-lg-4">
                     <div class="hm-sidebar">
                         <div class="hm-kpi-grid" id="srv-hm-kpis"></div>
-                        <div class="hm-sidebar-title">
+                        <div class="hm-sidebar-title" id="srv-hm-sidebar-title">
                             <i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги сектора
                         </div>
                         <div class="hm-hotspots-list" id="srv-hm-hotspots"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- CentCom Survival Briefing (Safest Compartments, Specialist Bunkers & Shift Danger Timer) -->
+        <div id="srv-survival-briefing" class="safety-briefing-panel mt-3 d-none">
+            <div class="safety-recipe-banner">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="safety-recipe-text" id="srv-safety-recipe"></div>
+                    <button type="button" class="btn btn-sm btn-success fw-semibold text-nowrap" id="btn-jump-safety-layer">
+                        <i class="fa-solid fa-shield-halved me-1"></i>Бункеры на радаре
+                    </button>
+                </div>
+            </div>
+
+            <div class="row g-3 mt-1">
+                <div class="col-lg-4">
+                    <div class="medbay-card h-100">
+                        <h6 class="text-info mb-1">
+                            <i class="fa-solid fa-shield-heart me-1"></i>Самые безопасные отсеки
+                        </h6>
+                        <div class="small text-muted mb-2" id="srv-safety-rooms-sub">
+                            Вероятность смены без смертей, взрывов и ЭМИ · клик — показать на карте
+                        </div>
+                        <div id="srv-safety-rooms" class="safety-rooms-list"></div>
+                        <div id="srv-safety-contrast" class="small text-muted mt-2 pt-2 border-top border-secondary d-none"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="nt-card h-100">
+                        <h6 class="text-info mb-2">
+                            <i class="fa-solid fa-person-shelter me-1"></i>Спец-бункеры и мирные роли
+                        </h6>
+                        <div id="srv-safety-specialists" class="safety-spec-list mb-2"></div>
+                        <hr class="my-2">
+                        <div class="small text-muted mb-1">
+                            <i class="fa-solid fa-user-shield me-1"></i>Самые безопасные профессии года:
+                        </div>
+                        <div id="srv-safety-jobs" class="small"></div>
+                    </div>
+                </div>
+                <div class="col-lg-4">
+                    <div class="gold-card h-100">
+                        <h6 class="text-warning mb-2">
+                            <i class="fa-solid fa-stopwatch me-1"></i>Таймер опасности смены
+                        </h6>
+                        <div id="srv-safety-timeline-kpis" class="row g-2 mb-2 text-center"></div>
+                        <div class="small text-muted mb-1" id="srv-safety-timeline-sub">
+                            Распределение смертей и взрывов по минутам смены:
+                        </div>
+                        <div id="srv-safety-timeline-bars" class="safety-timeline-bars"></div>
                     </div>
                 </div>
             </div>
