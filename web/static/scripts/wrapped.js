@@ -1,0 +1,3804 @@
+(function () {
+    "use strict";
+
+    const MONTHS_RU = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+    const PALETTE = ["#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#a78bfa", "#f97316", "#22d3ee", "#e879f9"];
+
+    const state = {
+        year: 2026,
+        newestYear: 2026,
+        mode: "server", // "server" | "player"
+        ckey: "",
+        chars: [],
+        discoveredChars: [],
+        serverData: null,
+        playerData: null,
+        heatmapMapKey: "box",
+        heatmapMode: "deaths",        // "deaths" | "explosions" | "emps"
+        heatmapSubFilter: "all",      // "all" | "antags" | "sec" | "heavy"
+        heatmapStyle: "heat",         // "heat" | "tiles"
+        heatmapShowPins: true,
+        heatmapActiveHotspot: -1,
+        playerHeatmapMapKey: "",
+        charts: {},
+        nanomapCache: {},
+        srvPhraseOffset: 0,
+        srvAwardsFilter: "all",
+        srvAwardsQuery: "",
+        plrPhraseOffset: 0,
+        recalcTimer: null,
+    };
+
+    const STATION_CROP_BOUNDS = {
+        box: { x: 44, y: 176, size: 780 },
+        gamma: { x: 56, y: 74, size: 896 },
+        falcon: { x: 185, y: 215, size: 750 },
+        prometheus: { x: 145, y: 155, size: 700 },
+    };
+
+    const srvCam = createHeatmapCam("srv");
+    const plrCam = createHeatmapCam("plr");
+
+    const rootEl = document.getElementById("wrapped-app");
+    if (!rootEl) return;
+
+    function esc(str) {
+        if (str === null || str === undefined) return "";
+        return String(str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    function fmtNum(n) {
+        return Number(n || 0).toLocaleString("ru-RU");
+    }
+
+    function pluralRu(n, one, few, many) {
+        const abs = Math.abs(Math.trunc(Number(n) || 0));
+        const mod100 = abs % 100;
+        const mod10 = abs % 10;
+        let form = many;
+        if (mod10 === 1 && mod100 !== 11) {
+            form = one;
+        } else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+            form = few;
+        }
+        return `${fmtNum(n)} ${form}`;
+    }
+
+    function formatTotalDaysFromHours(hours) {
+        const h = Number(hours || 0);
+        if (h >= 24) {
+            return pluralRu(Math.round(h / 24), "день", "дня", "дней");
+        }
+        return `${fmtNum(h)} ч.`;
+    }
+
+    function postJSON(url, payload) {
+        return $.ajax({
+            url: url,
+            method: "POST",
+            contentType: "application/json; charset=utf-8",
+            dataType: "json",
+            data: JSON.stringify(payload || {}),
+        });
+    }
+
+    function destroyChart(id) {
+        if (state.charts[id]) {
+            state.charts[id].destroy();
+            delete state.charts[id];
+        }
+        const existing = Chart.getChart(id);
+        if (existing) existing.destroy();
+    }
+
+    function makeChart(id, config) {
+        destroyChart(id);
+        const canvas = document.getElementById(id);
+        if (!canvas) return null;
+        state.charts[id] = new Chart(canvas.getContext("2d"), config);
+        return state.charts[id];
+    }
+
+    function loadNanomap(url, cb) {
+        const target = url || "/web/static/images/nanomap_exodus_1.png";
+        const cached = state.nanomapCache[target];
+        if (cached && cached.complete && cached.naturalWidth > 0) {
+            cb(cached);
+            return;
+        }
+        const img = new Image();
+        img.onload = function () {
+            state.nanomapCache[target] = img;
+            cb(img);
+        };
+        img.onerror = function () {
+            if (target !== "/web/static/images/nanomap_exodus_1.png") {
+                loadNanomap("/web/static/images/nanomap_exodus_1.png", cb);
+            }
+        };
+        img.src = target;
+    }
+
+    function setLoading(loading, errMsg) {
+        $("#wrapped-status").toggleClass("d-none", !loading);
+        if (errMsg) {
+            $("#wrapped-error").text(errMsg).removeClass("d-none");
+        } else {
+            $("#wrapped-error").addClass("d-none");
+        }
+    }
+
+    function syncActionButtons(hasContent) {
+        $("#btn-copy-poster-top, #btn-jump-poster, #poster-section")
+            .toggleClass("d-none", !hasContent);
+    }
+
+    function syncModeButtons() {
+        const isServer = state.mode === "server";
+        $("#btn-mode-server").toggleClass("active", isServer);
+        $("#btn-mode-player").toggleClass("active-syndie", !isServer);
+        $("#player-search-panel").toggleClass("d-none", isServer);
+        $("#dossier-cover-stamp").text(isServer ? "УТВЕРЖДЕНО ЦК" : "ЛИЧНОЕ ДЕЛО");
+        if (isServer) {
+            $("#player-dashboard").addClass("d-none");
+        } else {
+            $("#server-dashboard").addClass("d-none");
+        }
+    }
+
+    async function init() {
+        const initYear = parseInt(rootEl.dataset.initialYear || "2026", 10) || 2026;
+        state.year = initYear;
+        state.ckey = "";
+        state.chars = [];
+
+        if (window.location.search || window.location.hash) {
+            window.history.replaceState({}, "", "/wrapped");
+        }
+
+        let pendingCkey = "";
+        try {
+            pendingCkey = (sessionStorage.getItem("wrapped_pending_ckey") || "").trim();
+            if (pendingCkey) {
+                sessionStorage.removeItem("wrapped_pending_ckey");
+            }
+        } catch (e) { /* ignore storage errors */ }
+
+        if (pendingCkey) {
+            state.ckey = pendingCkey;
+            state.mode = "player";
+        }
+
+        bindEvents();
+        await loadYears();
+        syncModeButtons();
+
+        if (state.mode === "player" && state.ckey) {
+            $("#player-search-input").val(state.ckey);
+            await runPlayerLookup(state.ckey, []);
+        } else {
+            await loadServerWrapped(state.year);
+        }
+    }
+
+    async function loadYears() {
+        try {
+            const years = await $.getJSON("/api/wrapped/years");
+            if (!Array.isArray(years) || years.length === 0) return;
+            state.newestYear = years[0].year;
+            if (!years.some(y => y.year === state.year)) {
+                state.year = years[0].year;
+            }
+            let html = "";
+            for (const y of years) {
+                const active = y.year === state.year ? "active" : "";
+                html += `<button type="button" class="btn btn-sm wrapped-year-pill ${active}" data-year="${y.year}" title="${y.rounds} раундов">${y.year}</button>`;
+            }
+            $("#year-selector").html(html);
+            $("#header-year-badge").text(state.year);
+            $("#cta-year-span").text(state.year);
+        } catch (e) {
+            console.error("Failed to load years:", e);
+        }
+    }
+
+    function bindEvents() {
+        $(document).on("click", ".wrapped-year-pill", async function () {
+            const yr = parseInt($(this).data("year"), 10);
+            if (!yr || yr === state.year) return;
+            state.year = yr;
+            state.srvPhraseOffset = 0;
+            state.srvAwardsFilter = "all";
+            state.srvAwardsQuery = "";
+            $("#srv-awards-search").val("");
+            state.plrPhraseOffset = 0;
+            $(".wrapped-year-pill").removeClass("active");
+            $(this).addClass("active");
+            $("#header-year-badge").text(yr);
+            $("#cta-year-span").text(yr);
+            if (state.mode === "server") {
+                await loadServerWrapped(yr);
+            } else if (state.ckey) {
+                await runPlayerLookup(state.ckey, []);
+            } else if (state.chars.length > 0) {
+                await loadPlayerWrapped("", state.chars);
+            }
+        });
+
+        $("#btn-mode-server").on("click", async function () {
+            state.mode = "server";
+            syncModeButtons();
+            if (state.serverData && state.serverData.year === state.year) {
+                setLoading(false);
+                $("#server-dashboard").removeClass("d-none");
+                syncActionButtons(true);
+                drawPoster();
+            } else {
+                await loadServerWrapped(state.year);
+            }
+        });
+
+        $("#btn-mode-player").on("click", function () {
+            state.mode = "player";
+            syncModeButtons();
+            if (state.playerData && state.playerData.year === state.year) {
+                setLoading(false);
+                $("#player-dashboard").removeClass("d-none");
+                syncActionButtons(true);
+                drawPoster();
+            } else {
+                syncActionButtons(false);
+            }
+        });
+
+        // Unified Omnibox (top bar + server CTA bar)
+        setupOmnibox("#player-search-input", "#omnibox-dropdown", function (type, value) {
+            $("#player-search-input").val(value);
+            if (type === "ckey") {
+                runPlayerLookup(value, []);
+            } else {
+                openCharacterDossier([value]);
+            }
+        });
+
+        setupOmnibox("#cta-player-input", "#cta-omnibox-dropdown", function (type, value) {
+            state.mode = "player";
+            syncModeButtons();
+            $("#player-search-input").val(value);
+            if (type === "ckey") {
+                runPlayerLookup(value, []);
+            } else {
+                openCharacterDossier([value]);
+            }
+        });
+
+        $("#btn-load-player").on("click", () => {
+            $("#omnibox-dropdown").addClass("d-none");
+            triggerSmartSearch($("#player-search-input").val().trim());
+        });
+
+        $("#player-search-input").on("keypress", function (e) {
+            if (e.which === 13) {
+                e.preventDefault();
+                $("#omnibox-dropdown").addClass("d-none");
+                triggerSmartSearch($(this).val().trim());
+            }
+        });
+
+        $("#btn-cta-open-player").on("click", () => {
+            const val = $("#cta-player-input").val().trim();
+            if (!val) {
+                $("#btn-mode-player").click();
+                $("#player-search-input").focus();
+                return;
+            }
+            $("#cta-omnibox-dropdown").addClass("d-none");
+            state.mode = "player";
+            syncModeButtons();
+            $("#player-search-input").val(val);
+            triggerSmartSearch(val);
+        });
+
+        $("#cta-player-input").on("keypress", function (e) {
+            if (e.which === 13) {
+                e.preventDefault();
+                $("#btn-cta-open-player").click();
+            }
+        });
+
+        // Auto-recalc character chips with debounce
+        $(document).on("click", ".char-chip", function () {
+            const idx = parseInt($(this).data("idx"), 10);
+            if (isNaN(idx) || !state.discoveredChars[idx]) return;
+            const ch = state.discoveredChars[idx];
+            if (!state.ckey && ch.active && state.discoveredChars.filter(c => c.active).length <= 1) {
+                return;
+            }
+            ch.active = !ch.active;
+            renderCharChips();
+            scheduleCharsRecalc();
+        });
+
+        $("#btn-recalc-chars").on("click", async function () {
+            clearTimeout(state.recalcTimer);
+            await applySelectedChars();
+        });
+
+        // Clickable Hall of Fame / Buddies / Nemesis / Victims triggers
+        $(document).on("click", ".wrapped-char-trigger", async function () {
+            const name = $(this).data("char");
+            if (!name) return;
+            state.mode = "player";
+            syncModeButtons();
+            $("#player-search-input").val(name);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            await openCharacterDossier([name]);
+        });
+
+        $(document).on("click", ".wrapped-ckey-trigger", async function () {
+            const ckey = $(this).data("ckey");
+            if (!ckey) return;
+            state.mode = "player";
+            syncModeButtons();
+            $("#player-search-input").val(ckey);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            await runPlayerLookup(ckey, []);
+        });
+
+        $(document).on("click", ".announce-toggle-btn", function () {
+            const $card = $(this).closest(".quote-card");
+            const $preview = $card.find(".announce-preview");
+            const $full = $card.find(".announce-full");
+            const isExpanded = !$full.hasClass("d-none");
+            if (isExpanded) {
+                $full.addClass("d-none");
+                $preview.removeClass("d-none");
+                $(this).text("Показать полностью");
+            } else {
+                $preview.addClass("d-none");
+                $full.removeClass("d-none");
+                $(this).text("Свернуть");
+            }
+        });
+
+        // Heatmap map, layer, sub-filter & style switches
+        $(document).on("click", ".hm-map-pill", function () {
+            const key = $(this).data("map-key");
+            if (!key || key === state.heatmapMapKey) return;
+            state.heatmapMapKey = key;
+            state.heatmapActiveHotspot = -1;
+            srvCam.setMap(key, true);
+            if (state.serverData) {
+                renderServerHeatmap(state.serverData.heatmap);
+                renderServerSurvivalBriefing(state.serverData);
+            }
+        });
+
+        $("#btn-hm-deaths").on("click", () => setHeatmapLayer("deaths"));
+        $("#btn-hm-explosions").on("click", () => setHeatmapLayer("explosions"));
+        $("#btn-hm-emps").on("click", () => setHeatmapLayer("emps"));
+        $("#btn-hm-safety").on("click", () => setHeatmapLayer("safety"));
+
+        $("#btn-jump-safety-layer").on("click", () => {
+            if (!state.serverData) return;
+            const layer = getActiveHeatmapLayer(state.serverData.heatmap);
+            const zones = layer?.safety?.safe_zones || [];
+            setHeatmapLayer("safety");
+            if (zones.length > 0) {
+                state.heatmapActiveHotspot = 0;
+                srvCam.zoomToTile(zones[0].x, zones[0].y, 240);
+                renderServerHeatmap(state.serverData.heatmap);
+            }
+            const consoleEl = document.querySelector(".heatmap-console");
+            if (consoleEl) consoleEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+
+        $(document).on("click", ".safety-locate-btn", function () {
+            const x = parseInt($(this).data("x"), 10);
+            const y = parseInt($(this).data("y"), 10);
+            const sf = $(this).data("subfilter") || "all";
+            if (!x || !y || !state.serverData) return;
+            state.heatmapMode = "safety";
+            state.heatmapSubFilter = sf;
+            state.heatmapActiveHotspot = -1;
+            syncHeatmapLayerButtons("safety");
+            srvCam.zoomToTile(x, y, 220);
+            renderServerHeatmap(state.serverData.heatmap);
+            const consoleEl = document.querySelector(".heatmap-console");
+            if (consoleEl) consoleEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+
+        $(document).on("click", ".hm-subfilter-btn", function () {
+            const sf = $(this).data("subfilter");
+            if (!sf || sf === state.heatmapSubFilter) return;
+            state.heatmapSubFilter = sf;
+            state.heatmapActiveHotspot = -1;
+            if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+        });
+
+        $("#btn-hm-style-heat").on("click", () => setHeatmapStyle("heat"));
+        $("#btn-hm-style-tiles").on("click", () => setHeatmapStyle("tiles"));
+        $("#btn-hm-pins").on("click", function () {
+            state.heatmapShowPins = !state.heatmapShowPins;
+            $(this).toggleClass("active", state.heatmapShowPins);
+            if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+        });
+
+        $(document).on("click", ".hm-hotspot-card", function () {
+            const idx = parseInt($(this).data("hotspot-idx"), 10);
+            if (isNaN(idx) || !state.serverData) return;
+            const ctxData = getServerHeatmapViewData(state.serverData.heatmap);
+            const h = ctxData.hotspots[idx];
+            if (!h) return;
+            state.heatmapActiveHotspot = idx;
+            srvCam.zoomToTile(h.x, h.y, 240);
+            renderServerHeatmap(state.serverData.heatmap);
+        });
+
+        $(document).on("click", ".plr-hm-map-pill", function () {
+            const key = $(this).data("map-key");
+            if (!key || key === state.playerHeatmapMapKey) return;
+            state.playerHeatmapMapKey = key;
+            plrCam.setMap(key, true);
+            if (state.playerData) {
+                const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                $("#plr-deathmap-title").text(pm.title || "Box Station");
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+            }
+        });
+
+        $(document).on("click", ".hm-personal-spot-btn", function () {
+            const x = parseInt($(this).data("x"), 10);
+            const y = parseInt($(this).data("y"), 10);
+            if (!x || !y || !state.playerData) return;
+            plrCam.zoomToTile(x, y, 220);
+            const pm = getActivePlayerDeathMap(state.playerData.deaths);
+            renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+        });
+
+        bindHeatmapCameraControls("srv", srvCam, () => {
+            if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+        });
+        bindHeatmapCameraControls("plr", plrCam, () => {
+            if (state.playerData) {
+                const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+            }
+        });
+
+        bindHeatmapCanvasInteraction("#srv-heatmap-canvas", "#srv-hm-wrap", "#srv-hm-tooltip", srvCam, () => {
+            if (!state.serverData) return { pts: [], unit: "смертей", redraw: null };
+            const view = getServerHeatmapViewData(state.serverData.heatmap);
+            return {
+                pts: view.pts,
+                unit: view.unit,
+                mode: view.mode,
+                layer: view.layer,
+                redraw: () => drawServerHeatmapFrame(view),
+            };
+        });
+
+        bindHeatmapCanvasInteraction("#plr-deathmap-canvas", "#plr-hm-wrap", "#plr-hm-tooltip", plrCam, () => {
+            if (!state.playerData) return { pts: [], unit: "смертей", redraw: null };
+            const pm = getActivePlayerDeathMap(state.playerData.deaths);
+            return {
+                pts: pm.points || [],
+                unit: "смертей",
+                isPersonal: true,
+                redraw: () => drawPlayerDeathMapFrame(pm.points || [], pm.image_url, pm.title, pm.map_key),
+            };
+        });
+
+        // Shuffle quotes & filter/search awards
+        $("#btn-shuffle-srv-phrases").on("click", () => {
+            if (!state.serverData) return;
+            const list = state.serverData.hall_of_fame.last_phrases || [];
+            if (list.length <= 8) return;
+            state.srvPhraseOffset = (state.srvPhraseOffset + 8) % list.length;
+            renderServerQuotes();
+        });
+
+        $(document).on("click", ".srv-awards-tab", function () {
+            const flt = $(this).data("filter") || "all";
+            if (flt === state.srvAwardsFilter) return;
+            state.srvAwardsFilter = flt;
+            renderServerMedalsAchievements();
+        });
+
+        $("#srv-awards-search").on("input", function () {
+            state.srvAwardsQuery = $(this).val().trim();
+            renderServerMedalsAchievements();
+        });
+
+        $("#btn-shuffle-plr-phrases").on("click", () => {
+            if (!state.playerData) return;
+            const list = state.playerData.deaths.last_phrases || [];
+            if (list.length <= 4) return;
+            state.plrPhraseOffset = (state.plrPhraseOffset + 4) % list.length;
+            renderPlayerLastPhrases();
+        });
+
+        // Poster download & clipboard copy
+        $("#btn-download-poster").on("click", downloadPosterPNG);
+        $("#btn-copy-poster-img").on("click", () => copyPosterToClipboard("#btn-copy-poster-img"));
+        $("#btn-copy-poster-top").on("click", () => copyPosterToClipboard("#btn-copy-poster-top"));
+
+        $(document).on("click", function (e) {
+            if (!$(e.target).closest(".position-relative").length) {
+                $(".autocomplete-list").addClass("d-none");
+            }
+        });
+    }
+
+    function syncHeatmapLayerButtons(mode) {
+        $("#btn-hm-deaths").toggleClass("btn-danger active", mode === "deaths").toggleClass("btn-outline-danger", mode !== "deaths");
+        $("#btn-hm-explosions").toggleClass("btn-warning active", mode === "explosions").toggleClass("btn-outline-warning", mode !== "explosions");
+        $("#btn-hm-emps").toggleClass("btn-info active", mode === "emps").toggleClass("btn-outline-info", mode !== "emps");
+        $("#btn-hm-safety").toggleClass("btn-success active", mode === "safety").toggleClass("btn-outline-success", mode !== "safety");
+    }
+
+    function setHeatmapLayer(mode) {
+        state.heatmapMode = mode;
+        state.heatmapSubFilter = "all";
+        state.heatmapActiveHotspot = -1;
+        syncHeatmapLayerButtons(mode);
+        if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+    }
+
+    function setHeatmapStyle(style) {
+        state.heatmapStyle = style;
+        $("#btn-hm-style-heat").toggleClass("active", style === "heat");
+        $("#btn-hm-style-tiles").toggleClass("active", style === "tiles");
+        if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
+    }
+
+    function setupOmnibox(inputSel, dropSel, onPick) {
+        let timer = null;
+        $(inputSel).on("input", function () {
+            const q = $(this).val().trim();
+            clearTimeout(timer);
+            if (q.length < 2) {
+                $(dropSel).addClass("d-none").empty();
+                return;
+            }
+            timer = setTimeout(async () => {
+                try {
+                    const res = await postJSON("/api/wrapped/omnibox", { year: state.year, q });
+                    const ckeys = res.ckeys || [];
+                    const chars = res.characters || [];
+                    if (ckeys.length === 0 && chars.length === 0) {
+                        $(dropSel).addClass("d-none").empty();
+                        return;
+                    }
+                    let html = "";
+                    if (ckeys.length > 0) {
+                        html += `<div class="omnibox-section-title"><i class="fa-solid fa-key me-1"></i>Игроки (ckey)</div>`;
+                        for (const c of ckeys) {
+                            const meta = [];
+                            if (c.antag_rounds > 0) meta.push(`${c.antag_rounds} антаг`);
+                            if (c.mmr > 0) meta.push(`MMR ${c.mmr}`);
+                            html += `<div class="autocomplete-item" data-pick-type="ckey" data-pick-val="${esc(c.ckey)}">
+                                <span><i class="fa-solid fa-user-secret text-danger me-1"></i><b>${esc(c.ckey)}</b></span>
+                                <span class="badge bg-danger bg-opacity-75">${esc(meta.join(" · ") || "ckey")}</span>
+                            </div>`;
+                        }
+                    }
+                    if (chars.length > 0) {
+                        html += `<div class="omnibox-section-title"><i class="fa-solid fa-id-badge me-1"></i>Персонажи экипажа</div>`;
+                        for (const it of chars) {
+                            html += `<div class="autocomplete-item" data-pick-type="char" data-pick-val="${esc(it.name)}">
+                                <span>${esc(it.name)} <small class="text-muted">(${esc(it.top_role)})</small></span>
+                                <span class="badge bg-primary">${it.shifts} смен</span>
+                            </div>`;
+                        }
+                    }
+                    $(dropSel).html(html).removeClass("d-none");
+                } catch (e) {
+                    $(dropSel).addClass("d-none");
+                }
+            }, 220);
+        });
+
+        $(dropSel).on("click", ".autocomplete-item", function () {
+            const type = $(this).data("pick-type");
+            const val = $(this).data("pick-val");
+            $(dropSel).addClass("d-none").empty();
+            onPick(type, val);
+        });
+    }
+
+    async function triggerSmartSearch(val) {
+        if (!val) return;
+        const looksLikeCharOnly = /[\s'"]/.test(val) || /[а-яА-ЯёЁ]/.test(val);
+        if (looksLikeCharOnly) {
+            try {
+                const chars = await postJSON("/api/wrapped/search_character", { year: state.year, q: val });
+                if (Array.isArray(chars) && chars.length > 0) {
+                    const exact = chars.find(c => c.name.toLowerCase() === val.toLowerCase());
+                    await openCharacterDossier([exact ? exact.name : chars[0].name]);
+                    return;
+                }
+            } catch (e) { /* fall through */ }
+            await openCharacterDossier([val]);
+            return;
+        }
+
+        // Single token: try ckey first, fall back to character name in year
+        setLoading(true);
+        try {
+            const disc = await postJSON("/api/wrapped/player/characters", { year: state.year, ckey: val });
+            if (disc && disc.resolved_ckey) {
+                await applyDiscoveredCharacters(disc, []);
+                return;
+            }
+        } catch (e) { /* try character fallback */ }
+
+        try {
+            const chars = await postJSON("/api/wrapped/search_character", { year: state.year, q: val });
+            if (Array.isArray(chars) && chars.length > 0) {
+                const exact = chars.find(c => c.name.toLowerCase() === val.toLowerCase());
+                await openCharacterDossier([exact ? exact.name : chars[0].name]);
+                return;
+            }
+        } catch (e) { /* ignore */ }
+
+        setLoading(false, `Игрок (ckey) или персонаж «${val}» за ${state.year} год не найден.`);
+    }
+
+    async function openCharacterDossier(chars) {
+        state.ckey = "";
+        state.chars = chars;
+        state.discoveredChars = chars.map(name => ({ name, shifts: null, active: true, custom: true }));
+        renderCharChips();
+        $("#chars-bar-title").html(`Выбранный персонаж:`);
+        $("#player-chars-bar").removeClass("d-none");
+        await loadPlayerWrapped("", chars);
+    }
+
+    function scheduleCharsRecalc() {
+        clearTimeout(state.recalcTimer);
+        $("#chars-sync-status").text("Пересчёт...");
+        state.recalcTimer = setTimeout(() => {
+            applySelectedChars();
+        }, 450);
+    }
+
+    async function applySelectedChars() {
+        const chosen = state.discoveredChars.filter(c => c.active).map(c => c.name);
+        state.chars = chosen;
+        await loadPlayerWrapped(state.ckey, chosen);
+        $("#chars-sync-status").text("✓ Обновлено");
+        setTimeout(() => {
+            if ($("#chars-sync-status").text() === "✓ Обновлено") {
+                $("#chars-sync-status").text("");
+            }
+        }, 1800);
+    }
+
+    async function runPlayerLookup(rawCkey, presetChars) {
+        setLoading(true);
+        $("#player-dashboard").addClass("d-none");
+        try {
+            const disc = await postJSON("/api/wrapped/player/characters", { year: state.year, ckey: rawCkey });
+            await applyDiscoveredCharacters(disc, presetChars);
+        } catch (xhr) {
+            setLoading(false, xhr.responseJSON?.error || "Не удалось найти игрока с таким ckey.");
+        }
+    }
+
+    async function applyDiscoveredCharacters(disc, presetChars) {
+        state.ckey = disc.resolved_ckey || "";
+        $("#player-search-input").val(state.ckey);
+
+        const presetSet = new Set((presetChars || []).map(s => s.toLowerCase()));
+        const hasPreset = presetSet.size > 0;
+        state.discoveredChars = (disc.characters || []).map(ch => ({
+            name: ch.name,
+            shifts: ch.shifts_in_year,
+            totalShifts: ch.total_shifts,
+            active: hasPreset ? presetSet.has(ch.name.toLowerCase()) : ch.selected_by_default,
+        }));
+
+        for (const p of (presetChars || [])) {
+            if (!state.discoveredChars.some(c => c.name.toLowerCase() === p.toLowerCase())) {
+                state.discoveredChars.unshift({ name: p, shifts: null, active: true, custom: true });
+            }
+        }
+
+        state.chars = state.discoveredChars.filter(c => c.active).map(c => c.name);
+        renderCharChips();
+        $("#chars-bar-title").html(`Персонажи <b>${esc(state.ckey)}</b>:`);
+        $("#player-chars-bar").removeClass("d-none");
+        await loadPlayerWrapped(state.ckey, state.chars);
+    }
+
+    function renderCharChips() {
+        let html = "";
+        state.discoveredChars.forEach((ch, idx) => {
+            if (state.ckey && ch.shifts === 0) return;
+            const cls = ch.active ? "active" : "";
+            const badge = ch.shifts !== null && ch.shifts !== undefined
+                ? `<span class="chip-count">${ch.shifts} смен</span>`
+                : `<span class="chip-count">ручн.</span>`;
+            html += `<span class="char-chip ${cls}" data-idx="${idx}">${esc(ch.name)} ${badge}</span>`;
+        });
+        if (!html) {
+            html = `<span class="text-muted small">Связанных персонажей не найдено — вы можете открыть досье отдельно по имени персонажа в поиске выше.</span>`;
+        }
+        $("#player-chars-chips").html(html);
+    }
+
+    async function loadServerWrapped(year) {
+        setLoading(true);
+        $("#server-dashboard").addClass("d-none");
+        syncActionButtons(false);
+        try {
+            const data = await postJSON("/api/wrapped/server", { year });
+            state.serverData = data;
+            state.heatmapMapKey = (data.heatmap.maps && data.heatmap.maps[0]) ? data.heatmap.maps[0].map_key : "box";
+            state.heatmapActiveHotspot = -1;
+            srvCam.setMap(state.heatmapMapKey, true);
+            renderServerDashboard(data);
+            setLoading(false);
+            $("#server-dashboard").removeClass("d-none");
+            syncActionButtons(true);
+            drawPoster();
+        } catch (xhr) {
+            setLoading(false, xhr.responseJSON?.error || "Ошибка загрузки серверных итогов.");
+        }
+    }
+
+    async function loadPlayerWrapped(ckey, chars) {
+        setLoading(true);
+        $("#player-dashboard").addClass("d-none");
+        syncActionButtons(false);
+        try {
+            const data = await postJSON("/api/wrapped/player", {
+                year: state.year,
+                ckey: ckey || "",
+                chars: Array.isArray(chars) ? chars : [],
+            });
+            state.playerData = data;
+            state.plrPhraseOffset = 0;
+            state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
+            plrCam.setMap(state.playerHeatmapMapKey, true);
+            renderPlayerDashboard(data);
+            setLoading(false);
+            $("#player-dashboard").removeClass("d-none");
+            syncActionButtons(true);
+            drawPoster();
+        } catch (xhr) {
+            setLoading(false, xhr.responseJSON?.error || "Ошибка загрузки личного досье.");
+        }
+    }
+
+    // ==================== RENDER SERVER ====================
+    function setDeltaPill(sel, deltaPct, prevYear) {
+        const el = $(sel);
+        if (!prevYear) {
+            el.addClass("d-none");
+            return;
+        }
+        const sign = deltaPct > 0 ? "+" : "";
+        const cls = deltaPct > 2 ? "delta-up" : (deltaPct < -2 ? "delta-down" : "delta-flat");
+        el.attr("class", `delta-pill ${cls}`)
+            .text(`${sign}${deltaPct}% к ${prevYear}`)
+            .removeClass("d-none");
+    }
+
+    function renderServerDashboard(d) {
+        const ov = d.overview;
+        $("#srv-total-rounds").text(fmtNum(ov.total_rounds));
+        setDeltaPill("#srv-rounds-delta", ov.rounds_delta_pct, ov.has_prev_year ? ov.prev_year : 0);
+        $("#srv-total-hours")
+            .text(`Всего ${formatTotalDaysFromHours(ov.total_hours)} раундов · ср. ${ov.avg_duration_min} мин.`)
+            .attr("title", `Суммарная длительность всех раундов года: ${fmtNum(ov.total_hours)} ч.`);
+
+        $("#srv-total-crew").text(fmtNum(ov.total_crew_entries));
+        setDeltaPill("#srv-crew-delta", ov.avg_crew_delta_pct, ov.has_prev_year ? ov.prev_year : 0);
+        const peakLink = ov.peak_crew_round.round_id
+            ? `<a class="wrapped-link" href="/round/${ov.peak_crew_round.round_id}">#${ov.peak_crew_round.round_id}</a>`
+            : "";
+        $("#srv-peak-crew").html(`Ср. ${ov.avg_crew_per_round} чел./смену · Пик: ${ov.peak_crew} ${peakLink}`);
+
+        $("#srv-survival-rate").text(`${ov.survival_rate}%`);
+        $("#srv-escape-rate").text(`На шаттле эвакуировалось: ${ov.escape_rate}%`);
+
+        $("#srv-longest-val").text(ov.longest_round.label || "—");
+        const longLink = ov.longest_round.round_id
+            ? `<a class="wrapped-link" href="/round/${ov.longest_round.round_id}">#${ov.longest_round.round_id}</a>`
+            : "";
+        $("#srv-longest-sub").html(`${longLink} ${esc(ov.longest_round.sub_text)}`);
+
+        $("#srv-unique-entities").html(
+            `Уникальных персонажей: <b class="text-info">${fmtNum(ov.unique_characters)}</b> · ` +
+            `Сикеев на рольках: <b class="text-danger">${fmtNum(ov.unique_antag_ckeys)}</b>`
+        );
+
+        // Monthly chart
+        makeChart("chart-srv-monthly", {
+            type: "bar",
+            data: {
+                labels: d.monthly_activity.map(m => MONTHS_RU[m.month - 1]),
+                datasets: [
+                    {
+                        label: "Раундов",
+                        data: d.monthly_activity.map(m => m.rounds),
+                        backgroundColor: "rgba(19, 101, 150, 0.72)",
+                        borderColor: "#104f7b",
+                        borderWidth: 1,
+                        yAxisID: "y",
+                    },
+                    {
+                        label: "Средний экипаж",
+                        data: d.monthly_activity.map(m => m.avg_crew),
+                        type: "line",
+                        borderColor: "#903e4c",
+                        backgroundColor: "rgba(144, 62, 76, 0.16)",
+                        tension: 0.25,
+                        yAxisID: "y1",
+                    }
+                ]
+            },
+            options: paperDualAxisChartOptions("Раунды", "Ср. экипаж"),
+        });
+
+        // Hourly chart
+        makeChart("chart-srv-hourly", {
+            type: "bar",
+            data: {
+                labels: d.hourly_activity.map(h => `${String(h.hour).padStart(2, "0")}:00`),
+                datasets: [{
+                    label: "Ср. экипаж за смену",
+                    data: d.hourly_activity.map(h => h.avg_crew),
+                    backgroundColor: "rgba(67, 91, 66, 0.72)",
+                    borderColor: "#334732",
+                    borderWidth: 1,
+                }]
+            },
+            options: paperSingleChartOptions(),
+        });
+
+        // Servers (hide redundant 100% bar when only 1 server was active in the year)
+        const serversList = d.servers || [];
+        if (serversList.length <= 1) {
+            $("#srv-servers-block").addClass("d-none");
+            $("#srv-maps-card-title").text("Топ карт года");
+        } else {
+            $("#srv-servers-block").removeClass("d-none");
+            $("#srv-maps-card-title").text("Серверы и Карты");
+            let srvHtml = "";
+            const totalRounds = ov.total_rounds || 1;
+            for (const s of serversList) {
+                const pct = Math.round(s.count * 100 / totalRounds);
+                srvHtml += `<div class="mb-2">
+                    <div class="d-flex justify-content-between small"><span>${esc(s.name)}</span><span><b>${fmtNum(s.count)}</b> (${pct}%)</span></div>
+                    <div class="progress wrapped-progress"><div class="progress-bar bg-info" style="width:${pct}%"></div></div>
+                </div>`;
+            }
+            $("#srv-servers-list").html(srvHtml);
+        }
+
+        renderSimpleRankTable("#srv-maps-table", ["Карта", "Смен"], d.top_maps || []);
+        renderSimpleRankTable("#srv-modes-table", ["Режим", "Раундов"], d.top_modes || []);
+
+        // Chronicles (hide empty column and expand maps & modes to 2x6)
+        if (d.chronicles && d.chronicles.length > 0) {
+            $("#srv-col-chronicles").removeClass("d-none");
+            $("#srv-col-maps, #srv-col-modes").removeClass("col-md-6").addClass("col-md-4");
+            let chHtml = "";
+            for (const c of d.chronicles) {
+                chHtml += `<div class="small mb-1"><span class="badge bg-info text-dark me-1">${esc(c.date)}</span> ${esc(c.event)}</div>`;
+            }
+            $("#srv-chronicles-list").html(chHtml);
+        } else {
+            $("#srv-col-chronicles").addClass("d-none");
+            $("#srv-col-maps, #srv-col-modes").removeClass("col-md-4").addClass("col-md-6");
+            $("#srv-chronicles-list").empty();
+        }
+
+        // Chaos, Economy & Bureaucracy (12 cards)
+        const ce = d.chaos_and_economy;
+        const faxRate = ce.faxes_sent > 0 ? Math.round(ce.faxes_answered * 100 / ce.faxes_sent) : 0;
+        const avgClown = ov.total_rounds > 0 ? (ce.clown_abuse / ov.total_rounds).toFixed(1) : "0";
+        const avgMess = ov.total_rounds > 0 ? Math.round(ce.mess_uncleaned / ov.total_rounds) : 0;
+        const avgEmp = ov.total_rounds > 0 ? (ce.emps_count / ov.total_rounds).toFixed(1) : "0";
+
+        const chaosCards = [
+            { icon: "fa-radiation text-danger", val: fmtNum(ce.nuked_count), lbl: "Ядерных взрывов", sub: `Убито нюкеров: ${fmtNum(ce.ops_killed)}` },
+            { icon: "fa-eye text-danger", val: fmtNum(ce.narsie_count), lbl: "Призывов Нар-Си", sub: `Раундов культа: ${fmtNum(d.antag_meta?.cult?.rounds || 0)}` },
+            { icon: "fa-skull text-light", val: fmtNum(ce.total_deaths), lbl: "Всего смертей", sub: `Суицидов: ${fmtNum(ce.suicides_count)}` },
+            { icon: "fa-bomb text-warning", val: fmtNum(ce.explosions_count), lbl: "Взрывов", sub: `Мощных (≥3): ${fmtNum(ce.big_explosions_count)}` },
+            { icon: "fa-bolt text-info", val: fmtNum(ce.emps_count), lbl: "ЭМИ-взрывов", sub: `В ср. ${avgEmp} за смену` },
+            { icon: "fa-crown text-warning", val: `${ce.captainless_pct}%`, lbl: "Смен без Капитана", sub: `С Капитаном: ${fmtNum(ce.rounds_with_captain)} смен` },
+            { icon: "fa-fax text-info", val: fmtNum(ce.faxes_sent), lbl: "Факсов в Центком", sub: `Ответов ЦК: ${fmtNum(ce.faxes_answered)} (${faxRate}%) · Анонсов глав/ИИ: ${fmtNum(ce.station_announces)}` },
+            { icon: "fa-medal text-warning", val: fmtNum((ce.medals_awarded || 0) + (ce.achievements_got || 0)), lbl: "Наград экипажу", sub: `Медалей: ${fmtNum(ce.medals_awarded)} · Ачивок: ${fmtNum(ce.achievements_got)}` },
+            { icon: "fa-gem text-info", val: fmtNum(ce.ore_mined), lbl: "Добыто руды", sub: `Ящиков Карго: ${fmtNum(ce.stuff_shipped)} · Урожая: ${fmtNum(ce.stuff_harvested)}` },
+            { icon: "fa-utensils text-success", val: fmtNum(ce.food_eaten), lbl: "Съедено порций еды", sub: `Приготовлено блюд на кухне: ${fmtNum(ce.meals_cooked)}` },
+            { icon: "fa-masks-theater text-danger", val: fmtNum(ce.clown_abuse), lbl: "Ударов по клоуну", sub: `В ср. ${avgClown} за смену${ce.clown_abuse_max > 0 ? ` · макс. ${fmtNum(ce.clown_abuse_max)}` : ""}` },
+            { icon: "fa-broom text-warning", val: `~${fmtNum(avgMess)} / смену`, lbl: "Пятен грязи к финишу", sub: `Кровь, лужи, мусор · всего ${fmtNum(ce.mess_uncleaned)}` },
+        ];
+        let chaosHtml = "";
+        for (const c of chaosCards) {
+            const subLine = c.subHtml !== undefined ? c.subHtml : esc(c.sub || "");
+            chaosHtml += `<div class="col-6 col-md-4 col-lg-3">
+                <div class="nt-card kpi-slip py-2 px-3">
+                    <div class="small text-muted"><i class="fa-solid ${c.icon} me-1"></i>${esc(c.lbl)}</div>
+                    <div class="fs-4 wrapped-val-main mt-1">${esc(c.val)}</div>
+                    <div class="text-muted" style="font-size:0.75rem;">${subLine}</div>
+                </div>
+            </div>`;
+        }
+        $("#srv-chaos-grid").html(chaosHtml);
+
+        // Democracy, Ratings & Verdicts
+        renderServerDemocracy(d.democracy || {}, d.hall_of_fame || {});
+
+        // Heatmap & CentCom Survival Briefing
+        renderServerHeatmap(d.heatmap);
+        renderServerSurvivalBriefing(d);
+
+        // Blackbox Telemetry & EORG Arena
+        renderServerTelemetry(d.telemetry);
+
+        // Syndicate & Cult Meta
+        renderAntagTable("#srv-factions-table", "Фракция", d.antag_meta.team_factions || []);
+        renderAntagTable("#srv-solo-table", "Роль", d.antag_meta.solo_roles || []);
+        renderPurchaseTable("#srv-uplink-table", "Предмет", d.antag_meta.top_uplink_items || []);
+        renderStealTable("#srv-steal-table", d.antag_meta.top_steal_targets || []);
+        if (d.antag_meta.ian_meat_count > 0) {
+            $("#srv-ian-callout").html(
+                `<div class="p-2 rounded bg-dark bg-opacity-75 border border-danger border-opacity-50">` +
+                `<i class="fa-solid fa-dog text-warning me-1"></i>Корги Яна пустили на шашлык <b class="text-danger">${fmtNum(d.antag_meta.ian_meat_count)}</b> раз за год!</div>`
+            );
+        } else {
+            $("#srv-ian-callout").empty();
+        }
+
+        const renderMiniList = (sel, items) => {
+            if (!items || items.length === 0) {
+                $(sel).html('<span class="text-muted">Нет данных</span>');
+                return;
+            }
+            $(sel).html(items.map(i =>
+                `<div class="d-flex justify-content-between border-bottom border-danger border-opacity-25 py-1">
+                    <span>${esc(i.name)}</span>
+                    <span class="text-warning">${i.count} <small class="text-muted">(${i.winrate}%)</small></span>
+                </div>`
+            ).join(""));
+        };
+        renderMiniList("#srv-ling-list", d.antag_meta.top_ling_powers);
+        renderMiniList("#srv-wizard-list", d.antag_meta.top_wizard_spells);
+
+        const cult = d.antag_meta.cult;
+        const cultMetaParts = [
+            `Жертв: <b>${fmtNum(cult.sacrificed)}</b>`,
+            `Нар-Си: <b>${cult.narsie_summons}</b>`,
+        ];
+        if (cult.anomalies_destroyed > 0) {
+            cultMetaParts.push(`Аномалий культа: <b>${fmtNum(cult.anomalies_destroyed)}</b>`);
+        }
+        if (cult.banana_rituals > 0) {
+            cultMetaParts.push(`Банан. ритуалов: <b>${fmtNum(cult.banana_rituals)}</b>`);
+        }
+        let cultHtml = `
+            <div class="row g-2 mb-2 text-center">
+                <div class="col-4"><div class="p-1 bg-dark bg-opacity-50 rounded"><div class="fw-bold text-danger">${fmtNum(cult.rounds)}</div><div class="text-muted" style="font-size:0.75rem">культов</div></div></div>
+                <div class="col-4"><div class="p-1 bg-dark bg-opacity-50 rounded"><div class="fw-bold text-warning">${fmtNum(cult.converted)}</div><div class="text-muted" style="font-size:0.75rem">обращено</div></div></div>
+                <div class="col-4"><div class="p-1 bg-dark bg-opacity-50 rounded"><div class="fw-bold text-light">${fmtNum(cult.runes_drawn)}</div><div class="text-muted" style="font-size:0.75rem">рун</div></div></div>
+            </div>
+            <div class="mb-2">${cultMetaParts.join(" · ")}</div>
+            <div class="mb-1">${(cult.top_rites || []).map(r => `<span class="badge bg-danger bg-opacity-50 me-1 mb-1">${esc(r.name)}: ${r.count}</span>`).join("")}</div>
+            <div>${(cult.top_aspects || []).map(a => `<span class="badge bg-dark border border-danger me-1 mb-1">${esc(a.name)}: ${a.count}</span>`).join("")}</div>
+        `;
+        $("#srv-cult-summary").html(cultHtml);
+
+        // Hall of Fame (clickable names/ckeys)
+        const hof = d.hall_of_fame;
+        renderSimpleRankTable("#srv-hof-workaholics", ["Персонаж", "Смен"], hof.top_workaholics || [], "char");
+        renderSimpleRankTable("#srv-hof-victims", ["Персонаж", "Смертей"], hof.top_victims || [], "char");
+        renderSimpleRankTable("#srv-hof-killers", ["Убийца", "Жертв"], hof.top_killers || [], "char");
+        renderAntagTable("#srv-hof-best-antags", "Ckey", hof.best_winrate_ckeys || [], "ckey");
+
+        const rShift = hof.richest_shift || {};
+        const dShift = hof.most_damaged || {};
+        const bShift = ce.bloodiest_round || {};
+        const eShift = ce.biggest_explosion || {};
+        const recordItems = [
+            { title: "Самый богатый сотрудник", icon: "fa-sack-dollar text-success", cls: "text-success", rec: rShift },
+            { title: "Главная «губка для урона»", icon: "fa-kit-medical text-danger", cls: "text-danger", rec: dShift },
+            { title: "Кровавая баня года", icon: "fa-droplet text-danger", cls: "text-danger", rec: bShift },
+            { title: "Макс. взрыв года", icon: "fa-explosion text-warning", cls: "text-warning", rec: eShift },
+        ];
+        $("#srv-rich-dmg-records").html(
+            `<h6 class="text-warning mb-2"><i class="fa-solid fa-crown me-1"></i>Рекорды смены</h6>` +
+            recordItems.map((item, idx) => {
+                const rec = item.rec || {};
+                const mb = idx < recordItems.length - 1 ? "mb-2" : "";
+                return `<div class="${mb} wrapped-inset">
+                    <div class="small text-muted"><i class="fa-solid ${item.icon} me-1"></i>${esc(item.title)}</div>
+                    <div class="fs-5 fw-bold ${item.cls}">${esc(rec.label || "—")}
+                        ${rec.round_id ? `<a class="small wrapped-link ms-2" href="/round/${rec.round_id}">#${rec.round_id}</a>` : ""}
+                    </div>
+                    <div class="small">${esc(rec.sub_text || rec.date || "Нет данных")}</div>
+                </div>`;
+            }).join("")
+        );
+
+        // Combined Deadliest & Safest Jobs tables
+        renderJobRiskTable("#srv-hof-deadliest-jobs", hof.deadliest_jobs || [], false);
+        renderJobRiskTable("#srv-hof-safest-jobs", hof.safest_jobs || [], true);
+
+        // Species & Departments progress bars (replaces cramped small doughnuts)
+        renderProgressList("#srv-species-bars", hof.species || [], "bg-info");
+        renderProgressList("#srv-depts-bars", hof.departments || [], "bg-warning");
+
+        // Quotes & Medals/Achievements
+        renderServerQuotes();
+        renderServerMedalsAchievements();
+    }
+
+    function renderServerTelemetry(tel) {
+        if (!tel || !tel.available) {
+            $("#srv-telemetry-section").addClass("d-none");
+            return;
+        }
+        $("#srv-telemetry-section").removeClass("d-none");
+
+        // 1. Reliability & Alerts
+        const rel = tel.reliability || {};
+        const cult = tel.culture || {};
+        const ovTotalRounds = state.serverData?.overview?.total_rounds || 0;
+        const startsSubNote = rel.total_started > ovTotalRounds
+            ? `<div class="text-muted" style="font-size:0.65rem">вкл. краши и рестарты</div>`
+            : "";
+        $("#srv-tel-reliability").html(`
+            <div class="row g-2 mb-2 text-center">
+                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-success">${rel.uptime_pct || 0}%</div><div class="text-muted" style="font-size:0.72rem">Аптайм</div></div></div>
+                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-info">${fmtNum(rel.total_started)}</div><div class="text-muted" style="font-size:0.72rem">Стартов</div>${startsSubNote}</div></div>
+                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-danger">${fmtNum(rel.server_crashes)}</div><div class="text-muted" style="font-size:0.72rem">Крашей</div></div></div>
+            </div>
+            <div class="d-flex flex-wrap gap-1 mb-2">
+                <span class="badge bg-info text-dark">Штатных: ${fmtNum(rel.proper_completions)}</span>
+                <span class="badge bg-danger">Ядерка: ${fmtNum(rel.nuke_completions)}</span>
+                <span class="badge bg-warning text-dark">Рестарт-голосований: ${fmtNum(rel.restart_votes)}</span>
+                <span class="badge bg-secondary">Админ-ребутов: ${fmtNum(rel.admin_reboots)}</span>
+                ${rel.graceful_shutdowns > 0 ? `<span class="badge bg-dark">Штатных выкл.: ${fmtNum(rel.graceful_shutdowns)}</span>` : ""}
+            </div>
+            <div class="text-muted">
+                Среднее лобби: <b>${rel.avg_lobby_min || 0} мин.</b> · Финишный онлайн: <b>${rel.avg_end_clients || 0}</b>
+                ${rel.ghost_share_pct > 0 ? `(призраков: <b>${rel.ghost_share_pct}%</b>)` : ""}
+            </div>
+        `);
+
+        $("#srv-tel-alerts").html(`
+            <div class="d-flex flex-wrap gap-1 mb-2">
+                <span class="badge bg-info text-dark">Синий код: ${fmtNum(cult.blue_alerts)}</span>
+                <span class="badge bg-danger">Красный код: ${fmtNum(cult.red_alerts)}</span>
+                <span class="badge bg-warning text-dark">Вызовов ОБР: ${fmtNum(cult.ert_dispatches)}</span>
+                ${cult.legcuff_events > 0 ? `<span class="badge bg-dark">Бол и капканов: ${fmtNum(cult.legcuff_events)}</span>` : ""}
+            </div>
+        `);
+
+        const nw = cult.nuclear_wars || [];
+        if (nw.length > 0) {
+            $("#srv-tel-nukewars").html(
+                `<div class="wrapped-inset py-1 px-2">
+                    <div class="fw-semibold text-danger mb-1"><i class="fa-solid fa-radiation me-1"></i>Объявлений Ядерной войны: ${nw.length}</div>` +
+                    nw.slice(0, 5).map(e => {
+                        const who = e.ckey
+                            ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(e.ckey)}">${esc(e.label)}</span>`
+                            : esc(e.label);
+                        const rnd = e.round_id ? ` <a class="wrapped-link" href="/round/${e.round_id}">#${e.round_id}</a>` : "";
+                        return `<div class="text-muted" style="font-size:0.78rem;">• ${who}${rnd}</div>`;
+                    }).join("") +
+                `</div>`
+            );
+        } else {
+            $("#srv-tel-nukewars").empty();
+        }
+
+        // 2. Deadliest Station Rooms
+        renderProgressList("#srv-tel-deadliest-rooms", (tel.deadliest_rooms || []).slice(0, 10), "bg-danger");
+
+        // 3. Radio Pulse & PDA
+        const radio = tel.radio || {};
+        $("#srv-tel-radio-summary").html(`
+            <div class="d-flex flex-wrap gap-1 mb-2">
+                <span class="badge bg-info text-dark">Эфир: ${fmtNum(radio.total_radio_msgs)} сообщ.</span>
+                <span class="badge bg-warning text-dark">ПДА: ${fmtNum(radio.pda_messages)}</span>
+                ${radio.request_console_msgs > 0 ? `<span class="badge bg-dark">Консоли: ${fmtNum(radio.request_console_msgs)}</span>` : ""}
+            </div>
+        `);
+        renderProgressList("#srv-tel-radio-bars", (radio.channels || []).slice(0, 9), "bg-info");
+
+        // 4. Chemistry, Tea & Ramen
+        const chem = tel.chemicals || {};
+        const teaRamen = (chem.tea_units || 0) + (chem.ramen_units || 0);
+        if (teaRamen > 0) {
+            $("#srv-tel-chem-callout").html(
+                `<div class="wrapped-inset py-1 px-2">
+                    <i class="fa-solid fa-mug-hot text-warning me-1"></i>Чая (<b>${fmtNum(chem.tea_units)}u</b>) и рамена (<b>${fmtNum(chem.ramen_units)}u</b>) заварено <b>${fmtNum(teaRamen)}u</b> — против <b>${fmtNum(chem.bicaridine_units)}u</b> бикаридина!
+                </div>`
+            );
+        } else {
+            $("#srv-tel-chem-callout").empty();
+        }
+        renderProgressList("#srv-tel-chem-bars", (chem.top_chemicals || []).slice(0, 8), "bg-success", "u");
+
+        // 5. Lobby Demand vs Jobbans
+        const lobby = tel.lobby || {};
+        renderProgressList("#srv-tel-lobby-demand", (lobby.top_demand || []).slice(0, 7), "bg-info");
+        const banned = lobby.top_banned || [];
+        if (banned.length > 0) {
+            $("#srv-tel-lobby-banned").html(
+                banned.map(b => `<span class="badge bg-dark me-1 mb-1">${esc(b.name)}: <b>${fmtNum(b.count)}</b></span>`).join("")
+            );
+        } else {
+            $("#srv-tel-lobby-banned").html('<span class="text-muted">Нет данных</span>');
+        }
+
+        // 6. Robotics, Religions & Station Life
+        const rob = tel.robotics || {};
+        let robHtml = `<div class="mb-1">Каркасов боргов: <b>${fmtNum(rob.frames_built)}</b> · ИИ: <b>${fmtNum(rob.ais_created)}</b> · Мехов: <b>${fmtNum(rob.total_mechs)}</b></div>`;
+        if (rob.cyborg_modules && rob.cyborg_modules.length > 0) {
+            robHtml += `<div class="text-muted mb-1" style="font-size:0.75rem;">Модули киборгов:</div><div class="mb-2">` +
+                rob.cyborg_modules.slice(0, 6).map(m => `<span class="badge bg-dark me-1 mb-1">${esc(m.name)}: ${m.count}</span>`).join("") + `</div>`;
+        }
+        if (rob.mechs_built && rob.mechs_built.length > 0) {
+            robHtml += `<div class="text-muted mb-1" style="font-size:0.75rem;">Построенные мехи:</div><div>` +
+                rob.mechs_built.slice(0, 6).map(m => `<span class="badge bg-warning text-dark me-1 mb-1">${esc(m.name)}: ${m.count}</span>`).join("") + `</div>`;
+        }
+        $("#srv-tel-robotics").html(robHtml);
+
+        let cultHtml = "";
+        if (cult.top_religions && cult.top_religions.length > 0) {
+            cultHtml += `<div class="mb-1"><i class="fa-solid fa-book-bible text-warning me-1"></i><b>Религии:</b> ` +
+                cult.top_religions.slice(0, 4).map(r => `${esc(r.name)} (${r.count})`).join(", ") + `</div>`;
+        }
+        if (cult.top_deities && cult.top_deities.length > 0) {
+            cultHtml += `<div class="mb-2"><i class="fa-solid fa-sun text-warning me-1"></i><b>Божества:</b> ` +
+                cult.top_deities.slice(0, 4).map(r => `${esc(r.name)} (${r.count})`).join(", ") + `</div>`;
+        }
+        cultHtml += `<div class="d-flex flex-wrap gap-1">
+            <span class="badge bg-dark">Аркада: ${fmtNum(cult.arcade_wins_normal)} побед (+${fmtNum(cult.arcade_wins_emagged)} EMAG) / ${fmtNum(cult.arcade_losses_total)} сливов</span>
+            <span class="badge bg-dark">Ньюскастер: ${fmtNum(cult.newscaster_stories)} статей · ${fmtNum(cult.newspapers_printed)} газет</span>
+            ${cult.cargo_export_credits > 0 ? `<span class="badge bg-dark">Экспорт Карго: ${fmtNum(cult.cargo_export_items)} поз. (${fmtNum(cult.cargo_export_credits)}$)</span>` : ""}
+        </div>`;
+        $("#srv-tel-culture").html(cultHtml);
+
+        // 7. EORG Deathmatch Arena
+        const arena = tel.arena || {};
+        if (arena.total_deaths > 0) {
+            $("#srv-tel-arena-box").removeClass("d-none");
+            $("#srv-tel-arena-kpis").html(`
+                <div class="col-4"><div class="syndie-card text-center py-2"><div class="fs-4 fw-bold text-danger">${fmtNum(arena.total_deaths)}</div><div class="small text-muted">Смертей на арене</div></div></div>
+                <div class="col-4"><div class="syndie-card text-center py-2"><div class="fs-4 fw-bold text-warning">${fmtNum(arena.total_kills)}</div><div class="small text-muted">Подтверждённых фрагов</div></div></div>
+                <div class="col-4"><div class="syndie-card text-center py-2"><div class="fs-4 fw-bold text-info">${fmtNum(arena.unique_gladiators)}</div><div class="small text-muted">Гладиаторов (ckey)</div></div></div>
+            `);
+            renderSimpleRankTable("#srv-tel-arena-killers", ["Гладиатор", "Фрагов"], arena.top_killers || [], "ckey");
+            renderSimpleRankTable("#srv-tel-arena-victims", ["Боец", "Смертей"], arena.top_victims || [], "ckey");
+
+            const kdRows = arena.top_kd || [];
+            if (kdRows.length > 0) {
+                let kdHtml = `<thead><tr><th>#</th><th>Гладиатор</th><th class="text-end">K/D</th><th class="text-end">Фраги / Смерти</th></tr></thead><tbody>`;
+                kdRows.forEach((row, i) => {
+                    kdHtml += `<tr>
+                        <td class="text-muted">${i + 1}</td>
+                        <td><span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(row.ckey)}">${esc(row.ckey)}</span></td>
+                        <td class="text-end fw-bold text-warning">${row.kd.toFixed(2)}</td>
+                        <td class="text-end small text-muted">${row.kills} / ${row.deaths}</td>
+                    </tr>`;
+                });
+                kdHtml += `</tbody>`;
+                $("#srv-tel-arena-kd").html(kdHtml);
+            } else {
+                $("#srv-tel-arena-kd").html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
+            }
+        } else {
+            $("#srv-tel-arena-box").addClass("d-none");
+        }
+    }
+
+    function renderServerDemocracy(dem, hof) {
+        // Ratings
+        if (dem.ratings && dem.ratings.length > 0) {
+            let rHtml = "";
+            for (const r of dem.ratings) {
+                const pct = Math.min(100, Math.round((r.avg / 5) * 100));
+                rHtml += `<div class="mb-2">
+                    <div class="d-flex justify-content-between"><span>${esc(r.name)}</span><span class="text-warning fw-bold">${r.avg.toFixed(2)} / 5</span></div>
+                    <div class="rating-bar-track"><div class="rating-bar-fill" style="width:${pct}%"></div></div>
+                </div>`;
+            }
+            $("#srv-ratings-bars").html(rHtml);
+        } else {
+            $("#srv-ratings-bars").html('<div class="text-muted">Оценок за год нет</div>');
+        }
+
+        let mrHtml = "";
+        if (dem.best_rated_modes && dem.best_rated_modes.length > 0) {
+            mrHtml += `<div class="text-muted mb-1">Любимые режимы:</div><div class="mb-2">`;
+            mrHtml += dem.best_rated_modes.map(m => `<span class="badge bg-success bg-opacity-75 me-1 mb-1">${esc(m.mode)}: ${m.avg.toFixed(2)}</span>`).join("");
+            mrHtml += `</div>`;
+        }
+        if (dem.worst_rated_modes && dem.worst_rated_modes.length > 0) {
+            mrHtml += `<div class="text-muted mb-1">Самые «душные» режимы:</div><div>`;
+            mrHtml += dem.worst_rated_modes.map(m => `<span class="badge bg-danger bg-opacity-75 me-1 mb-1">${esc(m.mode)}: ${m.avg.toFixed(2)}</span>`).join("");
+            mrHtml += `</div>`;
+        }
+        $("#srv-mode-ratings").html(mrHtml);
+
+        $("#srv-top-rated-rounds").html((dem.top_rated_rounds || []).map(tr =>
+            `<div class="d-flex justify-content-between border-bottom border-secondary border-opacity-25 py-1">
+                <span><a class="wrapped-link" href="/round/${tr.round_id}">#${tr.round_id}</a> ${esc(tr.sub_text)}</span>
+                <span class="text-warning fw-bold">${esc(tr.label)}</span>
+            </div>`
+        ).join("") || '<span class="text-muted">Нет данных</span>');
+
+        // Transfer vote & mode votes & custom polls
+        const knownTransferTotal = (dem.transfer_end || 0) + (dem.transfer_continue || 0);
+        if (knownTransferTotal > 0) {
+            const endPct = Math.round((dem.transfer_end || 0) * 100 / knownTransferTotal);
+            const contPct = 100 - endPct;
+            $("#srv-transfer-bar").html(`
+                <div class="d-flex justify-content-between mb-1">
+                    <span>Конец смены: <b class="text-info">${fmtNum(dem.transfer_end)}</b> (${endPct}%)</span>
+                    <span>Играем дальше: <b class="text-warning">${fmtNum(dem.transfer_continue)}</b> (${contPct}%)</span>
+                </div>
+                <div class="progress wrapped-progress" style="height:12px;">
+                    <div class="progress-bar bg-info" style="width:${endPct}%"></div>
+                    <div class="progress-bar bg-warning" style="width:${contPct}%"></div>
+                </div>
+            `);
+        } else {
+            $("#srv-transfer-bar").html('<div class="text-muted">Нет голосований за трансфер</div>');
+        }
+
+        $("#srv-mode-votes").html((dem.mode_votes || []).map(v =>
+            `<span class="badge bg-dark border border-info me-1 mb-1">${esc(v.name)}: ${fmtNum(v.count)}</span>`
+        ).join("") || '<span class="text-muted small">Нет данных</span>');
+
+        $("#srv-custom-polls").html((dem.custom_polls || []).slice(0, 5).map(p =>
+            `<div class="quote-card py-1 px-2 mb-1">
+                <div class="fw-semibold">${esc(p.question)}</div>
+                <div class="text-muted" style="font-size:0.75rem;">Победило: <b class="text-warning">«${esc(p.winner)}»</b> (${p.total_voters} гол.) · <a class="wrapped-link" href="/round/${p.round_id}">#${p.round_id}</a></div>
+            </div>`
+        ).join("") || '<span class="text-muted">Кастомных опросов не было</span>');
+
+        // CentComm verdicts & Top Captains
+        renderProgressList("#srv-centcomm-verdicts", hof.centcomm_verdicts || [], "bg-warning");
+        renderSimpleRankTable("#srv-top-captains", ["Капитан", "Смен"], hof.top_captains || [], "char");
+    }
+
+    function renderServerQuotes() {
+        const list = state.serverData?.hall_of_fame?.last_phrases || [];
+        const pageSize = 8;
+        $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length <= pageSize);
+        if (list.length === 0) {
+            $("#srv-phrases-counter").text("");
+            $("#srv-last-phrases").html('<div class="text-muted small">Нет данных</div>');
+            return;
+        }
+        const slice = [];
+        const take = Math.min(pageSize, list.length);
+        const startIdx = state.srvPhraseOffset % list.length;
+        for (let i = 0; i < take; i++) {
+            slice.push(list[(startIdx + i) % list.length]);
+        }
+        const startNum = startIdx + 1;
+        const endNum = Math.min(startIdx + take, list.length);
+        $("#srv-phrases-counter").text(list.length > pageSize ? `${startNum}–${endNum} из ${list.length}` : `${list.length}`);
+        $("#srv-last-phrases").html(slice.map(q =>
+            `<div class="quote-card">
+                <div class="fst-italic">«${esc(q.text)}»</div>
+                <div class="small text-muted mt-1">— <b class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</b> (${esc(q.role)}),
+                    <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a> (${esc(q.date)})
+                </div>
+            </div>`
+        ).join(""));
+    }
+
+    function renderServerMedalsAchievements() {
+        const medals = state.serverData?.hall_of_fame?.medals || [];
+        const achs = state.serverData?.hall_of_fame?.achievements || [];
+        const totalAll = medals.length + achs.length;
+
+        $(`.srv-awards-tab[data-filter="all"]`).text(`Все (${totalAll})`);
+        $(`.srv-awards-tab[data-filter="medals"]`).text(`Медали (${medals.length})`);
+        $(`.srv-awards-tab[data-filter="achievements"]`).text(`Ачивки (${achs.length})`);
+        $(".srv-awards-tab").each(function () {
+            $(this).toggleClass("active", $(this).data("filter") === state.srvAwardsFilter);
+        });
+        $("#srv-awards-toolbar").toggleClass("d-none", totalAll === 0);
+
+        if (totalAll === 0) {
+            $("#srv-awards-count").text("");
+            $("#srv-medals-achievements").html('<div class="text-muted small">Нет данных</div>');
+            return;
+        }
+
+        let items = [];
+        if (state.srvAwardsFilter === "all" || state.srvAwardsFilter === "medals") {
+            for (const m of medals) {
+                items.push({ kind: "medal", data: m });
+            }
+        }
+        if (state.srvAwardsFilter === "all" || state.srvAwardsFilter === "achievements") {
+            for (const a of achs) {
+                items.push({ kind: "achievement", data: a });
+            }
+        }
+        if (state.srvAwardsFilter === "all") {
+            items.sort((a, b) => (b.data.round_id || 0) - (a.data.round_id || 0));
+        }
+
+        const totalInTab = items.length;
+        const q = (state.srvAwardsQuery || "").toLowerCase();
+        if (q) {
+            const qNoHash = q.replace(/^#/, "");
+            items = items.filter(({ data: it }) => {
+                const hay = [
+                    it.title,
+                    it.target_name,
+                    it.recipient,
+                    it.parent_name,
+                    it.reason,
+                    it.date,
+                    it.round_id ? String(it.round_id) : "",
+                ].join(" ").toLowerCase();
+                return hay.includes(q) || (qNoHash && hay.includes(qNoHash));
+            });
+        }
+
+        $("#srv-awards-count").text(
+            q ? `Найдено: ${items.length} из ${totalInTab}` : `Всего: ${totalInTab}`
+        );
+
+        if (items.length === 0) {
+            $("#srv-medals-achievements").html('<div class="text-muted small">По запросу ничего не найдено.</div>');
+            return;
+        }
+
+        let maHtml = "";
+        for (const { kind, data: it } of items) {
+            if (kind === "medal") {
+                const targetHtml = it.target_name
+                    ? `<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(it.target_name)}">${esc(it.target_name)}</span>`
+                    : (it.recipient
+                        ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(it.recipient)}">${esc(it.recipient)}</span>`
+                        : "—");
+                const reasonHtml = it.reason
+                    ? `<div class="small text-light opacity-75 mt-1">${esc(it.reason)}</div>`
+                    : "";
+                const rndMeta = it.round_id
+                    ? ` · <a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}`
+                    : (it.date ? ` · ${esc(it.date)}` : "");
+                maHtml += `<div class="quote-card" style="border-left-color:#fbd814;">
+                    <div><span class="badge bg-warning text-dark me-1">Медаль</span> <b>${esc(it.title || "Медаль")}</b> → ${targetHtml}</div>
+                    ${reasonHtml}
+                    <div class="small text-muted">От: ${esc(it.parent_name || "ЦК")}${rndMeta}</div>
+                </div>`;
+            } else {
+                const recHtml = it.recipient
+                    ? `(<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(it.recipient)}">${esc(it.recipient)}</span>)`
+                    : (it.target_name ? `(<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(it.target_name)}">${esc(it.target_name)}</span>)` : "");
+                const reasonHtml = it.reason
+                    ? `<div class="small text-light opacity-75 mt-1">${esc(it.reason)}</div>`
+                    : "";
+                const rndHtml = it.round_id
+                    ? `<div class="small text-muted"><a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}</div>`
+                    : "";
+                maHtml += `<div class="quote-card" style="border-left-color:#38bdf8;">
+                    <div><span class="badge bg-info text-dark me-1">Ачивка</span> <b>${esc(it.title || "Ачивка")}</b> ${recHtml}</div>
+                    ${reasonHtml}
+                    ${rndHtml}
+                </div>`;
+            }
+        }
+        $("#srv-medals-achievements").html(maHtml);
+    }
+
+    // ==================== TACTICAL HEATMAP ENGINE & CAMERA ====================
+    function buildPaletteLUT(stops) {
+        const lut = new Uint8ClampedArray(256 * 4);
+        for (let i = 0; i < 256; i++) {
+            const t = i / 255;
+            let s0 = stops[0];
+            let s1 = stops[stops.length - 1];
+            for (let k = 0; k < stops.length - 1; k++) {
+                if (t >= stops[k][0] && t <= stops[k + 1][0]) {
+                    s0 = stops[k];
+                    s1 = stops[k + 1];
+                    break;
+                }
+            }
+            const span = Math.max(1e-6, s1[0] - s0[0]);
+            const u = (t - s0[0]) / span;
+            const o = i * 4;
+            lut[o] = Math.round(s0[1] + (s1[1] - s0[1]) * u);
+            lut[o + 1] = Math.round(s0[2] + (s1[2] - s0[2]) * u);
+            lut[o + 2] = Math.round(s0[3] + (s1[3] - s0[3]) * u);
+            lut[o + 3] = Math.round(s0[4] + (s1[4] - s0[4]) * u);
+        }
+        return lut;
+    }
+
+    const HEATMAP_LUTS = {
+        deaths: buildPaletteLUT([
+            [0.00, 0, 0, 0, 0],
+            [0.08, 42, 11, 56, 78],
+            [0.24, 122, 18, 50, 148],
+            [0.48, 204, 34, 36, 200],
+            [0.72, 246, 102, 24, 224],
+            [0.89, 253, 194, 48, 240],
+            [1.00, 255, 252, 218, 250],
+        ]),
+        explosions: buildPaletteLUT([
+            [0.00, 0, 0, 0, 0],
+            [0.10, 64, 18, 10, 82],
+            [0.30, 156, 34, 14, 162],
+            [0.56, 232, 84, 16, 206],
+            [0.82, 252, 174, 28, 236],
+            [1.00, 255, 254, 230, 250],
+        ]),
+        emps: buildPaletteLUT([
+            [0.00, 0, 0, 0, 0],
+            [0.10, 10, 34, 86, 82],
+            [0.30, 18, 86, 184, 162],
+            [0.58, 28, 154, 242, 208],
+            [0.84, 64, 228, 255, 236],
+            [1.00, 242, 255, 255, 250],
+        ]),
+    };
+
+    function buildGaussianKernel(radius, sigma) {
+        const size = radius * 2 + 1;
+        const weights = new Float32Array(size * size);
+        const denom = 2 * sigma * sigma;
+        for (let dy = -radius; dy <= radius; dy++) {
+            for (let dx = -radius; dx <= radius; dx++) {
+                const d2 = dx * dx + dy * dy;
+                if (d2 <= radius * radius) {
+                    weights[(dy + radius) * size + (dx + radius)] = Math.exp(-d2 / denom);
+                }
+            }
+        }
+        return { radius, size, weights };
+    }
+
+    const GAUSS_DENSE = buildGaussianKernel(9, 3.8);
+    const GAUSS_SPARSE = buildGaussianKernel(11, 4.4);
+    const heatmapOverlayCache = new WeakMap();
+    const stationHullMaskCache = {};
+    const safetyOverlayCache = new WeakMap();
+
+    function getStationHullMask(img, mapKey) {
+        if (!img || !mapKey) return null;
+        if (stationHullMaskCache[mapKey]) return stationHullMaskCache[mapKey];
+        try {
+            const off = document.createElement("canvas");
+            off.width = 1024;
+            off.height = 1024;
+            const octx = off.getContext("2d");
+            octx.drawImage(img, 0, 0, 1024, 1024);
+            const data = octx.getImageData(0, 0, 1024, 1024).data;
+            const bgR = data[0], bgG = data[1], bgB = data[2];
+
+            const raw = new Uint8Array(256 * 256);
+            for (let tx = 1; tx <= 255; tx++) {
+                const pxBase = tx * 4 - 5;
+                for (let ty = 1; ty <= 255; ty++) {
+                    const pyBase = 1025 - ty * 4;
+                    let nonBg = 0;
+                    for (let dx = 0; dx < 4; dx++) {
+                        const px = Math.max(0, Math.min(1023, pxBase + dx));
+                        for (let dy = 0; dy < 4; dy++) {
+                            const py = Math.max(0, Math.min(1023, pyBase + dy));
+                            const idx = (py * 1024 + px) * 4;
+                            const diff = Math.abs(data[idx] - bgR) + Math.abs(data[idx + 1] - bgG) + Math.abs(data[idx + 2] - bgB);
+                            if (diff > 12) nonBg++;
+                        }
+                    }
+                    if (nonBg >= 8) raw[(tx << 8) | ty] = 1;
+                }
+            }
+
+            // 4-connected BFS to retain only the largest connected component (main station hull)
+            const visited = new Uint8Array(256 * 256);
+            const queue = new Int32Array(256 * 256);
+            let bestComp = [];
+            for (let tx = 1; tx <= 255; tx++) {
+                for (let ty = 1; ty <= 255; ty++) {
+                    const start = (tx << 8) | ty;
+                    if (!raw[start] || visited[start]) continue;
+                    visited[start] = 1;
+                    let head = 0, tail = 0;
+                    queue[tail++] = start;
+                    const comp = [];
+                    while (head < tail) {
+                        const cur = queue[head++];
+                        comp.push(cur);
+                        const cx = cur >> 8, cy = cur & 0xff;
+                        if (cx > 1) { const n = ((cx - 1) << 8) | cy; if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                        if (cx < 255) { const n = ((cx + 1) << 8) | cy; if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                        if (cy > 1) { const n = (cx << 8) | (cy - 1); if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                        if (cy < 255) { const n = (cx << 8) | (cy + 1); if (raw[n] && !visited[n]) { visited[n] = 1; queue[tail++] = n; } }
+                    }
+                    if (comp.length > bestComp.length) bestComp = comp;
+                }
+            }
+
+            const mainHull = new Uint8Array(256 * 256);
+            for (let i = 0; i < bestComp.length; i++) mainHull[bestComp[i]] = 1;
+            stationHullMaskCache[mapKey] = mainHull;
+            return mainHull;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function getOrBuildSafetyOverlay(img, layer, subFilter, style) {
+        if (!img || !layer) return null;
+        const hull = getStationHullMask(img, layer.map_key);
+        if (!hull) return null;
+
+        let byKey = safetyOverlayCache.get(layer);
+        const cacheKey = `${subFilter}:${style}`;
+        if (byKey && byKey[cacheKey]) return byKey[cacheKey];
+        if (!byKey) {
+            byKey = {};
+            safetyOverlayCache.set(layer, byKey);
+        }
+
+        const tileHazard = new Float32Array(256 * 256);
+        const addPoints = (pts, weight, rad) => {
+            if (!pts || pts.length === 0) return;
+            const rSq = rad * rad;
+            const sigma2 = 2 * (rad * 0.48) * (rad * 0.48);
+            for (let i = 0; i < pts.length; i++) {
+                const p = pts[i];
+                if (p.x < 1 || p.x > 255 || p.y < 1 || p.y > 255 || p.count <= 0) continue;
+                const val = Math.log2(1 + p.count) * weight;
+                const x0 = Math.max(1, p.x - rad), x1 = Math.min(255, p.x + rad);
+                const y0 = Math.max(1, p.y - rad), y1 = Math.min(255, p.y + rad);
+                for (let tx = x0; tx <= x1; tx++) {
+                    const dx = tx - p.x;
+                    for (let ty = y0; ty <= y1; ty++) {
+                        const dy = ty - p.y;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 <= rSq) {
+                            tileHazard[(tx << 8) | ty] += val * Math.exp(-d2 / sigma2);
+                        }
+                    }
+                }
+            }
+        };
+
+        if (subFilter === "deaths") {
+            addPoints(layer.death_points, 1.0, 6);
+        } else if (subFilter === "hazards") {
+            addPoints(layer.explosion_points, 1.35, 7);
+            addPoints(layer.emp_points, 0.9, 6);
+        } else {
+            addPoints(layer.death_points, 1.0, 6);
+            addPoints(layer.explosion_points, 1.3, 7);
+            addPoints(layer.emp_points, 0.75, 6);
+        }
+
+        // Compute adaptive reference scale across non-zero hull tiles
+        const nonZero = [];
+        for (let k = 0; k < 65536; k++) {
+            if (hull[k] && tileHazard[k] > 0.05) nonZero.push(tileHazard[k]);
+        }
+        nonZero.sort((a, b) => a - b);
+        const refHazard = nonZero.length > 0
+            ? Math.max(2.2, nonZero[Math.min(nonZero.length - 1, Math.floor(nonZero.length * 0.78))])
+            : 3.0;
+
+        const off = document.createElement("canvas");
+        off.width = 1024;
+        off.height = 1024;
+        const octx = off.getContext("2d");
+
+        for (let tx = 1; tx <= 255; tx++) {
+            const rx = tx * 4 - 5;
+            for (let ty = 1; ty <= 255; ty++) {
+                const k = (tx << 8) | ty;
+                if (!hull[k]) continue;
+                const h = tileHazard[k];
+                const safety = Math.exp(-h / refHazard);
+                let fill = null;
+                if (safety >= 0.88) {
+                    const alpha = style === "tiles" ? 0.44 : 0.40;
+                    fill = `rgba(52, 211, 153, ${alpha})`;
+                } else if (safety >= 0.65) {
+                    const u = (safety - 0.65) / 0.23;
+                    const alpha = (0.14 + u * 0.22).toFixed(3);
+                    fill = `rgba(16, 185, 129, ${alpha})`;
+                } else if (safety <= 0.30) {
+                    const u = (0.30 - safety) / 0.30;
+                    const alpha = (0.16 + u * 0.34).toFixed(3);
+                    fill = `rgba(220, 38, 38, ${alpha})`;
+                }
+                if (fill) {
+                    octx.fillStyle = fill;
+                    octx.fillRect(rx, 1025 - ty * 4, 4, 4);
+                }
+            }
+        }
+
+        const res = { canvas: off };
+        byKey[cacheKey] = res;
+        return res;
+    }
+
+    function createHeatmapCam(prefix) {
+        return {
+            prefix,
+            frameMode: "station",
+            mapKey: "box",
+            viewX: 44,
+            viewY: 176,
+            viewSize: 780,
+            baseSize: 780,
+            hoverTile: null,
+            dragging: false,
+            dragMoved: false,
+            getBaseCrop(mapKey) {
+                return STATION_CROP_BOUNDS[mapKey] || { x: 0, y: 0, size: 1024 };
+            },
+            clamp() {
+                this.viewSize = Math.max(128, Math.min(1024, this.viewSize));
+                this.viewX = Math.max(0, Math.min(1024 - this.viewSize, this.viewX));
+                this.viewY = Math.max(0, Math.min(1024 - this.viewSize, this.viewY));
+            },
+            setMap(mapKey, resetView) {
+                this.mapKey = mapKey || "box";
+                const crop = this.getBaseCrop(this.mapKey);
+                this.baseSize = this.frameMode === "full" ? 1024 : crop.size;
+                if (resetView) {
+                    if (this.frameMode === "full") {
+                        this.viewX = 0;
+                        this.viewY = 0;
+                        this.viewSize = 1024;
+                    } else {
+                        this.viewX = crop.x;
+                        this.viewY = crop.y;
+                        this.viewSize = crop.size;
+                    }
+                    this.hoverTile = null;
+                    this.syncUI();
+                }
+            },
+            setFrameMode(mode) {
+                this.frameMode = mode;
+                this.setMap(this.mapKey, true);
+            },
+            zoomToTile(tileX, tileY, targetSize) {
+                const cx = tileX * 4 - 3;
+                const cy = 1027 - tileY * 4;
+                this.viewSize = Math.max(128, Math.min(1024, targetSize || 240));
+                this.viewX = cx - this.viewSize / 2;
+                this.viewY = cy - this.viewSize / 2;
+                this.clamp();
+                this.syncUI();
+            },
+            zoomAt(normX, normY, factor) {
+                const nextSize = Math.max(128, Math.min(1024, this.viewSize * factor));
+                const anchorX = this.viewX + normX * this.viewSize;
+                const anchorY = this.viewY + normY * this.viewSize;
+                this.viewSize = nextSize;
+                this.viewX = anchorX - normX * nextSize;
+                this.viewY = anchorY - normY * nextSize;
+                this.clamp();
+                this.syncUI();
+            },
+            panBy(dxNorm, dyNorm) {
+                this.viewX -= dxNorm * this.viewSize;
+                this.viewY -= dyNorm * this.viewSize;
+                this.clamp();
+                this.syncUI();
+            },
+            syncUI() {
+                const zoom = this.baseSize / Math.max(1, this.viewSize);
+                $(`#${this.prefix}-hm-zoom-label`).text(`${zoom.toFixed(1)}×`);
+                $(`#btn-${this.prefix}-hm-focus`).toggleClass("active", this.frameMode === "station");
+                $(`#btn-${this.prefix}-hm-full`).toggleClass("active", this.frameMode === "full");
+            },
+        };
+    }
+
+    function bindHeatmapCameraControls(prefix, cam, onRedraw) {
+        $(`#btn-${prefix}-hm-zoom-in`).on("click", () => {
+            cam.zoomAt(0.5, 0.5, 0.72);
+            onRedraw();
+        });
+        $(`#btn-${prefix}-hm-zoom-out`).on("click", () => {
+            cam.zoomAt(0.5, 0.5, 1.38);
+            onRedraw();
+        });
+        $(`#btn-${prefix}-hm-focus`).on("click", () => {
+            if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            cam.setFrameMode("station");
+            onRedraw();
+        });
+        $(`#btn-${prefix}-hm-full`).on("click", () => {
+            if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            cam.setFrameMode("full");
+            onRedraw();
+        });
+    }
+
+    function getOrBuildHeatmapOverlay(pts, mode, style) {
+        if (!pts || pts.length === 0) return null;
+        let byStyle = heatmapOverlayCache.get(pts);
+        const cacheKey = `${mode}:${style}`;
+        if (byStyle && byStyle[cacheKey]) {
+            return byStyle[cacheKey];
+        }
+        if (!byStyle) {
+            byStyle = {};
+            heatmapOverlayCache.set(pts, byStyle);
+        }
+
+        const off = document.createElement("canvas");
+        off.width = 1024;
+        off.height = 1024;
+        const octx = off.getContext("2d");
+        const lut = HEATMAP_LUTS[mode] || HEATMAP_LUTS.deaths;
+
+        if (style === "tiles") {
+            const sorted = pts.slice().sort((a, b) => a.count - b.count);
+            const p985 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.985))].count;
+            const refCnt = Math.max(p985, 4);
+            const logRef = Math.log2(1 + refCnt);
+            const logMax = Math.log2(1 + sorted[sorted.length - 1].count);
+
+            for (const p of sorted) {
+                const v = Math.log2(1 + p.count);
+                let t;
+                if (v <= logRef) {
+                    t = Math.pow(v / logRef, 0.82) * 0.86;
+                } else {
+                    const span = Math.max(logRef * 0.7, logMax - logRef);
+                    t = 0.86 + 0.14 * (1 - Math.exp(-((v - logRef) / span) * 2.4));
+                }
+                const idx = Math.max(1, Math.min(255, Math.round(t * 255))) * 4;
+                octx.fillStyle = `rgba(${lut[idx]}, ${lut[idx + 1]}, ${lut[idx + 2]}, ${(lut[idx + 3] / 255).toFixed(3)})`;
+                octx.fillRect(p.x * 4 - 5, 1025 - p.y * 4, 4, 4);
+            }
+            const res = { canvas: off };
+            byStyle[cacheKey] = res;
+            return res;
+        }
+
+        const density = new Float32Array(1024 * 1024);
+        const kernel = pts.length <= 50 ? GAUSS_SPARSE : GAUSS_DENSE;
+        const R = kernel.radius;
+        const kSize = kernel.size;
+        const kWeights = kernel.weights;
+
+        for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            if (p.x < 1 || p.x > 255 || p.y < 1 || p.y > 255 || p.count <= 0) continue;
+            const cx = p.x * 4 - 3;
+            const cy = 1027 - p.y * 4;
+            const w = Math.log2(1 + p.count);
+
+            const x0 = Math.max(0, cx - R);
+            const x1 = Math.min(1023, cx + R);
+            const y0 = Math.max(0, cy - R);
+            const y1 = Math.min(1023, cy + R);
+            for (let py = y0; py <= y1; py++) {
+                const kRow = (py - cy + R) * kSize;
+                const dRow = py * 1024;
+                for (let px = x0; px <= x1; px++) {
+                    const kw = kWeights[kRow + (px - cx + R)];
+                    if (kw > 0) {
+                        density[dRow + px] += w * kw;
+                    }
+                }
+            }
+
+            // Crisp tile core boost so exact corridors and doorways stay legible
+            const tx0 = Math.max(0, p.x * 4 - 5);
+            const ty0 = Math.max(0, 1025 - p.y * 4);
+            const tx1 = Math.min(1023, tx0 + 3);
+            const ty1 = Math.min(1023, ty0 + 3);
+            const coreBoost = 0.38 * w;
+            for (let py = ty0; py <= ty1; py++) {
+                const dRow = py * 1024;
+                for (let px = tx0; px <= tx1; px++) {
+                    density[dRow + px] += coreBoost;
+                }
+            }
+        }
+
+        const samples = [];
+        let maxVal = 0;
+        for (let py = 0; py < 1024; py += 2) {
+            const row = py * 1024;
+            for (let px = 0; px < 1024; px += 2) {
+                const v = density[row + px];
+                if (v > 0.02) {
+                    samples.push(v);
+                    if (v > maxVal) maxVal = v;
+                }
+            }
+        }
+        // Ensure true maxVal is accurate across odd pixels too
+        for (let i = 0; i < density.length; i++) {
+            if (density[i] > maxVal) maxVal = density[i];
+        }
+
+        if (samples.length > 0 && maxVal > 0) {
+            samples.sort((a, b) => a - b);
+            const pHigh = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.988))];
+            const minClusterRef = pts.length > 80 ? 3.2 : 2.5;
+            const ref = Math.max(pHigh, minClusterRef);
+            const shoulderSpan = Math.max(ref * 0.8, maxVal - ref);
+
+            const imgData = octx.createImageData(1024, 1024);
+            const pix = imgData.data;
+            for (let i = 0; i < density.length; i++) {
+                const v = density[i];
+                if (v <= 0.025) continue;
+                let t;
+                if (v <= ref) {
+                    t = Math.pow(v / ref, 0.82) * 0.86;
+                } else {
+                    t = 0.86 + 0.14 * (1 - Math.exp(-((v - ref) / shoulderSpan) * 2.4));
+                }
+                const lutIdx = Math.max(1, Math.min(255, Math.round(t * 255))) * 4;
+                const pIdx = i * 4;
+                pix[pIdx] = lut[lutIdx];
+                pix[pIdx + 1] = lut[lutIdx + 1];
+                pix[pIdx + 2] = lut[lutIdx + 2];
+                pix[pIdx + 3] = lut[lutIdx + 3];
+            }
+            octx.putImageData(imgData, 0, 0);
+        }
+
+        const res = { canvas: off };
+        byStyle[cacheKey] = res;
+        return res;
+    }
+
+    function computeClientHotspots(pts, total) {
+        if (!pts || pts.length === 0 || total <= 0) return [];
+        const grid = new Map();
+        const ptMap = new Map();
+        for (const p of pts) {
+            const k = (p.x << 8) | p.y;
+            grid.set(k, (grid.get(k) || 0) + p.count);
+            ptMap.set(k, p);
+        }
+        const cands = [];
+        for (const [k, p] of ptMap.entries()) {
+            const cx = k >> 8;
+            const cy = k & 0xff;
+            let sum = 0;
+            for (let dx = -6; dx <= 6; dx++) {
+                for (let dy = -6; dy <= 6; dy++) {
+                    if (dx * dx + dy * dy > 36) continue;
+                    const nx = cx + dx;
+                    const ny = cy + dy;
+                    if (nx >= 1 && nx <= 255 && ny >= 1 && ny <= 255) {
+                        sum += grid.get((nx << 8) | ny) || 0;
+                    }
+                }
+            }
+            cands.push({ x: cx, y: cy, zoneSum: sum, peak: p.count });
+        }
+        cands.sort((a, b) => (b.zoneSum - a.zoneSum) || (b.peak - a.peak));
+
+        const chosen = [];
+        for (const c of cands) {
+            if (chosen.length >= 5) break;
+            let px = c.x, py = c.y, bestPeak = grid.get((px << 8) | py) || 0;
+            for (let dx = -4; dx <= 4; dx++) {
+                for (let dy = -4; dy <= 4; dy++) {
+                    if (dx * dx + dy * dy > 16) continue;
+                    const nx = c.x + dx, ny = c.y + dy;
+                    if (nx < 1 || nx > 255 || ny < 1 || ny > 255) continue;
+                    const v = grid.get((nx << 8) | ny) || 0;
+                    if (v > bestPeak) {
+                        bestPeak = v;
+                        px = nx;
+                        py = ny;
+                    }
+                }
+            }
+            if (chosen.some(prev => (px - prev.x) ** 2 + (py - prev.y) ** 2 < 256)) continue;
+            let zoneCount = 0;
+            for (let dx = -6; dx <= 6; dx++) {
+                for (let dy = -6; dy <= 6; dy++) {
+                    if (dx * dx + dy * dy > 36) continue;
+                    const nx = px + dx, ny = py + dy;
+                    if (nx < 1 || nx > 255 || ny < 1 || ny > 255) continue;
+                    zoneCount += grid.get((nx << 8) | ny) || 0;
+                }
+            }
+            chosen.push({
+                rank: chosen.length + 1,
+                x: px,
+                y: py,
+                zone_count: zoneCount,
+                peak_count: bestPeak,
+                share_pct: Math.round((zoneCount * 1000) / total) / 10,
+                top_role: (ptMap.get((px << 8) | py) || {}).top_role || "",
+            });
+        }
+        return chosen;
+    }
+
+    function drawTacticalGrid(ctx, cam) {
+        const scale = 1024 / cam.viewSize;
+        ctx.save();
+        ctx.strokeStyle = "rgba(119, 205, 255, 0.10)";
+        ctx.lineWidth = 1;
+        ctx.fillStyle = "rgba(147, 197, 253, 0.45)";
+        ctx.font = "600 13px Consolas, monospace";
+        const step = cam.viewSize <= 360 ? 10 : 25;
+        for (let t = step; t <= 250; t += step) {
+            const mx = t * 4 - 3;
+            const sx = (mx - cam.viewX) * scale;
+            if (sx >= 0 && sx <= 1024) {
+                ctx.beginPath();
+                ctx.moveTo(sx, 0);
+                ctx.lineTo(sx, 1024);
+                ctx.stroke();
+                ctx.textAlign = "center";
+                ctx.fillText(String(t), sx, 16);
+            }
+            const my = 1027 - t * 4;
+            const sy = (my - cam.viewY) * scale;
+            if (sy >= 0 && sy <= 1024) {
+                ctx.beginPath();
+                ctx.moveTo(0, sy);
+                ctx.lineTo(1024, sy);
+                ctx.stroke();
+                ctx.textAlign = "left";
+                ctx.fillText(String(t), 6, sy - 4);
+            }
+        }
+        ctx.restore();
+    }
+
+    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx) {
+        if (!hotspots || hotspots.length === 0) return;
+        const scale = 1024 / cam.viewSize;
+        const accent = mode === "safety" ? "#34d399" : (mode === "explosions" ? "#fbbf24" : (mode === "emps" ? "#38bdf8" : "#f87171"));
+        ctx.save();
+        hotspots.forEach((h, idx) => {
+            const mx = h.x * 4 - 3;
+            const my = 1027 - h.y * 4;
+            const sx = (mx - cam.viewX) * scale;
+            const sy = (my - cam.viewY) * scale;
+            if (sx < -30 || sx > 1054 || sy < -30 || sy > 1054) return;
+
+            const isActive = idx === activeIdx;
+            const ringR = isActive ? 22 : 16;
+
+            if (mode === "safety") {
+                ctx.fillStyle = isActive ? "rgba(52, 211, 153, 0.24)" : "rgba(16, 185, 129, 0.14)";
+                ctx.beginPath();
+                ctx.arc(sx, sy, ringR + 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.strokeStyle = isActive ? "#ffffff" : accent;
+            ctx.lineWidth = isActive ? 3 : 2;
+            ctx.beginPath();
+            ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Crosshair ticks
+            ctx.beginPath();
+            ctx.moveTo(sx - ringR - 5, sy); ctx.lineTo(sx - ringR + 4, sy);
+            ctx.moveTo(sx + ringR - 4, sy); ctx.lineTo(sx + ringR + 5, sy);
+            ctx.moveTo(sx, sy - ringR - 5); ctx.lineTo(sx, sy - ringR + 4);
+            ctx.moveTo(sx, sy + ringR - 4); ctx.lineTo(sx, sy + ringR + 5);
+            ctx.stroke();
+
+            // Badge pill with rank number
+            const bx = sx + ringR - 2;
+            const by = sy - ringR - 14;
+            const bw = 24;
+            const bh = 20;
+            ctx.fillStyle = isActive ? accent : "rgba(6, 14, 24, 0.92)";
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = isActive ? "#ffffff" : accent;
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(bx, by, bw, bh);
+
+            ctx.fillStyle = isActive ? "#050a10" : "#ffffff";
+            ctx.font = "bold 13px Consolas, monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(h.rank || idx + 1), bx + bw / 2, by + bh / 2 + 0.5);
+        });
+        ctx.restore();
+    }
+
+    function drawHoverTileHighlight(ctx, cam) {
+        if (!cam.hoverTile) return;
+        const scale = 1024 / cam.viewSize;
+        const tx = (cam.hoverTile.x * 4 - 5 - cam.viewX) * scale;
+        const ty = (1025 - cam.hoverTile.y * 4 - cam.viewY) * scale;
+        const size = Math.max(4, 4 * scale);
+        ctx.save();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(tx, ty, size, size);
+        ctx.restore();
+    }
+
+    function getActiveHeatmapLayer(hm) {
+        const maps = hm.maps || [];
+        if (maps.length > 0) {
+            return maps.find(m => m.map_key === state.heatmapMapKey) || maps[0];
+        }
+        return {
+            map_key: "box",
+            title: "Box Station",
+            image_url: "/web/static/images/nanomap_exodus_1.png",
+            total_deaths: hm.total_box_deaths || 0,
+            total_explodes: hm.total_box_explodes || 0,
+            total_emps: hm.total_box_emps || 0,
+            deadliest_tile: hm.deadliest_tile,
+            death_points: hm.death_points || [],
+            explosion_points: hm.explosion_points || [],
+            emp_points: hm.emp_points || [],
+        };
+    }
+
+    function getServerHeatmapViewData(hm) {
+        const layer = getActiveHeatmapLayer(hm);
+        const mode = state.heatmapMode;
+        let subFilter = state.heatmapSubFilter;
+        let pts = layer.death_points || [];
+        let hotspots = layer.death_hotspots || [];
+        let total = layer.total_deaths || 0;
+        let unit = "смертей";
+
+        if (mode === "deaths") {
+            if (subFilter === "antags" && (layer.antag_death_points || []).length > 0) {
+                pts = layer.antag_death_points;
+                hotspots = layer.antag_hotspots || [];
+                total = layer.total_antag_deaths || 0;
+            } else if (subFilter === "sec" && (layer.sec_death_points || []).length > 0) {
+                pts = layer.sec_death_points;
+                hotspots = layer.sec_hotspots || [];
+                total = layer.total_sec_deaths || 0;
+            } else {
+                state.heatmapSubFilter = "all";
+                subFilter = "all";
+            }
+        } else if (mode === "explosions") {
+            unit = "взрывов";
+            if (subFilter === "heavy" && (layer.heavy_explosion_points || []).length > 0) {
+                pts = layer.heavy_explosion_points;
+                hotspots = layer.heavy_exp_hotspots || [];
+                total = layer.total_heavy_explodes || 0;
+            } else {
+                state.heatmapSubFilter = "all";
+                subFilter = "all";
+                pts = layer.explosion_points || [];
+                hotspots = layer.explosion_hotspots || [];
+                total = layer.total_explodes || 0;
+            }
+        } else if (mode === "emps") {
+            unit = "ЭМИ";
+            state.heatmapSubFilter = "all";
+            subFilter = "all";
+            pts = layer.emp_points || [];
+            hotspots = layer.emp_hotspots || [];
+            total = layer.total_emps || 0;
+        } else if (mode === "safety") {
+            unit = "смен";
+            const safety = layer.safety || {};
+            if (subFilter === "deaths") {
+                hotspots = safety.death_safe_zones || safety.safe_zones || [];
+            } else if (subFilter === "hazards") {
+                hotspots = safety.hazard_safe_zones || safety.safe_zones || [];
+            } else {
+                state.heatmapSubFilter = "all";
+                subFilter = "all";
+                hotspots = safety.safe_zones || [];
+            }
+            pts = layer.death_points || [];
+            total = safety.total_rounds || 0;
+        }
+
+        if (mode !== "safety" && (!hotspots || hotspots.length === 0) && pts.length > 0) {
+            hotspots = computeClientHotspots(pts, total);
+        }
+
+        return { layer, mode, subFilter, pts, hotspots, total, unit };
+    }
+
+    function renderServerHeatmapControls(view) {
+        const { layer, mode, subFilter, pts, hotspots, total, unit } = view;
+        let sfHtml = "";
+        if (mode === "deaths") {
+            const opts = [
+                { key: "all", label: `Все (${fmtNum(layer.total_deaths)})` },
+                { key: "antags", label: `Антаги (${fmtNum(layer.total_antag_deaths || 0)})` },
+                { key: "sec", label: `СБ и Главы (${fmtNum(layer.total_sec_deaths || 0)})` },
+            ];
+            for (const o of opts) {
+                const active = subFilter === o.key ? "active" : "";
+                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
+            }
+        } else if (mode === "explosions") {
+            const opts = [
+                { key: "all", label: `Все (${fmtNum(layer.total_explodes)})` },
+                { key: "heavy", label: `Мощные (${fmtNum(layer.total_heavy_explodes || 0)})` },
+            ];
+            for (const o of opts) {
+                const active = subFilter === o.key ? "active" : "";
+                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
+            }
+        } else if (mode === "safety") {
+            const opts = [
+                { key: "all", label: "Общая (все ЧП)" },
+                { key: "deaths", label: "Без смертей" },
+                { key: "hazards", label: "Без взрывов и ЭМИ" },
+            ];
+            for (const o of opts) {
+                const active = subFilter === o.key ? "active" : "";
+                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
+            }
+        }
+        $("#hm-subfilter-pills").html(sfHtml).toggleClass("d-none", !sfHtml);
+
+        $("#btn-hm-pins").html(
+            mode === "safety"
+                ? '<i class="fa-solid fa-shield-halved me-1"></i>Бункеры #1–5'
+                : '<i class="fa-solid fa-crosshairs me-1"></i>Очаги #1–5'
+        );
+
+        const gradEl = $("#srv-hm-legend-grad");
+        gradEl.removeClass("hm-grad-deaths hm-grad-explosions hm-grad-emps hm-grad-safety").addClass(`hm-grad-${mode}`);
+
+        if (mode === "safety") {
+            const safety = layer.safety || {};
+            const getZonePct = (z) => {
+                if (subFilter === "deaths") return z.death_free_pct;
+                if (subFilter === "hazards") {
+                    return (z.hazard_free_pct !== undefined && z.hazard_free_pct !== null)
+                        ? z.hazard_free_pct
+                        : Math.min(z.explosion_free_pct, z.emp_free_pct);
+                }
+                return z.survival_pct;
+            };
+            const bestZone = hotspots && hotspots.length > 0 ? hotspots[0] : null;
+            const bestPct = bestZone ? getZonePct(bestZone) : 0;
+
+            $("#srv-hm-legend-min").text("Зона риска");
+            $("#srv-hm-legend-mid").text("Умеренно");
+            $("#srv-hm-legend-max").text("Тихая гавань (99%+)");
+            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved text-success me-1"></i>Тихие гавани сектора');
+
+            $("#srv-hm-kpis").html(`
+                <div class="hm-kpi-cell">
+                    <div class="hm-kpi-label">Смен карты</div>
+                    <div class="hm-kpi-val">${fmtNum(safety.total_rounds || 0)}</div>
+                </div>
+                <div class="hm-kpi-cell">
+                    <div class="hm-kpi-label">Лучший бункер</div>
+                    <div class="hm-kpi-val text-success">${bestZone ? `${bestPct}%` : "—"}</div>
+                </div>
+                <div class="hm-kpi-cell">
+                    <div class="hm-kpi-label">Тихих тайлов</div>
+                    <div class="hm-kpi-val">${safety.safe_tile_ratio_pct || 0}%</div>
+                </div>
+            `);
+
+            if (!hotspots || hotspots.length === 0) {
+                $("#srv-hm-hotspots").html('<div class="text-muted small">Недостаточно данных для расчёта безопасных зон.</div>');
+                return;
+            }
+
+            let hsHtml = "";
+            hotspots.forEach((z, idx) => {
+                const active = idx === state.heatmapActiveHotspot ? "active" : "";
+                const mainPct = getZonePct(z);
+                let tagline = "";
+                if (subFilter === "deaths") {
+                    tagline = z.deaths === 0
+                        ? "0 смертей за весь год!"
+                        : `С вероятностью ${mainPct}% смена здесь пройдёт без смертей`;
+                } else if (subFilter === "hazards") {
+                    tagline = (z.explosions === 0 && z.emps === 0)
+                        ? "0 взрывов и ЭМИ за весь год!"
+                        : `С вероятностью ${mainPct}% смена здесь пройдёт без взрывов и ЭМИ`;
+                } else {
+                    tagline = z.incident_rounds === 0
+                        ? "0 смертей, взрывов и ЭМИ за весь год!"
+                        : `С вероятностью ${mainPct}% смена здесь пройдёт спокойно`;
+                }
+                const metaParts = [
+                    `(${z.x}, ${z.y})`,
+                    `смертей: ${fmtNum(z.deaths)}`,
+                    `взрывов: ${fmtNum(z.explosions)}`,
+                    `ЭМИ: ${fmtNum(z.emps)}`,
+                ];
+                if (z.calm_streak > 1) {
+                    metaParts.push(`1 ЧП раз в ~${fmtNum(z.calm_streak)} смен`);
+                }
+                if (z.safer_factor >= 2) {
+                    metaParts.push(`в ${z.safer_factor}× тише очага #1`);
+                }
+
+                hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-safety ${active}" data-hotspot-idx="${idx}">
+                    <div class="hm-hotspot-head">
+                        <span class="text-truncate"><span class="hm-hotspot-rank">#${z.rank || idx + 1}</span> <b>${esc(z.area_name || `Сектор (${z.x}, ${z.y})`)}</b></span>
+                        <span class="hm-safety-pct">${mainPct}%</span>
+                    </div>
+                    <div class="hm-safety-tagline">${esc(tagline)}</div>
+                    <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                </button>`;
+            });
+            $("#srv-hm-hotspots").html(hsHtml);
+            return;
+        }
+
+        const maxTile = pts.length > 0 ? pts[0].count : 0;
+        $("#srv-hm-legend-min").text(`Редко (1)`);
+        $("#srv-hm-legend-mid").text(mode === "emps" ? "Зона импульсов" : (mode === "explosions" ? "Зона взрывов" : "Горячая зона"));
+        $("#srv-hm-legend-max").text(maxTile > 0 ? `Пик тайла: ${fmtNum(maxTile)}` : "Пик");
+        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги сектора');
+
+        const topTile = pts.length > 0 ? pts[0] : null;
+        $("#srv-hm-kpis").html(`
+            <div class="hm-kpi-cell">
+                <div class="hm-kpi-label">Событий</div>
+                <div class="hm-kpi-val">${fmtNum(total)}</div>
+            </div>
+            <div class="hm-kpi-cell">
+                <div class="hm-kpi-label">Тайлов</div>
+                <div class="hm-kpi-val">${fmtNum(pts.length)}</div>
+            </div>
+            <div class="hm-kpi-cell">
+                <div class="hm-kpi-label">Макс / тайл</div>
+                <div class="hm-kpi-val">${topTile ? fmtNum(topTile.count) : "0"}</div>
+            </div>
+        `);
+
+        if (!hotspots || hotspots.length === 0) {
+            $("#srv-hm-hotspots").html('<div class="text-muted small">На выбранном слое событий не зафиксировано.</div>');
+            return;
+        }
+
+        let hsHtml = "";
+        hotspots.forEach((h, idx) => {
+            const active = idx === state.heatmapActiveHotspot ? "active" : "";
+            const metaParts = [];
+            if (h.area_name) metaParts.push(esc(h.area_name));
+            metaParts.push(`Тайл (${h.x}, ${h.y})`, `пик ${fmtNum(h.peak_count)}`);
+            if (h.top_role) metaParts.push(esc(h.top_role));
+            if (mode === "deaths" && h.antag_pct > 0) metaParts.push(`${h.antag_pct}% антаги`);
+            if (mode === "explosions" && h.max_range > 0) metaParts.push(`радиус до ${h.max_range}`);
+
+            const quoteHtml = h.sample_phrase
+                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="text-muted">(#${h.sample_round})</span>` : ""}</div>`
+                : "";
+
+            hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}">
+                <div class="hm-hotspot-head">
+                    <span><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span> <b>${fmtNum(h.zone_count)}</b> ${esc(unit)}</span>
+                    <span class="text-info">${h.share_pct}% сектора</span>
+                </div>
+                <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                ${quoteHtml}
+            </button>`;
+        });
+        $("#srv-hm-hotspots").html(hsHtml);
+    }
+
+    function drawServerHeatmapFrame(view) {
+        const canvas = document.getElementById("srv-heatmap-canvas");
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        const { layer, mode, subFilter, pts, hotspots } = view;
+
+        loadNanomap(layer.image_url, img => {
+            ctx.fillStyle = "#050a10";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            ctx.save();
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
+            ctx.restore();
+
+            ctx.fillStyle = "rgba(4, 9, 16, 0.24)";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            drawTacticalGrid(ctx, srvCam);
+
+            if (mode === "safety") {
+                const safetyOverlay = getOrBuildSafetyOverlay(img, layer, subFilter, state.heatmapStyle);
+                if (safetyOverlay) {
+                    ctx.save();
+                    ctx.imageSmoothingEnabled = state.heatmapStyle === "heat";
+                    ctx.drawImage(safetyOverlay.canvas, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
+                    ctx.restore();
+                }
+                drawHoverTileHighlight(ctx, srvCam);
+                if (state.heatmapShowPins) {
+                    drawHotspotPins(ctx, srvCam, hotspots, "safety", state.heatmapActiveHotspot);
+                }
+                srvCam.syncUI();
+                return;
+            }
+
+            if (pts.length === 0) {
+                ctx.fillStyle = "rgba(255,255,255,0.82)";
+                ctx.font = "bold 28px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText("Нет данных для этого слоя", 512, 512);
+                srvCam.syncUI();
+                return;
+            }
+
+            const overlay = getOrBuildHeatmapOverlay(pts, mode, state.heatmapStyle);
+            if (overlay) {
+                ctx.save();
+                ctx.imageSmoothingEnabled = state.heatmapStyle === "heat";
+                ctx.drawImage(overlay.canvas, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
+                ctx.restore();
+            }
+
+            drawHoverTileHighlight(ctx, srvCam);
+            if (state.heatmapShowPins) {
+                drawHotspotPins(ctx, srvCam, hotspots, mode, state.heatmapActiveHotspot);
+            }
+            srvCam.syncUI();
+        });
+    }
+
+    function renderServerHeatmap(hm) {
+        const maps = hm.maps || [];
+        if (maps.length > 0) {
+            let pillsHtml = "";
+            for (const m of maps) {
+                const active = m.map_key === state.heatmapMapKey ? "btn-primary active" : "btn-outline-secondary";
+                pillsHtml += `<button type="button" class="btn ${active} hm-map-pill" data-map-key="${esc(m.map_key)}">${esc(m.title)}</button>`;
+            }
+            $("#hm-map-pills").html(pillsHtml);
+        } else {
+            $("#hm-map-pills").empty();
+        }
+
+        const layer = getActiveHeatmapLayer(hm);
+        $("#hm-map-title").text(`${layer.title} (Z=2)`);
+        $("#hm-deaths-cnt").text(fmtNum(layer.total_deaths));
+        $("#hm-exp-cnt").text(fmtNum(layer.total_explodes));
+        $("#hm-emp-cnt").text(fmtNum(layer.total_emps));
+
+        const view = getServerHeatmapViewData(hm);
+        if (state.heatmapMode === "safety") {
+            const topSafe = (view.hotspots || [])[0];
+            if (topSafe) {
+                const pct = view.subFilter === "deaths"
+                    ? topSafe.death_free_pct
+                    : (view.subFilter === "hazards"
+                        ? (topSafe.hazard_free_pct ?? Math.min(topSafe.explosion_free_pct, topSafe.emp_free_pct))
+                        : topSafe.survival_pct);
+                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${pct}% тихих смен`);
+            } else {
+                $("#hm-deadliest-info").text("");
+            }
+        } else if (view.pts && view.pts.length > 0 && view.pts[0].count > 0) {
+            const dt = view.pts[0];
+            const roleNote = (view.mode === "deaths" && dt.top_role) ? ` (${dt.top_role})` : "";
+            $("#hm-deadliest-info").text(`Пиковый тайл: (${dt.x}, ${dt.y}) — ${fmtNum(dt.count)} ${view.unit}${roleNote}`);
+        } else {
+            $("#hm-deadliest-info").text("");
+        }
+
+        renderServerHeatmapControls(view);
+        drawServerHeatmapFrame(view);
+    }
+
+    function renderServerSurvivalBriefing(d) {
+        const hm = d?.heatmap;
+        if (!hm) {
+            $("#srv-survival-briefing").addClass("d-none");
+            return;
+        }
+        const layer = getActiveHeatmapLayer(hm);
+        const safety = layer?.safety || {};
+        const timeline = hm.shift_timeline || {};
+        const safestJobs = d.hall_of_fame?.safest_jobs || [];
+        const hasZones = (safety.safe_zones || []).length > 0 || (safety.safest_rooms || []).length > 0;
+        if (!hasZones && !timeline.available) {
+            $("#srv-survival-briefing").addClass("d-none");
+            return;
+        }
+        $("#srv-survival-briefing").removeClass("d-none");
+
+        // 1. Dynamic CentCom Survival Recipe Banner
+        const topRoom = (safety.safest_rooms || [])[0];
+        const topZone = (safety.safe_zones || [])[0];
+        const bestSpot = topRoom
+            ? { name: topRoom.name, pct: topRoom.survival_pct, x: topRoom.x, y: topRoom.y }
+            : (topZone ? { name: topZone.area_name, pct: topZone.survival_pct, x: topZone.x, y: topZone.y } : null);
+        const bestJob = safestJobs[0];
+        const deadRoom = safety.deadliest_room;
+
+        let recipeParts = [];
+        if (bestSpot) {
+            recipeParts.push(
+                `<i class="fa-solid fa-shield-halved text-success me-1"></i><b>Рецепт выживания (${esc(layer.title)}):</b> ` +
+                `с вероятностью <b class="text-success">${bestSpot.pct}%</b> в отсеке <b>«${esc(bestSpot.name)}»</b> смена пройдёт без смертей, взрывов и ЭМИ`
+            );
+            if (deadRoom && deadRoom.death_rounds > 0 && bestSpot.pct > deadRoom.death_free_pct) {
+                recipeParts[0] += ` (против <b>${deadRoom.death_free_pct}%</b> в отсеке «${esc(deadRoom.name)}»).`;
+            } else {
+                recipeParts[0] += `.`;
+            }
+        }
+        if (bestJob) {
+            recipeParts.push(`Самая мирная роль — <b>${esc(bestJob.job)}</b> (выживаемость <b>${bestJob.survival_rate}%</b>).`);
+        }
+        if (timeline.available && timeline.peak_window_label) {
+            recipeParts.push(`Пик опасности: <b>${esc(timeline.peak_window_label)}</b> смены.`);
+        }
+        if (safety.nuked_rounds > 0) {
+            recipeParts.push(`<span class="text-muted">Исключение: ядерный подрыв (${fmtNum(safety.nuked_rounds)} смен · ${safety.nuke_pct}%), где спасает только шаттл.</span>`);
+        }
+        $("#srv-safety-recipe").html(recipeParts.join(" "));
+
+        // 2. Safest Compartments List
+        const rooms = (safety.safest_rooms || []).slice(0, 6);
+        if (rooms.length > 0) {
+            $("#srv-safety-rooms").html(rooms.map((rm, idx) => {
+                const meta = [];
+                meta.push(`смертей: ${fmtNum(rm.total_deaths)}`);
+                if (rm.nearby_explosions > 0) meta.push(`взрывов рядом: ${fmtNum(rm.nearby_explosions)}`);
+                if (rm.nearby_emps > 0) meta.push(`ЭМИ: ${fmtNum(rm.nearby_emps)}`);
+                if (rm.incident_rounds === 0) meta.push("0 ЧП за год");
+                return `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${rm.x}" data-y="${rm.y}" data-subfilter="all" title="Показать отсек на радаре">
+                    <div class="min-w-0">
+                        <div class="safety-room-name text-truncate">${idx + 1}. ${esc(rm.name)}</div>
+                        <div class="safety-room-meta">${meta.join(" · ")}</div>
+                    </div>
+                    <span class="safety-pct-badge">${rm.survival_pct}%</span>
+                </button>`;
+            }).join(""));
+        } else if ((safety.safe_zones || []).length > 0) {
+            $("#srv-safety-rooms").html(safety.safe_zones.slice(0, 5).map((z, idx) =>
+                `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${z.x}" data-y="${z.y}" data-subfilter="all" title="Показать зону на радаре">
+                    <div class="min-w-0">
+                        <div class="safety-room-name text-truncate">${idx + 1}. ${esc(z.area_name)}</div>
+                        <div class="safety-room-meta">(${z.x}, ${z.y}) · смертей: ${z.deaths} · взр.: ${z.explosions} · ЭМИ: ${z.emps}</div>
+                    </div>
+                    <span class="safety-pct-badge">${z.survival_pct}%</span>
+                </button>`
+            ).join(""));
+        } else {
+            $("#srv-safety-rooms").html('<div class="text-muted small">Нет данных по отсекам</div>');
+        }
+
+        if (deadRoom && deadRoom.death_rounds > 0) {
+            $("#srv-safety-contrast").html(
+                `<i class="fa-solid fa-skull text-danger me-1"></i>Для сравнения: в <b>«${esc(deadRoom.name)}»</b> гибнут в <b>${Math.round((100 - deadRoom.death_free_pct) * 10) / 10}%</b> смен (${fmtNum(deadRoom.total_deaths)} смертей).`
+            ).removeClass("d-none");
+        } else {
+            $("#srv-safety-contrast").addClass("d-none").empty();
+        }
+
+        // 3. Specialist Bunkers & Safest Jobs
+        const specs = [];
+        if (safety.safest_anti_death) {
+            const z = safety.safest_anti_death;
+            specs.push({ cls: "", icon: "fa-heart-pulse text-success", title: "Тихая гавань (от смертей)", z, pct: z.death_free_pct, sf: "deaths", sub: `${z.deaths} смертей за ${fmtNum(safety.total_rounds)} смен` });
+        }
+        if (safety.safest_bomb_shelter) {
+            const z = safety.safest_bomb_shelter;
+            specs.push({ cls: "safety-spec-bomb", icon: "fa-bomb text-warning", title: "Бомбоубежище (от взрывов)", z, pct: z.explosion_free_pct, sf: "hazards", sub: `${z.explosions} взрывов в радиусе` });
+        }
+        if (safety.safest_cyborg_bunker) {
+            const z = safety.safest_cyborg_bunker;
+            specs.push({ cls: "safety-spec-emp", icon: "fa-bolt text-info", title: "Бункер киборгов (анти-ЭМИ)", z, pct: z.emp_free_pct, sf: "hazards", sub: `${z.emps} ЭМИ в радиусе` });
+        }
+        if (specs.length > 0) {
+            $("#srv-safety-specialists").html(specs.map(s =>
+                `<button type="button" class="safety-room-btn safety-locate-btn ${s.cls}" data-x="${s.z.x}" data-y="${s.z.y}" data-subfilter="${s.sf}" title="Показать на радаре">
+                    <div class="min-w-0">
+                        <div class="safety-room-meta"><i class="fa-solid ${s.icon} me-1"></i>${esc(s.title)}</div>
+                        <div class="safety-room-name text-truncate">${esc(s.z.area_name)} <span class="text-muted fw-normal">(${s.z.x}, ${s.z.y})</span></div>
+                        <div class="safety-room-meta">${esc(s.sub)}</div>
+                    </div>
+                    <span class="safety-pct-badge">${s.pct}%</span>
+                </button>`
+            ).join(""));
+        } else {
+            $("#srv-safety-specialists").html('<div class="text-muted small">Нет данных</div>');
+        }
+
+        const summaryFacts = [];
+        if (safety.total_rounds > 0) {
+            summaryFacts.push(`<div class="d-flex justify-content-between py-1 border-bottom border-secondary border-opacity-25"><span class="text-muted">Смен на карте</span><b>${fmtNum(safety.total_rounds)}</b></div>`);
+            summaryFacts.push(`<div class="d-flex justify-content-between py-1 border-bottom border-secondary border-opacity-25"><span class="text-muted">Тихих тайлов (0 ЧП)</span><b class="text-success">${safety.safe_tile_ratio_pct || 0}%</b></div>`);
+            summaryFacts.push(`<div class="d-flex justify-content-between py-1"><span class="text-muted">Ядерных подрывов</span><b class="text-danger">${fmtNum(safety.nuked_rounds || 0)} (${safety.nuke_pct || 0}%)</b></div>`);
+        }
+        $("#srv-safety-map-summary").html(summaryFacts.join("") || '<div class="text-muted">Нет данных</div>');
+
+        // 4. Shift Danger Timeline
+        if (timeline.available) {
+            $("#srv-safety-timeline-kpis").html(`
+                <div class="col-4">
+                    <div class="wrapped-inset py-1 px-1">
+                        <div class="fs-5 fw-bold text-danger">~${timeline.avg_first_blood_min || 0}м</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Первая кровь</div>
+                    </div>
+                </div>
+                <div class="col-4">
+                    <div class="wrapped-inset py-1 px-1">
+                        <div class="fs-5 fw-bold text-warning">~${timeline.avg_first_explosion_min || 0}м</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Первый взрыв</div>
+                    </div>
+                </div>
+                <div class="col-4">
+                    <div class="wrapped-inset py-1 px-1">
+                        <div class="fs-5 fw-bold text-success">${timeline.quiet_opening_pct || 0}%</div>
+                        <div class="text-muted" style="font-size:0.7rem;">Тихие 0–15м</div>
+                    </div>
+                </div>
+            `);
+            const buckets = timeline.buckets || [];
+            const maxVal = Math.max(...buckets.map(b => b.deaths || 0), 1);
+            const peakLbl = (timeline.peak_window_label || "").replace(" мин.", "");
+            $("#srv-safety-timeline-sub").html(
+                timeline.peak_window_label
+                    ? `Пик смертей: <b class="text-danger">${esc(timeline.peak_window_label)}</b> (${timeline.peak_window_share_pct}% всех смертей)`
+                    : "Распределение смертей по минутам смены:"
+            );
+            $("#srv-safety-timeline-bars").html(buckets.map(b => {
+                const pct = (b.deaths || 0) === 0 ? 0 : Math.max(3, Math.round(((b.deaths || 0) * 100) / maxVal));
+                const isPeak = peakLbl && b.label === peakLbl ? "is-peak" : "";
+                return `<div class="safety-tl-row ${isPeak}" title="${esc(b.label)} мин.: ${fmtNum(b.deaths)} смертей, ${fmtNum(b.explosions)} взрывов, ${fmtNum(b.emps)} ЭМИ">
+                    <span class="safety-tl-label">${esc(b.label)}м</span>
+                    <div class="safety-tl-track"><div class="safety-tl-fill" style="width:${pct}%"></div></div>
+                    <span class="safety-tl-val">${fmtNum(b.deaths)}</span>
+                </div>`;
+            }).join(""));
+        } else {
+            $("#srv-safety-timeline-kpis").empty();
+            $("#srv-safety-timeline-bars").html('<div class="text-muted small">Временные метки смертей отсутствуют</div>');
+        }
+    }
+
+    function bindHeatmapCanvasInteraction(canvasSel, wrapSel, tipSel, cam, getContextFn) {
+        const canvas = document.querySelector(canvasSel);
+        const wrap = $(wrapSel);
+        const tip = $(tipSel);
+        if (!canvas || !tip.length) return;
+
+        let activePtrId = null;
+        let lastX = 0;
+        let lastY = 0;
+        let totalDragPx = 0;
+
+        function updateTooltip(e) {
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const normX = (e.clientX - rect.left) / rect.width;
+            const normY = (e.clientY - rect.top) / rect.height;
+            const mx = cam.viewX + normX * cam.viewSize;
+            const my = cam.viewY + normY * cam.viewSize;
+            const tileX = Math.max(1, Math.min(255, Math.floor((mx + 5) / 4)));
+            const tileY = Math.max(1, Math.min(255, Math.floor((1029 - my - 1e-6) / 4)));
+
+            const prevTile = cam.hoverTile;
+            const ctxInfo = getContextFn();
+            if (!prevTile || prevTile.x !== tileX || prevTile.y !== tileY) {
+                cam.hoverTile = { x: tileX, y: tileY };
+                if (ctxInfo.redraw) ctxInfo.redraw();
+            }
+
+            const lines = [];
+            if (ctxInfo.mode === "safety" && ctxInfo.layer) {
+                const layer = ctxInfo.layer;
+                const hull = stationHullMaskCache[layer.map_key];
+                const inStation = !hull || hull[(tileX << 8) | tileY] === 1;
+                if (!inStation) {
+                    lines.push(`Тайл (${tileX}, ${tileY}) — <span class="text-muted">открытый космос</span>`);
+                    lines.push(`<span class="text-warning">Без скафандра тут не выжить</span>`);
+                } else {
+                    const countInRadius = (arr, r) => {
+                        let sum = 0;
+                        const rSq = r * r;
+                        for (const p of (arr || [])) {
+                            const dx = p.x - tileX, dy = p.y - tileY;
+                            if (dx * dx + dy * dy <= rSq) sum += p.count;
+                        }
+                        return sum;
+                    };
+                    const dNear = countInRadius(layer.death_points, 5);
+                    const eNear = countInRadius(layer.explosion_points, 6);
+                    const mNear = countInRadius(layer.emp_points, 5);
+                    const totRounds = layer.safety?.total_rounds || 0;
+                    const sf = state.heatmapSubFilter;
+                    const estInc = sf === "deaths" ? dNear : (sf === "hazards" ? eNear + mNear : dNear + eNear + mNear);
+                    let estCalm = totRounds > 0
+                        ? (estInc === 0 ? 100.0 : Math.min(99.9, Math.max(0, Math.round(Math.exp(-estInc / totRounds) * 1000) / 10)))
+                        : 0;
+                    let isExactZone = false;
+
+                    // Prefer exact SafeZone metric if cursor is within R=5 of a computed safe zone
+                    const activeZones = sf === "deaths"
+                        ? (layer.safety?.death_safe_zones || layer.safety?.safe_zones || [])
+                        : (sf === "hazards" ? (layer.safety?.hazard_safe_zones || layer.safety?.safe_zones || []) : (layer.safety?.safe_zones || []));
+                    let bestZoneD2 = 26;
+                    for (const z of activeZones) {
+                        const dx = z.x - tileX, dy = z.y - tileY;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 < bestZoneD2) {
+                            bestZoneD2 = d2;
+                            estCalm = sf === "deaths"
+                                ? z.death_free_pct
+                                : (sf === "hazards" ? (z.hazard_free_pct ?? Math.min(z.explosion_free_pct, z.emp_free_pct)) : z.survival_pct);
+                            isExactZone = true;
+                        }
+                    }
+
+                    // Nearest known zone/room label within 9 tiles
+                    let roomLabel = "";
+                    let bestD2 = 82;
+                    for (const z of [...(layer.safety?.safe_zones || []), ...(layer.safety?.safest_rooms || []), ...(layer.death_hotspots || [])]) {
+                        const dx = z.x - tileX, dy = z.y - tileY;
+                        const d2 = dx * dx + dy * dy;
+                        const nm = z.area_name || z.name;
+                        if (nm && d2 < bestD2) {
+                            bestD2 = d2;
+                            roomLabel = nm;
+                        }
+                    }
+
+                    lines.push(`Тайл (${tileX}, ${tileY})${roomLabel ? ` · <span class="text-info">${esc(roomLabel)}</span>` : ""}`);
+                    if (totRounds > 0) {
+                        const pctCls = estCalm >= 95 ? "text-success" : (estCalm >= 80 ? "text-warning" : "text-danger");
+                        const lbl = isExactZone ? "Тихих смен в зоне" : "Оценка тихой смены";
+                        lines.push(`${lbl}: <b class="${pctCls}">${estCalm}%</b>`);
+                    }
+                    lines.push(`В радиусе R=5: смертей <b>${fmtNum(dNear)}</b> · взрывов <b>${fmtNum(eNear)}</b> · ЭМИ <b>${fmtNum(mNear)}</b>`);
+                }
+            } else {
+                const pts = ctxInfo.pts || [];
+                let exactPt = null;
+                let nearSum = 0;
+                let bestPt = null;
+                let bestDist = 999;
+                for (const p of pts) {
+                    if (p.x === tileX && p.y === tileY) {
+                        exactPt = p;
+                    }
+                    const dx = Math.abs(p.x - tileX);
+                    const dy = Math.abs(p.y - tileY);
+                    if (dx <= 2 && dy <= 2) {
+                        nearSum += p.count;
+                        const d2 = dx + dy;
+                        if (d2 < bestDist || (d2 === bestDist && (!bestPt || p.count > bestPt.count))) {
+                            bestDist = d2;
+                            bestPt = p;
+                        }
+                    }
+                }
+
+                const targetPt = exactPt || bestPt;
+                if (targetPt) {
+                    const header = exactPt
+                        ? `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`
+                        : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`;
+                    lines.push(header);
+                    if (nearSum > targetPt.count) {
+                        lines.push(`В зоне 5×5 рядом: <b>${fmtNum(nearSum)}</b>`);
+                    }
+                    if (targetPt.top_role) {
+                        lines.push(`Роль: <span class="text-info">${esc(targetPt.top_role)}</span>`);
+                    }
+                    if (targetPt.max_range > 0) {
+                        lines.push(`Макс. радиус: <b>${targetPt.max_range}</b> тайл.`);
+                    }
+                    if (targetPt.last_killer) {
+                        lines.push(`Убийца: <span class="text-danger">${esc(targetPt.last_killer)}</span>`);
+                    }
+                    if (targetPt.round_id > 0) {
+                        lines.push(`Раунд: <span class="text-warning">#${targetPt.round_id}</span>`);
+                    }
+                    if (targetPt.last_phrase) {
+                        lines.push(`<span class="fst-italic text-muted">«${esc(targetPt.last_phrase)}»</span>`);
+                    }
+                } else {
+                    lines.push(`Тайл (${tileX}, ${tileY}) — пусто`);
+                }
+            }
+
+            const relLeft = e.clientX - rect.left;
+            const relTop = e.clientY - rect.top;
+            const flipX = relLeft > rect.width * 0.62 ? "-105%" : "12px";
+            const flipY = relTop < 92 ? "16px" : "-105%";
+            tip.html(lines.join("<br>"))
+                .css({
+                    left: `${relLeft}px`,
+                    top: `${relTop}px`,
+                    transform: `translate(${flipX}, ${flipY})`,
+                })
+                .removeClass("d-none");
+        }
+
+        canvas.addEventListener("wheel", function (e) {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+            const factor = e.deltaY < 0 ? 0.8 : 1.25;
+            cam.zoomAt(normX, normY, factor);
+            const ctxInfo = getContextFn();
+            if (ctxInfo.redraw) ctxInfo.redraw();
+        }, { passive: false });
+
+        canvas.addEventListener("pointerdown", function (e) {
+            if (e.button !== 0) return;
+            activePtrId = e.pointerId;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            totalDragPx = 0;
+            cam.dragging = true;
+            wrap.addClass("is-panning");
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        });
+
+        canvas.addEventListener("pointermove", function (e) {
+            if (cam.dragging && e.pointerId === activePtrId) {
+                const rect = canvas.getBoundingClientRect();
+                const dx = e.clientX - lastX;
+                const dy = e.clientY - lastY;
+                lastX = e.clientX;
+                lastY = e.clientY;
+                totalDragPx += Math.abs(dx) + Math.abs(dy);
+                if (totalDragPx > 3 && rect.width > 0 && rect.height > 0) {
+                    tip.addClass("d-none");
+                    cam.panBy(dx / rect.width, dy / rect.height);
+                    const ctxInfo = getContextFn();
+                    if (ctxInfo.redraw) ctxInfo.redraw();
+                }
+                return;
+            }
+            updateTooltip(e);
+        });
+
+        function endDrag(e) {
+            if (!cam.dragging || e.pointerId !== activePtrId) return;
+            cam.dragging = false;
+            activePtrId = null;
+            wrap.removeClass("is-panning");
+            try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+        }
+
+        canvas.addEventListener("pointerup", endDrag);
+        canvas.addEventListener("pointercancel", endDrag);
+
+        canvas.addEventListener("dblclick", function (e) {
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            if (cam.viewSize <= 220) {
+                cam.setFrameMode("station");
+            } else {
+                const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+                cam.zoomAt(normX, normY, 0.55);
+            }
+            const ctxInfo = getContextFn();
+            if (ctxInfo.redraw) ctxInfo.redraw();
+        });
+
+        canvas.addEventListener("mouseleave", function () {
+            tip.addClass("d-none");
+            if (cam.hoverTile) {
+                cam.hoverTile = null;
+                const ctxInfo = getContextFn();
+                if (ctxInfo.redraw) ctxInfo.redraw();
+            }
+        });
+    }
+
+    // ==================== RENDER PLAYER ====================
+    function renderPlayerDashboard(d) {
+        const arch = d.archetype;
+        const themeClass = `archetype-${arch.theme || "nt"}`;
+        $("#plr-archetype-banner").attr("class", `archetype-banner ${themeClass}`);
+        const idParts = [];
+        if (d.ckey) idParts.push(`ckey: ${d.ckey}`);
+        if (d.characters && d.characters.length > 0) {
+            idParts.push(`Персонажи: ${d.characters.slice(0, 4).join(", ")}${d.characters.length > 4 ? "…" : ""}`);
+        }
+        $("#plr-identity-line").text(idParts.join(" · ") || "Личное дело");
+        $("#plr-archetype-title").text(arch.title);
+        $("#plr-archetype-sub").text(arch.subtitle);
+        $("#plr-archetype-desc").text(arch.description);
+        $("#plr-archetype-icon").attr("class", `fa-solid ${arch.icon || "fa-rocket"}`);
+
+        $("#plr-percentiles-row").html((d.percentiles || []).map(p => {
+            const cls = p.rank === 1 ? "percentile-pill pill-rank-1" : "percentile-pill";
+            return `<span class="${cls}"><i class="fa-solid ${esc(p.icon)}"></i> ${esc(p.label)}</span>`;
+        }).join(""));
+
+        renderPlayerRankingsAndBenchmarks(d);
+
+        let badgesHtml = "";
+        if (d.mmr) {
+            const mmrLabel = state.year < state.newestYear ? `Текущий MMR: ${d.mmr}` : `MMR: ${d.mmr}`;
+            badgesHtml += `<span class="badge bg-dark border border-info">${mmrLabel}</span>`;
+        }
+        $("#plr-badges-box").html(badgesHtml);
+
+        // Character Bio Card
+        const bio = d.crew.favorite_bio;
+        if (bio && bio.name && (bio.flavor_preview || bio.species || bio.age > 0)) {
+            const attrs = [];
+            if (bio.species) attrs.push(bio.species);
+            if (bio.gender) attrs.push(bio.gender);
+            if (bio.age > 0) attrs.push(`${bio.age} лет`);
+            $("#plr-bio-box").html(`
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                    <div><i class="fa-solid fa-address-card text-info me-1"></i><b>${esc(bio.name)}</b> <span class="text-muted">(${esc(attrs.join(" · ") || "сотрудник")})</span></div>
+                </div>
+                ${bio.flavor_preview ? `<div class="fst-italic text-light opacity-75">«${esc(bio.flavor_preview)}»</div>` : ""}
+            `).removeClass("d-none");
+        } else {
+            $("#plr-bio-box").addClass("d-none");
+        }
+
+        // KPI
+        $("#plr-total-shifts").text(fmtNum(d.crew.total_shifts));
+        $("#plr-active-days").text(`${fmtNum(d.crew.active_days)} активных дней`);
+        $("#plr-survival").text(`${d.crew.survival_rate}%`);
+        $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
+        $("#plr-antag-rounds").text(fmtNum(d.antag.antag_rounds));
+        const deltaSign = d.antag.year_mmr_delta >= 0 ? "+" : "";
+        $("#plr-antag-winrate").text(`WR: ${d.antag.winrate}% · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
+        $("#plr-targeted-count").text(fmtNum(d.targeted.times_targeted));
+        $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${d.targeted.survival_pct}%)`);
+
+        // Monthly chart
+        makeChart("chart-plr-monthly", {
+            type: "bar",
+            data: {
+                labels: d.crew.monthly.map(m => MONTHS_RU[m.month - 1]),
+                datasets: [
+                    { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts), backgroundColor: "rgba(19, 101, 150, 0.74)", borderColor: "#104f7b", borderWidth: 1 },
+                    { label: "Роли антагониста", data: d.crew.monthly.map(m => m.antag_rounds), backgroundColor: "rgba(144, 62, 76, 0.78)", borderColor: "#712a36", borderWidth: 1 },
+                    { label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: "#435b42", backgroundColor: "rgba(67, 91, 66, 0.15)", tension: 0.25 },
+                ]
+            },
+            options: paperSingleChartOptions(),
+        });
+
+        // Departments & Jobs
+        renderProgressList("#plr-depts-bars", d.crew.departments || [], "bg-info");
+        renderSimpleRankTable("#plr-jobs-table", ["Должность", "Смен"], d.crew.top_jobs || []);
+
+        // Combat Buddies
+        renderSimpleRankTable("#plr-buddies-table", ["Коллега", "Совм. смен"], d.crew.combat_buddies || [], "char");
+
+        // Habits & Leave Profile + Announces
+        const lp = d.crew.leave_profile;
+        const showSpeciesInHabits = !(bio && bio.name && bio.species);
+        $("#plr-habits-box").html(`
+            <div class="row g-2 mb-2">
+                <div class="col-6">Прайм: <b class="text-info">${esc(d.crew.favorite_daytime || "—")}</b></div>
+                ${showSpeciesInHabits ? `<div class="col-6">Раса: <b class="text-info">${esc(d.crew.favorite_species || "—")}</b></div>` : ""}
+                <div class="${showSpeciesInHabits ? "col-12" : "col-6"}">Анонсы / факсы: <b class="text-info">${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}</b></div>
+            </div>
+            <div class="border-top border-secondary pt-2 mt-2">
+                <div class="text-muted mb-1">Как заканчивались смены:</div>
+                <div class="d-flex flex-wrap gap-1">
+                    <span class="badge bg-success">До конца: ${lp.stayed_until_end}</span>
+                    <span class="badge bg-info text-dark">Крио: ${lp.cryopod}</span>
+                    <span class="badge bg-secondary">Гост в крио: ${lp.ghosted_in_cryo}</span>
+                    <span class="badge bg-warning text-dark">Гост: ${lp.ghosted}</span>
+                    <span class="badge bg-danger">Дисконнект: ${lp.disconnected}</span>
+                    <span class="badge bg-dark border border-warning text-warning">Ранних ливов: ${lp.early_leaver_count}</span>
+                </div>
+            </div>
+            ${(d.crew.richest_count > 0 || d.crew.most_damaged_count > 0) ? `
+            <div class="border-top border-secondary pt-2 mt-2">
+                ${d.crew.richest_count > 0 ? `<div>💰 Богатейший смены: <b>${d.crew.richest_count}</b> раз (рекорд ${Math.round(d.crew.best_cash)}$)</div>` : ""}
+                ${d.crew.most_damaged_count > 0 ? `<div>🩹 Самый избитый смены: <b>${d.crew.most_damaged_count}</b> раз (макс. ${d.crew.worst_damage} урона)</div>` : ""}
+            </div>` : ""}
+        `);
+
+        const samples = d.crew.announce_samples || [];
+        if (samples.length > 0) {
+            $("#plr-announces-box").html(
+                `<div class="small text-muted border-top border-secondary pt-2 mb-1">Яркие указы и факсы:</div>` +
+                samples.slice(0, 2).map(s => {
+                    const hasFull = Boolean(s.full_text && s.full_text !== s.text);
+                    return `<div class="quote-card py-1 px-2 mb-1">
+                        <div class="small text-info fw-semibold">${esc(s.role || "Сообщение")} <a class="wrapped-link fw-normal" href="/round/${s.round_id}">#${s.round_id}</a></div>
+                        <div class="small text-light opacity-75 announce-preview">«${esc(s.text)}»</div>
+                        ${hasFull ? `<div class="small text-light opacity-75 announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(s.full_text)}»</div>
+                        <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
+                    </div>`;
+                }).join("")
+            );
+        } else {
+            $("#plr-announces-box").empty();
+        }
+
+        // Targeted & Awards
+        let taHtml = "";
+        if (d.targeted.times_targeted > 0) {
+            taHtml += `<div class="mb-2">На ваших персонажей выдано <b>${d.targeted.times_targeted}</b> контрактов:</div>`;
+            taHtml += `<div class="mb-2">${(d.targeted.objective_types || []).map(o => `<span class="badge bg-dark border border-warning me-1 mb-1">${esc(o.name)}: ${o.count}</span>`).join("")}</div>`;
+        } else {
+            taHtml += `<div class="text-muted mb-2">Антагонисты не брали ваших персонажей в цели.</div>`;
+        }
+        taHtml += `<div class="border-top border-warning border-opacity-25 pt-2">
+            <div>Медалей: <b>${(d.targeted.medals || []).length}</b> · Ачивок: <b>${(d.targeted.achievements || []).length}</b></div>`;
+        for (const m of (d.targeted.medals || []).slice(0, 3)) {
+            taHtml += `<div class="mt-1">🏅 <b>${esc(m.title)}</b> — ${esc(m.reason)} (<a class="wrapped-link" href="/round/${m.round_id}">#${m.round_id}</a>)</div>`;
+        }
+        for (const a of (d.targeted.achievements || []).slice(0, 3)) {
+            taHtml += `<div class="mt-1">⭐ <b>${esc(a.title)}</b> — ${esc(a.reason)} (<a class="wrapped-link" href="/round/${a.round_id}">#${a.round_id}</a>)</div>`;
+        }
+        taHtml += `</div>`;
+        $("#plr-targeted-awards-box").html(taHtml);
+
+        // Damage Breakdown & Timing
+        const dmg = d.deaths.damage;
+        $("#plr-main-cause").text(`Главная причина: ${d.deaths.main_cause}`);
+        makeChart("chart-plr-damage", {
+            type: "bar",
+            data: {
+                labels: ["Brute", "Fire", "Toxin", "Oxy", "Brain", "Clone"],
+                datasets: [{
+                    label: "Суммарный урон",
+                    data: [dmg.brute, dmg.fire, dmg.toxin, dmg.oxy, dmg.brain, dmg.clone],
+                    backgroundColor: ["#c42828", "#d96412", "#2c8c3c", "#1875b8", "#7c3fa8", "#b58900"],
+                }]
+            },
+            options: Object.assign(paperSingleChartOptions(), { indexAxis: "y" }),
+        });
+
+        let timingHtml = "";
+        if (d.deaths.avg_death_min > 0) {
+            timingHtml += `<div>⏱️ Среднее время смерти: <b>${d.deaths.avg_death_min}-я мин.</b> смены</div>`;
+        }
+        if (d.deaths.fastest_death && d.deaths.fastest_death.round_id > 0) {
+            const fd = d.deaths.fastest_death;
+            timingHtml += `<div>⚡ Самая быстрая гибель: <b class="text-warning">${esc(fd.label)}</b> (<a class="wrapped-link" href="/round/${fd.round_id}">#${fd.round_id}</a>)</div>`;
+        }
+        if (d.deaths.self_kills > 0) {
+            timingHtml += `<div>💥 Сам себе враг (самоподрывы/суициды по логам): <b class="text-danger">${d.deaths.self_kills}</b></div>`;
+        }
+        $("#plr-death-timing").html(timingHtml || '<span class="text-muted">Смертей по времени не зафиксировано</span>');
+
+        // Personal Favorite Death Rooms (from erro_death.pod)
+        const dRooms = d.deaths.top_death_rooms || [];
+        if (dRooms.length > 0) {
+            $("#plr-death-rooms").html(
+                `<div class="text-muted mb-1"><i class="fa-solid fa-door-closed text-info me-1"></i>Твои бермудские отсеки:</div>` +
+                dRooms.map(rm => `<span class="badge bg-dark me-1 mb-1">${esc(rm.name)}: <b>${rm.count}</b></span>`).join("")
+            ).removeClass("d-none");
+        } else {
+            $("#plr-death-rooms").addClass("d-none").empty();
+        }
+
+        // Nemesis, Victims & Last Phrases
+        renderSimpleRankTable("#plr-nemesis-table", ["Убийца", "Раз"], d.deaths.top_nemesis || [], "char");
+        $("#plr-kills-sub").text(`Всего фрагов: ${fmtNum(d.deaths.kills_total || 0)}`);
+        renderSimpleRankTable("#plr-victims-table", ["Жертва", "Раз"], d.deaths.top_victims || [], "char");
+        renderPlayerLastPhrases();
+
+        // Personal Death Map (multi-map)
+        const activePlrMap = getActivePlayerDeathMap(d.deaths);
+        $("#plr-deathmap-title").text(activePlrMap.title || "Box Station");
+        renderPlayerDeathMapControls(d.deaths, activePlrMap);
+        renderPlayerDeathMap(activePlrMap.points || [], activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key);
+
+        // Personal EORG Deathmatch Arena
+        if (d.has_arena_data && d.arena) {
+            const ar = d.arena;
+            const rankBadge = ar.kills_rank > 0 ? formatRankBadge(ar.kills_rank, ar.kills_peers, ar.kills_top_pct, true) : "";
+            $("#plr-arena-summary").html(`
+                <div class="mb-2">Фрагов на арене: <b class="fs-5 text-warning">${fmtNum(ar.kills)}</b> ${rankBadge}</div>
+                <div class="mb-2">Смертей на арене: <b class="text-danger">${fmtNum(ar.deaths)}</b>${ar.self_kills > 0 ? ` <span class="text-muted">(самоподрывов: ${ar.self_kills})</span>` : ""}</div>
+                <div>Коэффициент K/D: <b class="text-info">${Number(ar.kd_ratio || 0).toFixed(2)}</b></div>
+            `);
+            renderSimpleRankTable("#plr-arena-nemesis", ["Соперник (ckey)", "Раз"], ar.top_nemesis || [], "ckey");
+            renderSimpleRankTable("#plr-arena-victims", ["Жертва (ckey)", "Раз"], ar.top_victims || [], "ckey");
+            $("#plr-arena-section").removeClass("d-none");
+        } else {
+            $("#plr-arena-section").addClass("d-none");
+        }
+
+        // Syndicate Dossier
+        if (d.has_antag_data) {
+            const a = d.antag;
+            const sign = a.year_mmr_delta >= 0 ? "+" : "";
+            $("#plr-antag-summary").html(`
+                <div class="mb-2">Уникальных раундов: <b class="fs-5 text-white">${a.antag_rounds}</b></div>
+                <div class="mb-2">Побед: <b class="text-success">${a.wins}</b> · Винрейт: <b class="text-warning">${a.winrate}%</b></div>
+                <div class="mb-2">Дельта MMR за год: <b class="${a.year_mmr_delta >= 0 ? "text-success" : "text-danger"}">${sign}${a.year_mmr_delta}</b></div>
+                <div class="mb-2">Целей выполнено: <b>${a.completed_objectives} / ${a.total_objectives}</b> (${a.objective_rate}%)</div>
+                <div class="mb-2">Потрачено ТК в Аплинке: <b class="text-danger">${fmtNum(a.total_tc_spent)} TC</b></div>
+                ${a.ling_victims > 0 ? `<div>Поглощено жертв генокрадом: <b class="text-warning">${a.ling_victims}</b></div>` : ""}
+            `);
+            renderAntagTable("#plr-antag-roles-table", "Роль", a.top_roles || []);
+
+            let gearHtml = "";
+            if (a.top_uplink_items && a.top_uplink_items.length > 0) {
+                gearHtml += `<div class="text-muted mb-1">Аплинк:</div>`;
+                gearHtml += a.top_uplink_items.map(u => `<div class="d-flex justify-content-between py-1 border-bottom border-danger border-opacity-25"><span>${esc(u.name)}</span><span><b>${u.count}x</b> (${u.winrate}%)</span></div>`).join("");
+            }
+            if (a.top_ling_powers && a.top_ling_powers.length > 0) {
+                gearHtml += `<div class="text-muted mt-2 mb-1">Гены:</div>`;
+                gearHtml += a.top_ling_powers.map(u => `<span class="badge bg-danger bg-opacity-50 me-1 mb-1">${esc(u.name)} (${u.count})</span>`).join("");
+            }
+            if (a.top_wizard_spells && a.top_wizard_spells.length > 0) {
+                gearHtml += `<div class="text-muted mt-2 mb-1">Магия:</div>`;
+                gearHtml += a.top_wizard_spells.map(u => `<span class="badge bg-dark border border-danger me-1 mb-1">${esc(u.name)} (${u.count})</span>`).join("");
+            }
+            $("#plr-antag-gear-box").html(gearHtml || '<div class="text-muted">Закупов в этом году не зафиксировано.</div>');
+        } else {
+            $("#plr-antag-summary").html('<div class="text-success fw-bold">Чист перед NanoTrasen!</div><div class="text-muted mt-1">В этом году раундов на ролях антагониста не найдено.</div>');
+            $("#plr-antag-roles-table").html("");
+            $("#plr-antag-gear-box").html('<div class="text-muted">Аплинк ни разу не открывался.</div>');
+        }
+    }
+
+    function formatRankBadge(rank, totalPeers, topPct, isInline) {
+        if (!rank || rank <= 0) return "";
+        if (isInline && rank > 10 && topPct > 25) return "";
+
+        let medalCls = "rank-top";
+        let text = "";
+        if (rank === 1) {
+            medalCls = "rank-1";
+            text = isInline ? "🏆 #1" : `🏆 #1 из ${fmtNum(totalPeers)}`;
+        } else if (rank === 2) {
+            medalCls = "rank-2";
+            text = isInline ? "🥈 #2" : `🥈 #2 из ${fmtNum(totalPeers)}`;
+        } else if (rank === 3) {
+            medalCls = "rank-3";
+            text = isInline ? "🥉 #3" : `🥉 #3 из ${fmtNum(totalPeers)}`;
+        } else if (rank <= 10) {
+            text = isInline ? `#${rank}` : `#${rank} · Топ-${topPct}%`;
+        } else {
+            text = isInline ? `Топ-${topPct}%` : `Топ-${topPct}% (#${rank} из ${fmtNum(totalPeers)})`;
+        }
+        const baseCls = isInline ? "inline-rank-badge rank-medal" : "rank-medal";
+        return `<span class="${baseCls} ${medalCls}" title="#${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%">${text}</span>`;
+    }
+
+    function renderPlayerRankingsAndBenchmarks(d) {
+        const rankings = d.rankings || [];
+        const benchmarks = d.benchmarks || [];
+        if (rankings.length === 0 && benchmarks.length === 0) {
+            $("#plr-rankings-section").addClass("d-none");
+            return;
+        }
+        $("#plr-rankings-section").removeClass("d-none");
+        const charCount = (d.characters || []).length;
+        $("#plr-rankings-scope-note").text(
+            charCount > 1
+                ? `Суммарно по ${charCount} выбранным персонажам vs игроки года`
+                : "Сравнение со всеми активными игроками года"
+        );
+
+        if (rankings.length > 0) {
+            let rHtml = "";
+            for (const r of rankings) {
+                const fillPct = r.rank === 1 ? 100 : Math.max(6, Math.min(100, 101 - (r.top_pct || 100)));
+                const barColor = r.rank === 1 ? "bg-warning" : (r.theme === "syndicate" ? "bg-danger" : (r.theme === "medbay" ? "bg-success" : "bg-info"));
+                rHtml += `<div class="col-sm-6">
+                    <div class="rank-card rank-theme-${esc(r.theme || "nt")}">
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                            <div class="small fw-semibold text-light">
+                                <i class="fa-solid ${esc(r.icon)} me-1 opacity-75"></i>${esc(r.title)}
+                            </div>
+                            ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false)}
+                        </div>
+                        <div class="fs-5 fw-bold text-white">${esc(r.value_label)}</div>
+                        <div class="progress wrapped-progress my-1" style="height:5px;">
+                            <div class="progress-bar ${barColor}" style="width:${fillPct}%"></div>
+                        </div>
+                        <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;">
+                            <span>Обошёл ${r.beat_pct}% игроков</span>
+                        </div>
+                        <div class="text-muted text-truncate" style="font-size:0.72rem;" title="${esc(r.leader_label)}">${esc(r.leader_label)}</div>
+                    </div>
+                </div>`;
+            }
+            $("#plr-rankings-grid").html(rHtml);
+        } else {
+            $("#plr-rankings-grid").html('<div class="col-12 text-muted small">Недостаточно данных для сравнения с другими игроками.</div>');
+        }
+
+        if (benchmarks.length > 0) {
+            let bHtml = "";
+            for (const b of benchmarks) {
+                const maxScale = Math.max(b.leader_val || 0, b.player_val || 0, b.avg_val || 0, 1);
+                const playerPct = Math.max(3, Math.min(100, Math.round((b.player_val / maxScale) * 100)));
+                const avgPct = Math.max(2, Math.min(98, Math.round((b.avg_val / maxScale) * 100)));
+                const diffCls = b.is_above_avg ? "text-success" : "text-warning";
+                const fillCls = b.is_above_avg ? "" : "below-avg";
+                bHtml += `<div class="benchmark-row">
+                    <div class="d-flex justify-content-between align-items-baseline gap-2 small">
+                        <span class="text-light fw-semibold">${esc(b.label)}</span>
+                        <span><b class="text-white">${esc(b.player_text)}</b> <span class="${diffCls} ms-1" style="font-size:0.76rem;">(${esc(b.diff_from_avg)})</span></span>
+                    </div>
+                    <div class="benchmark-track">
+                        <div class="benchmark-fill ${fillCls}" style="width:${playerPct}%"></div>
+                        <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(b.avg_text)}"></div>
+                    </div>
+                    <div class="d-flex justify-content-between text-muted" style="font-size:0.73rem;">
+                        <span>Среднее по станции: <b class="text-danger">${esc(b.avg_text)}</b></span>
+                        <span>Рекорд #1: <b class="text-info">${esc(b.leader_text)}</b></span>
+                    </div>
+                </div>`;
+            }
+            $("#plr-benchmarks-list").html(bHtml);
+        } else {
+            $("#plr-benchmarks-list").html('<div class="text-muted small">Нет данных для сравнения.</div>');
+        }
+    }
+
+    function renderPlayerLastPhrases() {
+        const list = state.playerData?.deaths?.last_phrases || [];
+        $("#btn-shuffle-plr-phrases").toggleClass("d-none", list.length <= 4);
+        if (list.length === 0) {
+            $("#plr-last-phrases").html('<div class="text-muted small">Предсмертных фраз не найдено.</div>');
+            return;
+        }
+        const slice = [];
+        const take = Math.min(4, list.length);
+        for (let i = 0; i < take; i++) {
+            slice.push(list[(state.plrPhraseOffset + i) % list.length]);
+        }
+        $("#plr-last-phrases").html(slice.map(q =>
+            `<div class="quote-card medbay-quote">
+                <div class="fst-italic">«${esc(q.text)}»</div>
+                <div class="small text-muted">${esc(q.author)} (${esc(q.role)}) · <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a></div>
+            </div>`
+        ).join(""));
+    }
+
+    function getActivePlayerDeathMap(deaths) {
+        const maps = (deaths && deaths.death_maps) || [];
+        if (maps.length > 0) {
+            return maps.find(m => m.map_key === state.playerHeatmapMapKey) || maps[0];
+        }
+        return {
+            map_key: "box",
+            title: (deaths && deaths.death_map_title) || "Box Station",
+            image_url: (deaths && deaths.death_map_image) || "/web/static/images/nanomap_exodus_1.png",
+            total_deaths: (deaths && deaths.total_deaths) || 0,
+            points: (deaths && deaths.death_points) || [],
+        };
+    }
+
+    function renderPlayerDeathMapControls(deaths, activeMap) {
+        const maps = (deaths && deaths.death_maps) || [];
+        if (maps.length > 1) {
+            let html = "";
+            for (const m of maps) {
+                const active = m.map_key === activeMap.map_key ? "btn-primary active" : "btn-outline-secondary";
+                html += `<button type="button" class="btn ${active} hm-map-pill plr-hm-map-pill" data-map-key="${esc(m.map_key)}">${esc(m.title)} (${m.total_deaths})</button>`;
+            }
+            $("#plr-hm-map-pills").html(html).removeClass("d-none");
+        } else {
+            $("#plr-hm-map-pills").addClass("d-none").empty();
+        }
+
+        const pts = activeMap.points || [];
+        if (pts.length === 0) {
+            $("#plr-hm-topspots").empty();
+            return;
+        }
+        const top = pts.slice(0, 4);
+        let spotsHtml = `<div class="text-muted" style="font-size:0.7rem;">Частые точки гибели (клик — приблизить):</div>`;
+        for (const p of top) {
+            const extra = [];
+            if (p.top_role) extra.push(esc(p.top_role));
+            if (p.last_killer) extra.push(`от ${esc(p.last_killer)}`);
+            if (p.round_id) extra.push(`#${p.round_id}`);
+            spotsHtml += `<button type="button" class="hm-personal-spot-btn" data-x="${p.x}" data-y="${p.y}">
+                <span class="text-truncate">(${p.x}, ${p.y})${extra.length ? ` · ${extra.join(" · ")}` : ""}</span>
+                <span class="text-danger fw-bold text-nowrap">${p.count}×</span>
+            </button>`;
+        }
+        $("#plr-hm-topspots").html(spotsHtml);
+    }
+
+    function drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey) {
+        const canvas = document.getElementById("plr-deathmap-canvas");
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        loadNanomap(imgUrl, img => {
+            ctx.fillStyle = "#050a10";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            ctx.save();
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img, plrCam.viewX, plrCam.viewY, plrCam.viewSize, plrCam.viewSize, 0, 0, 1024, 1024);
+            ctx.restore();
+
+            ctx.fillStyle = "rgba(4, 9, 16, 0.28)";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            drawTacticalGrid(ctx, plrCam);
+
+            if (!pts || pts.length === 0) {
+                ctx.fillStyle = "rgba(255,255,255,0.85)";
+                ctx.font = "bold 28px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText(`Нет зафиксированных смертей на ${mapTitle || "станции"}`, 512, 512);
+                plrCam.syncUI();
+                return;
+            }
+
+            const overlay = getOrBuildHeatmapOverlay(pts, "deaths", "heat");
+            if (overlay) {
+                ctx.save();
+                ctx.imageSmoothingEnabled = true;
+                ctx.drawImage(overlay.canvas, plrCam.viewX, plrCam.viewY, plrCam.viewSize, plrCam.viewSize, 0, 0, 1024, 1024);
+                ctx.restore();
+            }
+
+            // Crisp tactical markers sorted ascending so repeat death spots sit on top
+            const scale = 1024 / plrCam.viewSize;
+            const sortedAsc = pts.slice().sort((a, b) => a.count - b.count);
+            for (const p of sortedAsc) {
+                const sx = (p.x * 4 - 3 - plrCam.viewX) * scale;
+                const sy = (1027 - p.y * 4 - plrCam.viewY) * scale;
+                if (sx < -20 || sx > 1044 || sy < -20 || sy > 1044) continue;
+                const r = Math.max(5.5, Math.min(13, 4.5 + Math.min(p.count, 6) * 0.95 + Math.sqrt(scale) * 1.1));
+                ctx.fillStyle = p.count > 1 ? "rgba(251, 191, 36, 0.92)" : "rgba(239, 68, 68, 0.86)";
+                ctx.strokeStyle = p.count > 1 ? "#ffffff" : "#38bdf8";
+                ctx.lineWidth = p.count > 1 ? 2.4 : 1.6;
+                ctx.beginPath();
+                ctx.arc(sx, sy, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            drawHoverTileHighlight(ctx, plrCam);
+            plrCam.syncUI();
+        });
+    }
+
+    function renderPlayerDeathMap(pts, imgUrl, mapTitle, mapKey) {
+        if (mapKey && plrCam.mapKey !== mapKey) {
+            plrCam.setMap(mapKey, true);
+        }
+        drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey);
+    }
+
+    // ==================== POSTER CANVAS (1200x630) ====================
+    function drawPoster() {
+        const canvas = document.getElementById("wrapped-poster-canvas");
+        if (canvas) drawPosterToCanvas(canvas);
+    }
+
+    function getPosterThemeColors(isPlayer) {
+        const theme = isPlayer ? (state.playerData.archetype.theme || "nt") : "nt";
+        switch (theme) {
+            case "syndicate":
+                return {
+                    isSyndie: true,
+                    bg0: "#630404", bg1: "#250202",
+                    barColor: "#910101", cardBg: "rgba(20, 2, 2, 0.85)",
+                    border: "#ef4444", ink: "#fdf2f2", muted: "#d7a6a6",
+                    accent: "#ff6b6b", sub: "#ffd166", stamp: "SYNDICATE"
+                };
+            case "medbay":
+                return {
+                    isSyndie: false,
+                    bg0: "#eff6f5", bg1: "#deecea",
+                    barColor: "#0e8a84", cardBg: "#fbfefd",
+                    border: "#5c8c89", ink: "#1d2732", muted: "#4c5d6a",
+                    accent: "#0e8a84", sub: "#0a5f5b", stamp: "MEDBAY CLEAR"
+                };
+            case "gold":
+                return {
+                    isSyndie: false,
+                    bg0: "#fbf3df", bg1: "#f0e1be",
+                    barColor: "#b5820d", cardBg: "#fffaf0",
+                    border: "#a3833b", ink: "#1d2732", muted: "#5c5036",
+                    accent: "#b5820d", sub: "#7a5000", stamp: "COMMENDED"
+                };
+            default:
+                return {
+                    isSyndie: false,
+                    bg0: "#fbf3e5", bg1: "#eee1cc",
+                    barColor: "#4f687e", cardBg: "#fdf8ee",
+                    border: "#4f687e", ink: "#1d2732", muted: "#4c5d6a",
+                    accent: "#1c71b1", sub: "#104f7b", stamp: "APPROVED"
+                };
+        }
+    }
+
+    function drawPosterNanotrasenEmblem(ctx, x, y, w, h, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(w / 425, h / 200);
+        ctx.fillStyle = color;
+        const p1 = new Path2D("M178.004.039H106.8a6.761 6.026 0 0 0-6.761 6.025v187.872a6.761 6.026 0 0 0 6.761 6.025h53.107a6.761 6.026 0 0 0 6.762-6.025V92.392l72.216 104.7a6.761 6.026 0 0 0 5.76 2.87H318.2a6.761 6.026 0 0 0 6.761-6.026V6.064A6.761 6.026 0 0 0 318.2.04h-54.717a6.761 6.026 0 0 0-6.76 6.025v102.62L183.763 2.909a6.761 6.026 0 0 0-5.76-2.87z");
+        const p2 = new Path2D("M4.845 22.109A13.412 12.502 0 0 1 13.478.039h66.118A5.365 5 0 0 1 84.96 5.04v79.88z");
+        const p3 = new Path2D("M420.155 177.891a13.412 12.502 0 0 1-8.633 22.07h-66.118a5.365 5 0 0 1-5.365-5.001v-79.88z");
+        ctx.fill(p1);
+        ctx.fill(p2);
+        ctx.fill(p3);
+        ctx.restore();
+    }
+
+    function drawPosterStamp(ctx, text, cx, cy, color) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.18);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(-98, -24, 196, 48);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-93, -19, 186, 38);
+        ctx.fillStyle = color;
+        ctx.font = "bold 20px 'Arial Narrow', Verdana, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, 0, 1, 176);
+        ctx.restore();
+    }
+
+    function drawPosterToCanvas(canvas) {
+        const ctx = canvas.getContext("2d");
+        const isPlayer = state.mode === "player" && state.playerData;
+        const pal = getPosterThemeColors(isPlayer);
+
+        // Background
+        const bgGrad = ctx.createLinearGradient(0, 0, 1200, 630);
+        bgGrad.addColorStop(0, pal.bg0);
+        bgGrad.addColorStop(1, pal.bg1);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, 1200, 630);
+
+        if (pal.isSyndie) {
+            // Subtle Syndicate grid + hazard top stripe
+            ctx.strokeStyle = "rgba(255, 100, 100, 0.08)";
+            ctx.lineWidth = 1;
+            for (let gx = 40; gx < 1200; gx += 60) {
+                ctx.beginPath(); ctx.moveTo(gx, 20); ctx.lineTo(gx, 610); ctx.stroke();
+            }
+            ctx.fillStyle = pal.barColor;
+            ctx.fillRect(20, 20, 1160, 22);
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(20, 20, 1160, 590);
+        } else {
+            // Subtle graph-paper lines, left ledger margin & binder holes
+            ctx.strokeStyle = "rgba(79, 104, 126, 0.09)";
+            ctx.lineWidth = 1;
+            for (let gx = 64; gx < 1180; gx += 48) {
+                ctx.beginPath(); ctx.moveTo(gx, 22); ctx.lineTo(gx, 608); ctx.stroke();
+            }
+            for (let gy = 48; gy < 608; gy += 48) {
+                ctx.beginPath(); ctx.moveTo(22, gy); ctx.lineTo(1178, gy); ctx.stroke();
+            }
+            // Crimson margin rule
+            ctx.strokeStyle = "rgba(157, 43, 43, 0.35)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(64, 20); ctx.lineTo(64, 610); ctx.stroke();
+            // Binder punch holes
+            for (let hy = 62; hy <= 575; hy += 74) {
+                ctx.fillStyle = "#0c1929";
+                ctx.beginPath(); ctx.arc(41, hy, 7, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = "#7f93a1";
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
+            // Outer steel frame
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(20, 20, 1160, 590);
+            ctx.lineWidth = 1;
+            ctx.strokeRect(25, 25, 1150, 580);
+        }
+
+        const contentX = pal.isSyndie ? 54 : 84;
+        const headerY = pal.isSyndie ? 50 : 42;
+
+        if (!pal.isSyndie) {
+            // Left Classified Emblem Box matching dossier_empty.png
+            ctx.fillStyle = "rgba(255, 252, 245, 0.72)";
+            ctx.fillRect(contentX, headerY, 134, 112);
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 2.5;
+            ctx.strokeRect(contentX, headerY, 134, 112);
+            drawPosterNanotrasenEmblem(ctx, contentX + 24, headerY + 14, 86, 50, pal.border);
+            ctx.fillStyle = pal.border;
+            ctx.font = "bold 11px Consolas, monospace";
+            ctx.textAlign = "center";
+            ctx.fillText("CLASSIFIED", contentX + 67, headerY + 86);
+            ctx.fillText("INFORMATION", contentX + 67, headerY + 101);
+
+            // Thick steel Title Bar
+            const barX = contentX + 150;
+            const barW = 1152 - barX;
+            ctx.fillStyle = "rgba(255, 252, 245, 0.55)";
+            ctx.fillRect(barX, headerY, barW, 112);
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 5;
+            ctx.strokeRect(barX, headerY, barW, 112);
+        }
+
+        const titleX = pal.isSyndie ? contentX : contentX + 172;
+        const titleMaxW = pal.isSyndie ? 760 : 640;
+        ctx.textAlign = "left";
+        ctx.fillStyle = pal.sub;
+        ctx.font = "bold 16px Consolas, monospace";
+        ctx.fillText(`TAU CETI STATION // ИТОГИ ${state.year} ГОДА`, titleX, headerY + 32);
+
+        if (!isPlayer && state.serverData) {
+            const d = state.serverData;
+            ctx.fillStyle = pal.ink;
+            ctx.font = "bold 36px 'Arial Narrow', Verdana, sans-serif";
+            ctx.fillText("ДОСЬЕ ЦЕНТКОМА: ХРОНИКА СТАНЦИИ", titleX, headerY + 76, titleMaxW);
+
+            ctx.fillStyle = pal.muted;
+            ctx.font = "15px Verdana, sans-serif";
+            ctx.fillText("CENTCOM EMPLOYEE BUREAU · NSS EXODUS", titleX, headerY + 100, titleMaxW);
+
+            const posterAvgClown = d.overview.total_rounds > 0
+                ? (d.chaos_and_economy.clown_abuse / d.overview.total_rounds).toFixed(1)
+                : "0";
+            const cards = [
+                { k: "СМЕН ЗА ГОД", v: fmtNum(d.overview.total_rounds), s: `Всего ${formatTotalDaysFromHours(d.overview.total_hours)} раундов` },
+                { k: "ЧЕЛОВЕКО-СМЕН", v: fmtNum(d.overview.total_crew_entries), s: `Ср. ${d.overview.avg_crew_per_round} · Пик: ${d.overview.peak_crew} чел.` },
+                { k: "СМЕРТЕЙ / ЯДЕРОК", v: `${fmtNum(d.chaos_and_economy.total_deaths)} / ${d.chaos_and_economy.nuked_count}`, s: `Без Капитана: ${d.chaos_and_economy.captainless_pct}%` },
+                { k: "УДАРОВ ПО КЛОУНУ", v: fmtNum(d.chaos_and_economy.clown_abuse), s: `~${posterAvgClown}/смену · Яна: ${d.antag_meta.ian_meat_count}x` },
+            ];
+            drawPosterCards(ctx, cards, contentX, 198, pal);
+
+            const topMode = (d.top_modes || [])[0];
+            const topUplink = (d.antag_meta.top_uplink_items || [])[0];
+            const topHero = (d.hall_of_fame.top_workaholics || [])[0];
+            ctx.fillStyle = pal.ink;
+            ctx.font = "18px Verdana, sans-serif";
+            ctx.fillText(`Главный режим: ${topMode ? `${topMode.name} (${topMode.count})` : "—"}`, contentX, 440, 720);
+            ctx.fillText(`Хит Аплинка: ${topUplink ? `${topUplink.name} (${topUplink.count}x)` : "—"}`, contentX, 478, 720);
+            ctx.fillText(`Главный работяга: ${topHero ? `${topHero.name} (${topHero.count} смен)` : "—"}`, contentX, 516, 720);
+
+            drawPosterSparkline(ctx, (d.monthly_activity || []).map(m => m.rounds), 835, 398, 315, 145, pal, "Смены по месяцам");
+            drawPosterStamp(ctx, "APPROVED // ЦК", 1042, 98, "rgba(157, 43, 43, 0.72)");
+        } else if (isPlayer) {
+            const d = state.playerData;
+            const titleId = d.ckey ? d.ckey.toUpperCase() : (d.characters[0] || "СОТРУДНИК");
+            ctx.fillStyle = pal.ink;
+            ctx.font = "bold 32px 'Arial Narrow', Verdana, sans-serif";
+            ctx.fillText(`${titleId} — ${d.archetype.title}`, titleX, headerY + 72, titleMaxW);
+
+            ctx.fillStyle = pal.isSyndie ? "#ffd166" : "#8a5400";
+            ctx.font = "bold 16px Verdana, sans-serif";
+            ctx.fillText(d.archetype.subtitle, titleX, headerY + 98, titleMaxW);
+
+            if (d.percentiles && d.percentiles.length > 0) {
+                const topBadge = d.percentiles[0];
+                const bx = 835;
+                const by = 162;
+                const bw = 315;
+                const bh = 26;
+                ctx.fillStyle = pal.isSyndie ? "rgba(20, 2, 2, 0.85)" : "#fbf0cf";
+                ctx.fillRect(bx, by, bw, bh);
+                ctx.strokeStyle = pal.isSyndie ? "#fbbf24" : "#b5820d";
+                ctx.lineWidth = 1.5;
+                ctx.strokeRect(bx, by, bw, bh);
+                ctx.fillStyle = pal.isSyndie ? "#fef08a" : "#6b4500";
+                ctx.font = "bold 12px Consolas, monospace";
+                ctx.textAlign = "center";
+                ctx.fillText(topBadge.label, bx + bw / 2, by + 17, bw - 16);
+                ctx.textAlign = "left";
+            }
+
+            const cards = [
+                { k: "СМЕН ЗА ЭКИПАЖ", v: fmtNum(d.crew.total_shifts), s: `${d.crew.active_days} активных дней` },
+                { k: "ВЫЖИВАЕМОСТЬ", v: `${d.crew.survival_rate}%`, s: `Смертей: ${d.deaths.total_deaths} · Фрагов: ${d.deaths.kills_total || 0}` },
+                { k: "АНТАГ-РАУНДОВ", v: fmtNum(d.antag.antag_rounds), s: `Винрейт: ${d.antag.winrate}%` },
+                { k: "ЦЕЛЬЮ СИНДИКАТА", v: fmtNum(d.targeted.times_targeted), s: `Пережито: ${d.targeted.survival_pct}%` },
+            ];
+            drawPosterCards(ctx, cards, contentX, 198, pal);
+
+            const favJob = (d.crew.top_jobs || [])[0];
+            const jobRankNote = favJob && favJob.rank > 0 && (favJob.rank <= 10 || favJob.top_pct <= 25)
+                ? (favJob.rank <= 3 ? ` · #${favJob.rank} на станции` : ` · Топ-${favJob.top_pct}%`)
+                : "";
+            const buddy = (d.crew.combat_buddies || [])[0];
+            const nemesis = (d.deaths.top_nemesis || [])[0];
+            ctx.fillStyle = pal.ink;
+            ctx.font = "18px Verdana, sans-serif";
+            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"}`, contentX, 440, 720);
+            ctx.fillText(`Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`, contentX, 478, 720);
+            ctx.fillText(`Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет"} · Причина: ${d.deaths.main_cause}`, contentX, 516, 720);
+
+            drawPosterSparkline(ctx, (d.crew.monthly || []).map(m => Math.max(m.crew_shifts || 0, m.antag_rounds || 0)), 835, 398, 315, 145, pal, "Активность по месяцам");
+            drawPosterStamp(ctx, pal.stamp, 1046, 98, pal.isSyndie ? "rgba(255, 92, 92, 0.82)" : "rgba(157, 43, 43, 0.72)");
+        }
+
+        ctx.fillStyle = pal.muted;
+        ctx.font = "13px Consolas, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("CONFIDENTIAL DOCUMENT PREPARED BY CENTCOM EMPLOYEE BUREAU", contentX, 586);
+        ctx.textAlign = "right";
+        ctx.fillText("ProjectTau /wrapped · Tau Ceti Classic", 1150, 586);
+        ctx.textAlign = "left";
+    }
+
+    function drawPosterCards(ctx, cards, startX, y, pal) {
+        const totalAvail = 1150 - startX;
+        const gap = 18;
+        const w = Math.floor((totalAvail - gap * 3) / 4);
+        const h = 172;
+        cards.forEach((c, idx) => {
+            const x = startX + idx * (w + gap);
+            ctx.fillStyle = pal.cardBg;
+            ctx.fillRect(x, y, w, h);
+            ctx.strokeStyle = pal.isSyndie ? "rgba(239, 68, 68, 0.55)" : "#9cabb2";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(x, y, w, h);
+
+            // Top & left department accent stripe
+            ctx.fillStyle = pal.accent;
+            ctx.fillRect(x, y, w, 4);
+            ctx.fillRect(x, y, 4, h);
+
+            ctx.fillStyle = pal.muted;
+            ctx.font = "bold 12px Consolas, monospace";
+            ctx.textAlign = "left";
+            ctx.fillText(c.k, x + 16, y + 32, w - 28);
+
+            ctx.fillStyle = pal.ink;
+            ctx.font = "bold 34px 'Arial Narrow', Verdana, sans-serif";
+            ctx.fillText(c.v, x + 16, y + 92, w - 28);
+
+            ctx.fillStyle = pal.sub;
+            ctx.font = "14px Verdana, sans-serif";
+            ctx.fillText(c.s, x + 16, y + 140, w - 28);
+        });
+    }
+
+    function drawPosterSparkline(ctx, values, x, y, w, h, pal, label) {
+        ctx.fillStyle = pal.cardBg;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = pal.isSyndie ? "rgba(239, 68, 68, 0.45)" : pal.border;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, w, h);
+
+        ctx.fillStyle = pal.muted;
+        ctx.font = "bold 12px Consolas, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(label.toUpperCase(), x + 12, y + 20);
+
+        const maxVal = Math.max(...values, 1);
+        const barGap = 4;
+        const innerW = w - 24;
+        const barW = Math.floor((innerW - barGap * 11) / 12);
+        const baseY = y + h - 24;
+        const maxBarH = h - 54;
+
+        values.slice(0, 12).forEach((v, idx) => {
+            const bh = Math.max(3, Math.round((v / maxVal) * maxBarH));
+            const bx = x + 12 + idx * (barW + barGap);
+            ctx.fillStyle = v > 0 ? pal.accent : (pal.isSyndie ? "rgba(255, 255, 255, 0.14)" : "rgba(79, 104, 126, 0.2)");
+            ctx.fillRect(bx, baseY - bh, barW, bh);
+
+            ctx.fillStyle = pal.muted;
+            ctx.font = "10px Consolas, monospace";
+            ctx.textAlign = "center";
+            ctx.fillText(MONTHS_RU[idx][0], bx + barW / 2, y + h - 8);
+        });
+        ctx.textAlign = "left";
+    }
+
+    function downloadPosterPNG() {
+        const canvas = document.getElementById("wrapped-poster-canvas");
+        if (!canvas) return;
+        const link = document.createElement("a");
+        const suffix = state.mode === "player" ? (state.ckey || state.chars[0] || "player") : "station";
+        link.download = `tauceti-wrapped-${state.year}-${suffix}.png`;
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+    }
+
+    function copyPosterToClipboard(btnSel) {
+        const canvas = document.getElementById("wrapped-poster-canvas");
+        const btn = $(btnSel);
+        if (!canvas) return;
+        if (!navigator.clipboard || typeof ClipboardItem === "undefined" || !navigator.clipboard.write) {
+            const orig = btn.html();
+            btn.html('<i class="fa-solid fa-circle-info me-1"></i> Скачайте PNG рядом');
+            setTimeout(() => btn.html(orig), 2200);
+            return;
+        }
+        canvas.toBlob(blob => {
+            if (!blob) return;
+            navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]).then(() => {
+                const orig = btn.html();
+                btn.html('<i class="fa-solid fa-check me-1"></i> Скопировано PNG!');
+                setTimeout(() => btn.html(orig), 2000);
+            }).catch(() => {
+                const orig = btn.html();
+                btn.html('<i class="fa-solid fa-circle-info me-1"></i> Скачайте PNG рядом');
+                setTimeout(() => btn.html(orig), 2200);
+            });
+        }, "image/png");
+    }
+
+    // ==================== TABLE & CHART HELPERS ====================
+    function renderProgressList(sel, rows, barColorClass, unitSuffix) {
+        if (!rows || rows.length === 0) {
+            $(sel).html('<div class="text-muted small">Нет данных</div>');
+            return;
+        }
+        const unit = unitSuffix || "";
+        const total = rows.reduce((acc, r) => acc + (r.count || 0), 0) || 1;
+        const top = rows.slice(0, 6);
+        const maxCnt = Math.max(...top.map(r => r.count || 0), 1);
+        let html = "";
+        for (const r of top) {
+            const sharePct = Math.round((r.count * 1000) / total) / 10;
+            const barPct = Math.max(4, Math.round((r.count * 100) / maxCnt));
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
+            html += `<div class="mb-2">
+                <div class="d-flex justify-content-between small">
+                    <span class="text-truncate me-2">${esc(r.name)}${rankBadge}</span>
+                    <span class="text-nowrap"><b>${fmtNum(r.count)}${esc(unit)}</b> <span class="text-muted">(${sharePct}%)</span></span>
+                </div>
+                <div class="progress wrapped-progress" style="height:7px;">
+                    <div class="progress-bar ${barColorClass || "bg-info"}" style="width:${barPct}%"></div>
+                </div>
+            </div>`;
+        }
+        $(sel).html(html);
+    }
+
+    function renderSimpleRankTable(sel, headers, rows, clickMode) {
+        if (!rows || rows.length === 0) {
+            $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
+            return;
+        }
+        let html = `<thead><tr><th>#</th><th>${esc(headers[0])}</th><th class="text-end">${esc(headers[1])}</th></tr></thead><tbody>`;
+        rows.forEach((r, idx) => {
+            let nameHtml = esc(r.name);
+            if (clickMode === "char") {
+                nameHtml = `<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(r.name)}">${esc(r.name)}</span>`;
+            } else if (clickMode === "ckey") {
+                nameHtml = `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(r.name)}">${esc(r.name)}</span>`;
+            }
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
+            html += `<tr><td class="text-muted">${idx + 1}</td><td>${nameHtml}${rankBadge}</td><td class="text-end fw-bold">${fmtNum(r.count)}</td></tr>`;
+        });
+        html += "</tbody>";
+        $(sel).html(html);
+    }
+
+    function renderAntagTable(sel, colName, rows, clickMode) {
+        if (!rows || rows.length === 0) {
+            $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
+            return;
+        }
+        let html = `<thead><tr><th>${esc(colName)}</th><th class="text-end">Игр</th><th class="text-end">Побед</th><th class="text-end">WR</th></tr></thead><tbody>`;
+        for (const r of rows) {
+            const cls = r.winrate >= 60 ? "text-success" : (r.winrate < 35 ? "text-danger" : "text-warning");
+            const nameHtml = clickMode === "ckey"
+                ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(r.name)}">${esc(r.name)}</span>`
+                : esc(r.name);
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
+            html += `<tr>
+                <td>${nameHtml}${rankBadge}</td>
+                <td class="text-end">${fmtNum(r.count)}</td>
+                <td class="text-end">${fmtNum(r.wins)}</td>
+                <td class="text-end fw-bold ${cls}">${r.winrate}%</td>
+            </tr>`;
+        }
+        html += "</tbody>";
+        $(sel).html(html);
+    }
+
+    function renderPurchaseTable(sel, colName, rows) {
+        if (!rows || rows.length === 0) {
+            $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
+            return;
+        }
+        let html = `<thead><tr><th>${esc(colName)}</th><th class="text-end">Раундов</th><th class="text-end">WR</th></tr></thead><tbody>`;
+        for (const r of rows) {
+            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.count)}</td><td class="text-end text-warning">${r.winrate}%</td></tr>`;
+        }
+        html += "</tbody>";
+        $(sel).html(html);
+    }
+
+    function renderStealTable(sel, rows) {
+        if (!rows || rows.length === 0) {
+            $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
+            return;
+        }
+        let html = `<thead><tr><th>Цель</th><th class="text-end">Заказов</th><th class="text-end">Успех</th></tr></thead><tbody>`;
+        for (const r of rows) {
+            const cls = r.success_rate >= 45 ? "text-success" : (r.success_rate < 30 ? "text-danger" : "text-warning");
+            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.attempts)}</td><td class="text-end fw-bold ${cls}">${r.success_rate}%</td></tr>`;
+        }
+        html += "</tbody>";
+        $(sel).html(html);
+    }
+
+    function renderJobRiskTable(sel, rows, isSafe) {
+        if (!rows || rows.length === 0) {
+            $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
+            return;
+        }
+        const limit = isSafe ? 5 : 6;
+        const rateHeader = isSafe ? "Выжив." : "Смертн.";
+        const rateCls = isSafe ? "text-success" : "text-danger";
+        let html = `<thead><tr><th>Должность</th><th class="text-end">${rateHeader}</th></tr></thead><tbody>`;
+        for (const r of rows.slice(0, limit)) {
+            const rateVal = isSafe ? r.survival_rate : r.death_rate;
+            const tip = `${fmtNum(r.deaths)} смертей из ${fmtNum(r.shifts)} смен`;
+            html += `<tr title="${esc(tip)}">
+                <td>${esc(r.job)} <span class="text-muted">(${fmtNum(r.shifts)})</span></td>
+                <td class="text-end fw-bold ${rateCls}">${rateVal}%</td>
+            </tr>`;
+        }
+        html += "</tbody>";
+        $(sel).html(html);
+    }
+
+    function paperSingleChartOptions() {
+        return {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 250 },
+            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
+            scales: {
+                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
+                y: { beginAtZero: true, ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
+            }
+        };
+    }
+
+    function paperDualAxisChartOptions(yLabel, y1Label) {
+        return {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 250 },
+            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
+            scales: {
+                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
+                y: {
+                    type: "linear", position: "left", beginAtZero: true,
+                    title: { display: true, text: yLabel, color: "#104f7b" },
+                    ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" },
+                },
+                y1: {
+                    type: "linear", position: "right", beginAtZero: true,
+                    title: { display: true, text: y1Label, color: "#903e4c" },
+                    ticks: { color: "#903e4c" }, grid: { drawOnChartArea: false },
+                }
+            }
+        };
+    }
+
+    $(document).ready(init);
+})();

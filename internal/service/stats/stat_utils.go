@@ -210,6 +210,9 @@ func IsRoundStartLeaver(stat domain.LeaveStats) bool {
 	if err != nil {
 		return false
 	}
+	if roundTime.Hour > 0 {
+		return false
+	}
 	if stat.LeaveType == Cryo && roundTime.Min < 15 {
 		return false
 	}

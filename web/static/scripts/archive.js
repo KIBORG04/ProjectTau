@@ -10,7 +10,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const path = location.pathname.replace(/\/$/, '') || '/';
     const section = path === '/round' || path.startsWith('/round/') ? '/rounds'
         : path === '/player' || path.startsWith('/player/') ? '/finder'
-            : path;
+            : path === '/wrapped' || path.startsWith('/wrapped/') ? '/wrapped'
+                : path;
     for (const link of document.querySelectorAll('#archive-navigation a')) {
         if (link.pathname !== section) continue;
         link.classList.add('active');
