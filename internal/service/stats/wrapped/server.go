@@ -301,7 +301,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		ResearchDone       int64
 		FoodEaten          int64
 		MealsCooked        int64
-		MessCleaned        int64
+		MessUncleaned      int64
 		PowerLossEvents    int64
 		EventsEndured      int64
 		ClownAbuse         int64
@@ -333,12 +333,12 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			COALESCE(SUM(s.researchdone), 0)::bigint AS research_done,
 			COALESCE(SUM(s.foodeaten), 0)::bigint AS food_eaten,
 			COALESCE(SUM(s.meals), 0)::bigint AS meals_cooked,
-			COALESCE(SUM(s.mess), 0)::bigint AS mess_cleaned,
+			COALESCE(SUM(s.mess), 0)::bigint AS mess_uncleaned,
 			COALESCE(SUM(s.powerloss), 0)::bigint AS power_loss_events,
 			COALESCE(SUM(s.eventsendured), 0)::bigint AS events_endured,
 			COALESCE(SUM(s.clownabuse), 0)::bigint AS clown_abuse,
 			COALESCE(SUM(s.destranomaly), 0)::bigint AS anomalies_destroyed,
-			COALESCE(SUM(s.opkilled), 0)::bigint AS ops_killed,
+			COALESCE(SUM(s.opkilled) FILTER (WHERE r.mode ILIKE '%nuke%' OR r.mode ILIKE '%nuclear%' OR EXISTS (SELECT 1 FROM factions f WHERE f.root_id = r.round_id AND f.faction_name = 'Syndicate Operatives')), 0)::bigint AS ops_killed,
 			COALESCE(SUM(s.deadcommand), 0)::bigint AS dead_command,
 			COUNT(r.round_id) FILTER (WHERE cardinality(s.captain) > 0)::int AS rounds_with_captain,
 			COUNT(DISTINCT NULLIF(r.base_commit_sha, ''))::int AS unique_commits,
@@ -369,7 +369,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 	resp.ChaosEconomy.ResearchDone = agg.ResearchDone
 	resp.ChaosEconomy.FoodEaten = agg.FoodEaten
 	resp.ChaosEconomy.MealsCooked = agg.MealsCooked
-	resp.ChaosEconomy.MessCleaned = agg.MessCleaned
+	resp.ChaosEconomy.MessUncleaned = agg.MessUncleaned
 	resp.ChaosEconomy.PowerLossEvents = agg.PowerLossEvents
 	resp.ChaosEconomy.EventsEndured = agg.EventsEndured
 	resp.ChaosEconomy.ClownAbuse = agg.ClownAbuse
@@ -428,8 +428,9 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
-		  AND rl.mind_ckey <> '';
-	`, dateFrom, dateTo).Scan(&resp.Overview.UniqueAntagCkeys)
+		  AND rl.mind_ckey <> ''
+		  AND f.faction_name NOT IN ?;
+	`, dateFrom, dateTo, NonAntagFactions()).Scan(&resp.Overview.UniqueAntagCkeys)
 
 	// Longest round
 	var longest struct {
@@ -986,6 +987,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 	type mapAcc struct {
 		totalRounds int
 		nukedRounds int
+		validRounds map[int32]struct{}
 		deaths      map[coordKey]*roleCountAcc
 		exps        map[coordKey]*expAcc
 		emps        map[coordKey]int
@@ -997,9 +999,10 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 	accByMap := make(map[string]*mapAcc, len(supportedOrder))
 	for _, m := range supportedOrder {
 		accByMap[m] = &mapAcc{
-			deaths: make(map[coordKey]*roleCountAcc),
-			exps:   make(map[coordKey]*expAcc),
-			emps:   make(map[coordKey]int),
+			validRounds: make(map[int32]struct{}),
+			deaths:      make(map[coordKey]*roleCountAcc),
+			exps:        make(map[coordKey]*expAcc),
+			emps:        make(map[coordKey]int),
 		}
 	}
 
@@ -1030,6 +1033,22 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 			acc.totalRounds += mr.Rounds
 			acc.nukedRounds += mr.NukedRounds
 			totalSupportedRounds += mr.Rounds
+		}
+	}
+
+	var mapRoundIDRows []struct {
+		MapName string
+		RoundID int32
+	}
+	r.Database.Raw(`
+		SELECT r.map AS map_name, r.round_id
+		FROM roots r
+		WHERE r.date BETWEEN ? AND ?
+		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%');
+	`, dateFrom, dateTo).Scan(&mapRoundIDRows)
+	for _, mr := range mapRoundIDRows {
+		if acc, ok := accByMap[NormalizeMapName(mr.MapName)]; ok {
+			acc.validRounds[mr.RoundID] = struct{}{}
 		}
 	}
 
@@ -1339,6 +1358,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 			acc.deathEvents, acc.expEvents, acc.empEvents,
 			deadliestHS,
 			erroRooms, erroCoords,
+			acc.validRounds,
 		)
 
 		layer := MapHeatLayer{
@@ -1389,13 +1409,16 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 }
 
 func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
+	teamFactions := TeamAntagFactions()
+
 	// Total rounds that had at least one antagonist faction/role
 	r.Database.Raw(`
 		SELECT COUNT(DISTINCT f.root_id)::int
 		FROM factions f
 		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ?;
-	`, dateFrom, dateTo).Scan(&resp.AntagMeta.TotalAntagRounds)
+		WHERE r.date BETWEEN ? AND ?
+		  AND f.faction_name NOT IN ?;
+	`, dateFrom, dateTo, NonAntagFactions()).Scan(&resp.AntagMeta.TotalAntagRounds)
 
 	// Team Factions winrates
 	var rawFactions []struct {
@@ -1411,11 +1434,11 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		  AND f.faction_name IN ?
 		GROUP BY f.faction_name
 		ORDER BY count DESC;
-	`, dateFrom, dateTo, stats.TeamlRoles).Scan(&rawFactions)
+	`, dateFrom, dateTo, teamFactions).Scan(&rawFactions)
 
 	for _, rf := range rawFactions {
 		resp.AntagMeta.TeamFactions = append(resp.AntagMeta.TeamFactions, AntagStat{
-			Name:    rf.Name,
+			Name:    NormalizeFactionDisplayName(rf.Name),
 			Count:   rf.Count,
 			Wins:    rf.Wins,
 			Winrate: roundPct(rf.Wins, rf.Count),
@@ -1477,11 +1500,12 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			JOIN roots r ON r.round_id = f.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND up.bundlename <> ''
+			ORDER BY f.root_id, rl.id, up.bundlename, up.id
 		) t
 		GROUP BY bundlename
 		ORDER BY count DESC
 		LIMIT 10;
-	`, stats.TeamlRoles, soloRoles, dateFrom, dateTo).Scan(&uplinkRows)
+	`, teamFactions, soloRoles, dateFrom, dateTo).Scan(&uplinkRows)
 	for _, u := range uplinkRows {
 		resp.AntagMeta.TopUplinkItems = append(resp.AntagMeta.TopUplinkItems, PurchaseStat{
 			Name:      CleanText(u.Name),
@@ -1492,7 +1516,7 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		})
 	}
 
-	// Top Changeling Powers
+	// Top Changeling Powers (deduplicated per role-round)
 	var lingRows []struct {
 		Name      string
 		Count     int
@@ -1500,17 +1524,24 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		TotalCost int
 	}
 	r.Database.Raw(`
-		SELECT cp.power_name AS name,
+		SELECT power_name AS name,
 		       COUNT(*)::int AS count,
-		       COALESCE(SUM(rl.victory), 0)::int AS wins,
-		       COALESCE(SUM(cp.cost), 0)::int AS total_cost
-		FROM changeling_purchases cp
-		JOIN changeling_infos ci ON ci.id = cp.changeling_info_id
-		JOIN roles rl ON rl.id = ci.role_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND cp.power_name <> ''
-		GROUP BY cp.power_name
+		       COALESCE(SUM(win), 0)::int AS wins,
+		       COALESCE(SUM(total_cost), 0)::int AS total_cost
+		FROM (
+			SELECT DISTINCT ON (f.root_id, rl.id, cp.power_name)
+				cp.power_name,
+				rl.victory AS win,
+				SUM(cp.cost) OVER (PARTITION BY f.root_id, rl.id, cp.power_name) AS total_cost
+			FROM changeling_purchases cp
+			JOIN changeling_infos ci ON ci.id = cp.changeling_info_id
+			JOIN roles rl ON rl.id = ci.role_id
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ? AND cp.power_name <> ''
+			ORDER BY f.root_id, rl.id, cp.power_name, cp.id
+		) t
+		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 6;
 	`, dateFrom, dateTo).Scan(&lingRows)
@@ -1524,7 +1555,7 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		})
 	}
 
-	// Top Wizard Spells
+	// Top Wizard Spells (deduplicated per role-round)
 	var wizRows []struct {
 		Name      string
 		Count     int
@@ -1532,17 +1563,24 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		TotalCost int
 	}
 	r.Database.Raw(`
-		SELECT wp.power_name AS name,
+		SELECT power_name AS name,
 		       COUNT(*)::int AS count,
-		       COALESCE(SUM(rl.victory), 0)::int AS wins,
-		       COALESCE(SUM(wp.cost), 0)::int AS total_cost
-		FROM wizard_purchases wp
-		JOIN wizard_infos wi ON wi.id = wp.wizard_info_id
-		JOIN roles rl ON rl.id = wi.role_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND wp.power_name <> ''
-		GROUP BY wp.power_name
+		       COALESCE(SUM(win), 0)::int AS wins,
+		       COALESCE(SUM(total_cost), 0)::int AS total_cost
+		FROM (
+			SELECT DISTINCT ON (f.root_id, rl.id, wp.power_name)
+				wp.power_name,
+				rl.victory AS win,
+				SUM(wp.cost) OVER (PARTITION BY f.root_id, rl.id, wp.power_name) AS total_cost
+			FROM wizard_purchases wp
+			JOIN wizard_infos wi ON wi.id = wp.wizard_info_id
+			JOIN roles rl ON rl.id = wi.role_id
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ? AND wp.power_name <> ''
+			ORDER BY f.root_id, rl.id, wp.power_name, wp.id
+		) t
+		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 6;
 	`, dateFrom, dateTo).Scan(&wizRows)
@@ -1642,6 +1680,7 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 	resp.AntagMeta.Cult.Sacrificed = cultAgg.Sacrifice + cultAgg.Freesacrifice
 	resp.AntagMeta.Cult.NarsieSummons = cultAgg.Narsie
 	resp.AntagMeta.Cult.BananaRituals = cultAgg.Banana + cultAgg.BananaOre
+	resp.AntagMeta.Cult.AnomaliesDestroyed = int(resp.ChaosEconomy.AnomaliesDestroyed)
 
 	rites := []NameCount{
 		{Name: "Обращение", Count: cultAgg.Convert},
@@ -1651,6 +1690,8 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		{Name: "Призыв Камня Душ", Count: cultAgg.Soulstone},
 		{Name: "Силовая Аура", Count: cultAgg.GiveForcearmor},
 		{Name: "Призыв Оболочки", Count: cultAgg.Constructshell},
+		{Name: "Призыв Портала", Count: cultAgg.CultPortal},
+		{Name: "Воскрешение", Count: cultAgg.RaiseTorture},
 		{Name: "Призыв Нар-Си", Count: cultAgg.Narsie},
 		{Name: "ЭМИ", Count: cultAgg.Emp},
 		{Name: "Клоунконверсия", Count: cultAgg.Clownconversion},
@@ -1875,13 +1916,14 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		}
 	}
 
-	// Top rated rounds
+	// Top rated rounds (averaged across rating categories, requiring >=3 categories & >=20 crew with fallback)
 	var topRounds []struct {
 		RoundID   int32
 		Date      string
 		Mode      string
 		Map       string
 		Val       float64
+		Cats      int
 		CrewTotal int
 	}
 	r.Database.Raw(`
@@ -1890,15 +1932,43 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			FROM scores
 			ORDER BY root_id, id DESC
 		)
-		SELECT r.round_id, r.date::text AS date, r.mode, r.map, rv.value::float8 AS val, COALESCE(s.crew_total, 0)::int AS crew_total
+		SELECT r.round_id, r.date::text AS date, r.mode, r.map,
+		       ROUND(AVG(rv.value)::numeric, 2)::float8 AS val,
+		       COUNT(rv.id)::int AS cats,
+		       COALESCE(s.crew_total, 0)::int AS crew_total
 		FROM ratings ra
-		JOIN rating_values rv ON rv.rating_id = ra.id AND rv.key = 'generic_rating'
+		JOIN rating_values rv ON rv.rating_id = ra.id
+		  AND rv.key IN ('roleplay_rating', 'generic_rating', 'mode_rating', 'map_rating', 'admin_rating')
 		JOIN roots r ON r.round_id = ra.root_id
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 		WHERE r.date BETWEEN ? AND ?
-		ORDER BY rv.value DESC, crew_total DESC, r.round_id DESC
+		GROUP BY r.round_id, r.date, r.mode, r.map, s.crew_total
+		HAVING COUNT(rv.id) >= 3 AND COALESCE(s.crew_total, 0) >= 20
+		ORDER BY val DESC, cats DESC, crew_total DESC, r.round_id DESC
 		LIMIT 4;
 	`, dateFrom, dateTo).Scan(&topRounds)
+	if len(topRounds) == 0 {
+		r.Database.Raw(`
+			WITH dedup_scores AS (
+				SELECT DISTINCT ON (root_id) root_id, crew_total
+				FROM scores
+				ORDER BY root_id, id DESC
+			)
+			SELECT r.round_id, r.date::text AS date, r.mode, r.map,
+			       ROUND(AVG(rv.value)::numeric, 2)::float8 AS val,
+			       COUNT(rv.id)::int AS cats,
+			       COALESCE(s.crew_total, 0)::int AS crew_total
+			FROM ratings ra
+			JOIN rating_values rv ON rv.rating_id = ra.id
+			  AND rv.key IN ('roleplay_rating', 'generic_rating', 'mode_rating', 'map_rating', 'admin_rating')
+			JOIN roots r ON r.round_id = ra.root_id
+			LEFT JOIN dedup_scores s ON s.root_id = r.round_id
+			WHERE r.date BETWEEN ? AND ?
+			GROUP BY r.round_id, r.date, r.mode, r.map, s.crew_total
+			ORDER BY val DESC, cats DESC, crew_total DESC, r.round_id DESC
+			LIMIT 4;
+		`, dateFrom, dateTo).Scan(&topRounds)
+	}
 	for _, tr := range topRounds {
 		resp.Democracy.TopRatedRounds = append(resp.Democracy.TopRatedRounds, RecordRound{
 			RoundID: tr.RoundID,
@@ -1960,6 +2030,7 @@ func mergeCanonicalNameCounts(rows []NameCount, filterMobs bool, limit int) []Na
 func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateTo string) {
 	crewPos := CrewPositions()
 	soloRoles := ScoredSoloRoles()
+	teamFactions := TeamAntagFactions()
 
 	// Top 5 active crew characters (deduplicated per round, canonicalized)
 	var workRows []NameCount
@@ -1974,6 +2045,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			  AND m.name <> ''
 			  AND m.name NOT LIKE 'maintenance drone%'
 			  AND m.name NOT LIKE 'syndicate drone%'
+			ORDER BY m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"'), m.id
 		) t
 		GROUP BY name
 		ORDER BY count DESC
@@ -1992,6 +2064,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			WHERE r.date BETWEEN ? AND ?
 			  AND d.mind_name <> ''
 			  AND lower(d.mind_name) <> 'unknown'
+			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		) t
 		GROUP BY mind_name
 		ORDER BY count DESC
@@ -2011,6 +2084,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			  AND d.last_attacker_name <> ''
 			  AND lower(d.last_attacker_name) <> 'unknown'
 			  AND replace(replace(lower(d.last_attacker_name), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"')
+			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		) t
 		GROUP BY last_attacker_name
 		ORDER BY count DESC
@@ -2040,10 +2114,11 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			WHERE r.date BETWEEN ? AND ?
 			  AND rl.mind_ckey <> ''
 			  AND (f.faction_name IN ? OR rl.role_name IN ?)
+			ORDER BY f.root_id, rl.mind_ckey, rl.role_name, rl.id
 		) t
 		GROUP BY mind_ckey
 		ORDER BY count DESC;
-	`, stats.TeamlRoles, soloRoles, dateFrom, dateTo, stats.TeamlRoles, soloRoles).Scan(&ckeyRows)
+	`, teamFactions, soloRoles, dateFrom, dateTo, teamFactions, soloRoles).Scan(&ckeyRows)
 
 	for i, row := range ckeyRows {
 		if i >= 5 {
@@ -2156,10 +2231,10 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		}
 	}
 
-	// Species distribution (merge empty into Human, include Assistant & Blueshield Officer)
+	// Species distribution (exclude empty species: silicons & cryo'd characters lack recorded species)
 	var rawSpecies []NameCount
 	r.Database.Raw(`
-		SELECT COALESCE(NULLIF(species, ''), 'Human') AS name, COUNT(*)::int AS count
+		SELECT species AS name, COUNT(*)::int AS count
 		FROM (
 			SELECT DISTINCT ON (m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"')) m.species
 			FROM manifest_entries m
@@ -2167,6 +2242,8 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			WHERE r.date BETWEEN ? AND ?
 			  AND m.assigned_role IN ?
 			  AND m.name <> ''
+			  AND m.species <> ''
+			ORDER BY m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"'), m.id
 		) t
 		GROUP BY name
 		ORDER BY count DESC
@@ -2184,6 +2261,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND m.assigned_role IN ?
+			ORDER BY m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"'), m.id
 		) t
 		GROUP BY assigned_role;
 	`, dateFrom, dateTo, crewPos).Scan(&roleCounts)
@@ -2237,7 +2315,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 	`, dateFrom, dateTo).Scan(&capRows)
 	resp.HallOfFame.TopCaptains = mergeCanonicalNameCounts(capRows, true, 5)
 
-	// Deadliest jobs (deaths vs manifest shifts)
+	// Deadliest jobs (deaths vs manifest shifts; exclude AI/pAI which never log deaths and maintenance drones counted as Cyborg)
 	var jobDeathRows []struct {
 		Job    string
 		Shifts int
@@ -2250,6 +2328,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND m.assigned_role IN ?
+			  AND m.assigned_role NOT IN ('AI', 'pAI')
 			GROUP BY m.assigned_role
 		),
 		de AS (
@@ -2258,6 +2337,10 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND d.assigned_role IN ?
+			  AND d.assigned_role NOT IN ('AI', 'pAI')
+			  AND d.mob_type NOT ILIKE '%/drone/%'
+			  AND d.mind_name NOT LIKE 'maintenance drone%'
+			  AND d.mind_name NOT LIKE 'syndicate drone%'
 			GROUP BY d.assigned_role
 		)
 		SELECT sh.job, sh.shifts, COALESCE(de.deaths, 0)::int AS deaths
@@ -2515,6 +2598,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 	}
 	crewPos := CrewPositions()
 	soloRoles := ScoredSoloRoles()
+	teamFactions := TeamAntagFactions()
 
 	// 1. Crew shifts & active days per canonical character name
 	var crewRows []struct {
@@ -2679,6 +2763,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 			WHERE r.date BETWEEN ? AND ?
 			  AND d.mind_name <> ''
 			  AND lower(d.mind_name) <> 'unknown'
+			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		)
 		SELECT norm_name,
 		       MIN(raw_name) AS raw_name,
@@ -2750,6 +2835,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 			  AND d.last_attacker_name <> ''
 			  AND lower(d.last_attacker_name) <> 'unknown'
 			  AND replace(replace(lower(d.last_attacker_name), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"')
+			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		)
 		SELECT last_attacker_name AS raw_name, COUNT(*)::int AS kills
 		FROM dedup_deaths
@@ -2790,8 +2876,14 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		JOIN roots r ON r.round_id = l.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND l.name <> ''
+		  AND EXISTS (
+		      SELECT 1 FROM manifest_entries m
+		      WHERE m.root_id = l.root_id
+		        AND replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"') = replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"')
+		        AND m.assigned_role IN ?
+		  )
 		GROUP BY norm_name;
-	`, dateFrom, dateTo).Scan(&leaveRows)
+	`, dateFrom, dateTo, crewPos).Scan(&leaveRows)
 	leavesMap := make(map[string]int, len(leaveRows))
 	cryoEntries := make([]peerIntEntry, 0, len(leaveRows))
 	for _, lr := range leaveRows {
@@ -2832,6 +2924,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND ro.target_name <> ''
+		  AND ro.type NOT ILIKE '%protect%'
 		GROUP BY ro.target_name;
 	`, dateFrom, dateTo).Scan(&targetRows)
 	targetMerged := make(map[string]*peerIntEntry)
@@ -3015,8 +3108,10 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
-		  AND rl.mind_ckey <> '';
-	`, stats.TeamlRoles, soloRoles, stats.TeamlRoles, soloRoles, dateFrom, dateTo).Scan(&antagRaw)
+		  AND rl.mind_ckey <> ''
+		  AND f.faction_name NOT IN ?
+		ORDER BY rl.mind_ckey, f.root_id, rl.role_name, f.faction_name, rl.id;
+	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, NonAntagFactions()).Scan(&antagRaw)
 
 	type rfKey struct{ roundID, factionID int32 }
 	type antagAcc struct {

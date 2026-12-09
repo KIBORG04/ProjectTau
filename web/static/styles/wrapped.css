@@ -36,6 +36,7 @@
 /* ==================== CENTCOM DOSSIER COVER HEADER (aligned with .case-cover) ==================== */
 .wrapped-header {
     position: relative;
+    z-index: 30;
     isolation: isolate;
     background: var(--paper-grain), linear-gradient(105deg, var(--paper-light), var(--paper));
     color: var(--ink);
@@ -117,6 +118,12 @@
     flex-direction: column;
     justify-content: center;
     min-width: 0;
+}
+
+@media (min-width: 576px) {
+    .dossier-title-bar {
+        padding-right: 10.5rem;
+    }
 }
 
 .dossier-kicker {
@@ -503,12 +510,14 @@
 
 /* ==================== NOTICEBOX CTA BANNER (from common.css) ==================== */
 .cta-banner {
+    position: relative;
+    z-index: 20;
     background: var(--paper-grain), linear-gradient(180deg, var(--paper-light), var(--paper));
     border: 1px solid var(--steel);
     border-radius: 2px;
     color: var(--ink);
     box-shadow: var(--paper-shadow);
-    overflow: hidden;
+    overflow: visible;
     padding: 0;
 }
 
@@ -606,7 +615,7 @@
 .syndie-card,
 .heatmap-console {
     min-width: 0;
-    overflow-x: auto;
+    overflow-x: clip;
 }
 
 .nt-card {

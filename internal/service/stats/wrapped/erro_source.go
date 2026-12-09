@@ -38,6 +38,7 @@ type ErroRoomAgg struct {
 	MapName     string
 	TotalDeaths int
 	DeathRounds int
+	RoundIDs    []int32
 	CentroidX   int
 	CentroidY   int
 }
@@ -495,7 +496,7 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		case "ahelp_handling":
 			tel.Culture.AhelpsHandled += f.VarValue
 		case "handcuffs":
-			tel.Culture.HandcuffEvents += len(strings.Fields(f.Details))
+			tel.Culture.LegcuffEvents += len(strings.Fields(f.Details))
 		case "disposal_auto_flush":
 			tel.Culture.DisposalFlushes += f.VarValue
 		case "newscaster_channels":
@@ -601,10 +602,11 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 
 	// 3. Aggregate erro_death (separating Station Rooms vs EORG Deathmatch Arena)
 	type roundInterval struct {
-		id      int
-		normMap string
-		startAt time.Time
-		endAt   time.Time
+		id         int
+		serverPort int
+		normMap    string
+		startAt    time.Time
+		endAt      time.Time
 	}
 	roundIntervals := make([]roundInterval, 0, len(raw.Rounds))
 	for _, rr := range raw.Rounds {
@@ -622,10 +624,11 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 			end = rr.EndAt.Add(15 * time.Minute)
 		}
 		roundIntervals = append(roundIntervals, roundInterval{
-			id:      rr.ID,
-			normMap: NormalizeMapName(rr.MapName),
-			startAt: start,
-			endAt:   end,
+			id:         rr.ID,
+			serverPort: rr.ServerPort,
+			normMap:    NormalizeMapName(rr.MapName),
+			startAt:    start,
+			endAt:      end,
 		})
 	}
 	sort.Slice(roundIntervals, func(i, j int) bool {
@@ -642,22 +645,25 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		idx := sort.Search(len(roundIntervals), func(i int) bool {
 			return roundIntervals[i].startAt.After(tod)
 		})
-		// Walk backward across recently started rounds to find enclosing interval
+		// Walk backward across recently started rounds to find enclosing interval.
+		// Prefer primary server (2506) when multiple servers overlap, otherwise most recent enclosing.
 		bestID := 0
 		bestMap := ""
+		bestIsPrimary := false
 		for i := idx - 1; i >= 0 && i >= idx-12; i-- {
 			ri := roundIntervals[i]
 			if tod.Sub(ri.startAt) > 6*time.Hour {
 				break
 			}
 			if !tod.After(ri.endAt) {
-				// Prefer Box Station if multiple servers overlap, otherwise most recent enclosing
-				if bestID == 0 {
+				isPrimary := ri.serverPort == 2506
+				if bestID == 0 || (isPrimary && !bestIsPrimary) {
 					bestID = ri.id
 					bestMap = ri.normMap
+					bestIsPrimary = isPrimary
 				}
-				if ri.normMap == "Box Station" {
-					return ri.id, ri.normMap
+				if bestIsPrimary {
+					return bestID, bestMap
 				}
 			}
 		}
@@ -696,6 +702,25 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		return p
 	}
 
+	isStationDeadliestRoom := func(pod string) bool {
+		norm := NormalizeStationRoomKey(pod)
+		if norm == "" {
+			return false
+		}
+		low := strings.ToLower(norm)
+		switch low {
+		case "space", "deathmatch arena", "mine", "mining outpost", "snow field",
+			"derelict", "syndicate base", "emergency shuttle transit", "escape shuttle", "arrival shuttle":
+			return false
+		}
+		for _, sub := range []string{"centcom", "abandoned", "satellite", "syndicate", "nss "} {
+			if strings.Contains(low, sub) {
+				return false
+			}
+		}
+		return true
+	}
+
 	for _, d := range raw.Deaths {
 		pod := strings.TrimSpace(d.Pod)
 		if pod == "" {
@@ -703,7 +728,7 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		}
 		if strings.EqualFold(pod, "Deathmatch Arena") {
 			vKey := NormalizeCkey(d.Name)
-			if vKey == "" {
+			if vKey == "" || vKey == "unknown" {
 				continue
 			}
 			tel.Arena.TotalDeaths++
@@ -711,7 +736,7 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 			vp.Deaths++
 
 			kKey := NormalizeCkey(d.Laname)
-			if kKey == "" {
+			if kKey == "" || kKey == "unknown" || isStationMobOrJunk(d.Laname) {
 				continue
 			}
 			if kKey == vKey {
@@ -726,8 +751,11 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 			continue
 		}
 
-		// Regular station death
-		roomMap[TranslateAreaName(pod)]++
+		// Regular station death (normalize room variants & filter out Space/Centcom/Mine/etc.)
+		normPod := NormalizeStationRoomKey(pod)
+		if isStationDeadliestRoom(normPod) {
+			roomMap[TranslateAreaName(normPod)]++
+		}
 
 		// Per-map Z=2 room coordinate & round tracking for safety analysis
 		if x, y, z, ok := parseErroCoord(d.Coord); ok && z == 2 {
@@ -782,11 +810,16 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 			if ra.deaths <= 0 {
 				continue
 			}
+			rids := make([]int32, 0, len(ra.rounds))
+			for rid := range ra.rounds {
+				rids = append(rids, int32(rid))
+			}
 			aggList = append(aggList, ErroRoomAgg{
 				RawName:     rawName,
 				MapName:     normMap,
 				TotalDeaths: ra.deaths,
 				DeathRounds: len(ra.rounds),
+				RoundIDs:    rids,
 				CentroidX:   int(math.Round(float64(ra.sumX) / float64(ra.deaths))),
 				CentroidY:   int(math.Round(float64(ra.sumY) / float64(ra.deaths))),
 			})

@@ -70,20 +70,79 @@ func CrewPositions() []string {
 	return out
 }
 
-// ScoredSoloRoles returns a deduplicated slice of solo antagonist roles including Shadowling.
+// ScoredSoloRoles returns a deduplicated slice of solo antagonist roles,
+// excluding Shadowlings team members (Thrall, Shadowling) which are tracked under TeamAntagFactions.
 func ScoredSoloRoles() []string {
-	seen := make(map[string]struct{}, len(stats.SoloRoles)+1)
-	out := make([]string, 0, len(stats.SoloRoles)+1)
+	seen := make(map[string]struct{}, len(stats.SoloRoles))
+	out := make([]string, 0, len(stats.SoloRoles))
 	for _, role := range stats.SoloRoles {
+		if role == "Thrall" || role == "Shadowling" {
+			continue
+		}
 		if _, ok := seen[role]; !ok {
 			seen[role] = struct{}{}
 			out = append(out, role)
 		}
 	}
-	if _, ok := seen["Shadowling"]; !ok {
-		out = append(out, "Shadowling")
+	return out
+}
+
+// NonAntagFactions returns helper/neutral/crew-allied factions stored in factions table that are not antagonists.
+func NonAntagFactions() []string {
+	return []string{
+		"Emergency Response Team",
+		"Security Team",
+		"Marine Squad",
+		"Space Traders",
+		"Space Circus",
+		"Props",
+		"Custom Squad",
+		"Red Team",
+	}
+}
+
+// TeamAntagFactions returns team antagonist factions whose victory is evaluated at faction level (f.victory).
+func TeamAntagFactions() []string {
+	seen := make(map[string]struct{}, len(stats.TeamlRoles)+2)
+	out := make([]string, 0, len(stats.TeamlRoles)+2)
+	for _, f := range stats.TeamlRoles {
+		if _, ok := seen[f]; !ok {
+			seen[f] = struct{}{}
+			out = append(out, f)
+		}
+	}
+	for _, extra := range []string{"Malf Drones", "Spiders"} {
+		if _, ok := seen[extra]; !ok {
+			seen[extra] = struct{}{}
+			out = append(out, extra)
+		}
 	}
 	return out
+}
+
+// NormalizeFactionDisplayName fixes known game-code faction typos for UI display.
+func NormalizeFactionDisplayName(name string) string {
+	if name == "Zobmies" {
+		return "Zombies"
+	}
+	return name
+}
+
+// PluralRu formats an integer with the grammatically correct Russian noun declension.
+func PluralRu(n int, one, few, many string) string {
+	abs := n
+	if abs < 0 {
+		abs = -abs
+	}
+	mod100 := abs % 100
+	mod10 := abs % 10
+	form := many
+	if mod10 == 1 && mod100 != 11 {
+		form = one
+	} else if mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) {
+		form = few
+	}
+	return fmt.Sprintf("%d %s", n, form)
 }
 
 // StationMapImage maps normalized map names to heatmap layer key, title, and static nanomap path.

@@ -6,6 +6,7 @@
 
     const state = {
         year: 2026,
+        newestYear: 2026,
         mode: "server", // "server" | "player"
         ckey: "",
         chars: [],
@@ -23,6 +24,7 @@
         nanomapCache: {},
         srvPhraseOffset: 0,
         srvAchOffset: 0,
+        srvMedalOffset: 0,
         plrPhraseOffset: 0,
         recalcTimer: null,
     };
@@ -167,6 +169,7 @@
         try {
             const years = await $.getJSON("/api/wrapped/years");
             if (!Array.isArray(years) || years.length === 0) return;
+            state.newestYear = years[0].year;
             if (!years.some(y => y.year === state.year)) {
                 state.year = years[0].year;
             }
@@ -190,6 +193,7 @@
             state.year = yr;
             state.srvPhraseOffset = 0;
             state.srvAchOffset = 0;
+            state.srvMedalOffset = 0;
             state.plrPhraseOffset = 0;
             $(".wrapped-year-pill").removeClass("active");
             $(this).addClass("active");
@@ -307,7 +311,11 @@
         $(document).on("click", ".char-chip", function () {
             const idx = parseInt($(this).data("idx"), 10);
             if (isNaN(idx) || !state.discoveredChars[idx]) return;
-            state.discoveredChars[idx].active = !state.discoveredChars[idx].active;
+            const ch = state.discoveredChars[idx];
+            if (!state.ckey && ch.active && state.discoveredChars.filter(c => c.active).length <= 1) {
+                return;
+            }
+            ch.active = !ch.active;
             renderCharChips();
             scheduleCharsRecalc();
         });
@@ -477,9 +485,15 @@
 
         $("#btn-shuffle-srv-ach").on("click", () => {
             if (!state.serverData) return;
-            const list = state.serverData.hall_of_fame.achievements || [];
-            if (list.length <= 4) return;
-            state.srvAchOffset = (state.srvAchOffset + 4) % list.length;
+            const achs = state.serverData.hall_of_fame.achievements || [];
+            const medals = state.serverData.hall_of_fame.medals || [];
+            if (achs.length <= 4 && medals.length <= 4) return;
+            if (achs.length > 4) {
+                state.srvAchOffset = (state.srvAchOffset + 4) % achs.length;
+            }
+            if (medals.length > 4) {
+                state.srvMedalOffset = (state.srvMedalOffset + 4) % medals.length;
+            }
             renderServerMedalsAchievements();
         });
 
@@ -881,49 +895,43 @@
             options: paperSingleChartOptions(),
         });
 
-        // Servers
-        let srvHtml = "";
-        const totalRounds = ov.total_rounds || 1;
-        for (const s of (d.servers || [])) {
-            const pct = Math.round(s.count * 100 / totalRounds);
-            srvHtml += `<div class="mb-2">
-                <div class="d-flex justify-content-between small"><span>${esc(s.name)}</span><span><b>${fmtNum(s.count)}</b> (${pct}%)</span></div>
-                <div class="progress wrapped-progress"><div class="progress-bar bg-info" style="width:${pct}%"></div></div>
-            </div>`;
+        // Servers (hide redundant 100% bar when only 1 server was active in the year)
+        const serversList = d.servers || [];
+        if (serversList.length <= 1) {
+            $("#srv-servers-block").addClass("d-none");
+            $("#srv-maps-card-title").text("Топ карт года");
+        } else {
+            $("#srv-servers-block").removeClass("d-none");
+            $("#srv-maps-card-title").text("Серверы и Карты");
+            let srvHtml = "";
+            const totalRounds = ov.total_rounds || 1;
+            for (const s of serversList) {
+                const pct = Math.round(s.count * 100 / totalRounds);
+                srvHtml += `<div class="mb-2">
+                    <div class="d-flex justify-content-between small"><span>${esc(s.name)}</span><span><b>${fmtNum(s.count)}</b> (${pct}%)</span></div>
+                    <div class="progress wrapped-progress"><div class="progress-bar bg-info" style="width:${pct}%"></div></div>
+                </div>`;
+            }
+            $("#srv-servers-list").html(srvHtml);
         }
-        $("#srv-servers-list").html(srvHtml || '<div class="text-muted small">Нет данных</div>');
 
         renderSimpleRankTable("#srv-maps-table", ["Карта", "Смен"], d.top_maps || []);
         renderSimpleRankTable("#srv-modes-table", ["Режим", "Раундов"], d.top_modes || []);
 
-        // YoY & Chronicles
-        let yoyHtml = "";
-        if (ov.has_prev_year) {
-            const rSign = ov.rounds_delta_pct > 0 ? "+" : "";
-            const cSign = ov.avg_crew_delta_pct > 0 ? "+" : "";
-            yoyHtml = `<div class="wrapped-inset small mb-2">
-                <div>К ${ov.prev_year} году: <b>${fmtNum(ov.prev_year_rounds)}</b> → <b>${fmtNum(ov.total_rounds)}</b> смен (<span class="${ov.rounds_delta_pct >= 0 ? "text-success" : "text-danger"} fw-bold">${rSign}${ov.rounds_delta_pct}%</span>)</div>
-                <div>Ср. экипаж: <b>${ov.prev_year_avg_crew}</b> → <b>${ov.avg_crew_per_round}</b> чел. (<span class="${ov.avg_crew_delta_pct >= 0 ? "text-success" : "text-danger"} fw-bold">${cSign}${ov.avg_crew_delta_pct}%</span>)</div>
-            </div>`;
-        }
-        $("#srv-yoy-summary").html(yoyHtml);
-
+        // Chronicles (hide empty column and expand maps & modes to 2x6)
         if (d.chronicles && d.chronicles.length > 0) {
+            $("#srv-col-chronicles").removeClass("d-none");
+            $("#srv-col-maps, #srv-col-modes").removeClass("col-md-6").addClass("col-md-4");
             let chHtml = "";
             for (const c of d.chronicles) {
                 chHtml += `<div class="small mb-1"><span class="badge bg-info text-dark me-1">${esc(c.date)}</span> ${esc(c.event)}</div>`;
             }
             $("#srv-chronicles-list").html(chHtml);
         } else {
-            $("#srv-chronicles-list").html('<div class="text-muted small">В таблице chronicles записей за этот год почти нет.</div>');
+            $("#srv-col-chronicles").addClass("d-none");
+            $("#srv-col-maps, #srv-col-modes").removeClass("col-md-4").addClass("col-md-6");
+            $("#srv-chronicles-list").empty();
         }
-
-        const topDept = (d.hall_of_fame.departments || [])[0];
-        const topSpec = (d.hall_of_fame.species || [])[0];
-        $("#srv-depts-summary").html(
-            `<div>Лидер отделов: <b class="text-info">${esc(topDept?.name || "—")}</b> (${fmtNum(topDept?.count || 0)})</div>` +
-            `<div>Самая частая раса: <b class="text-info">${esc(topSpec?.name || "—")}</b> (${fmtNum(topSpec?.count || 0)})</div>`
-        );
 
         // Chaos, Economy & Bureaucracy (12 cards)
         const ce = d.chaos_and_economy;
@@ -935,17 +943,17 @@
 
         const chaosCards = [
             { icon: "fa-radiation text-danger", val: fmtNum(ce.nuked_count), lbl: "Ядерных взрывов", sub: `Убито оперов: ${fmtNum(ce.ops_killed)}` },
-            { icon: "fa-eye text-danger", val: fmtNum(ce.narsie_count), lbl: "Призывов Нар-Си", sub: `Потерь КМД: ${fmtNum(ce.dead_command)}` },
+            { icon: "fa-eye text-danger", val: fmtNum(ce.narsie_count), lbl: "Призывов Нар-Си", sub: `Раундов культа: ${fmtNum(d.antag_meta?.cult?.rounds || 0)}` },
             { icon: "fa-skull text-light", val: fmtNum(ce.total_deaths), lbl: "Всего смертей", sub: `Суицидов: ${fmtNum(ce.suicides_count)}` },
             { icon: "fa-bomb text-warning", val: fmtNum(ce.explosions_count), lbl: "Взрывов", sub: `Мощных (≥3): ${fmtNum(ce.big_explosions_count)} · ЭМИ: ${fmtNum(ce.emps_count)}` },
             { icon: "fa-crown text-warning", val: `${ce.captainless_pct}%`, lbl: "Смен без Капитана", sub: `С Капитаном: ${fmtNum(ce.rounds_with_captain)} смен` },
-            { icon: "fa-fax text-info", val: fmtNum(ce.faxes_sent), lbl: "Факсов в Центком", sub: `Ответов ЦК: ${fmtNum(ce.faxes_answered)} (${faxRate}%)` },
-            { icon: "fa-gem text-info", val: fmtNum(ce.ore_mined), lbl: "Добыто руды", sub: `Аномалий: ${fmtNum(ce.anomalies_destroyed)}` },
+            { icon: "fa-fax text-info", val: fmtNum(ce.faxes_sent), lbl: "Факсов в Центком", sub: `Ответов ЦК: ${fmtNum(ce.faxes_answered)} (${faxRate}%) · Анонсов: ${fmtNum(ce.station_announces)}` },
+            { icon: "fa-gem text-info", val: fmtNum(ce.ore_mined), lbl: "Добыто руды", sub: `Ящиков Карго: ${fmtNum(ce.stuff_shipped)} · Урожая: ${fmtNum(ce.stuff_harvested)}` },
             { icon: "fa-utensils text-success", val: fmtNum(ce.food_eaten), lbl: "Съедено еды", sub: `Блюд: ${fmtNum(ce.meals_cooked)}` },
-            { icon: "fa-masks-theater text-danger", val: fmtNum(ce.clown_abuse), lbl: "Индекс буллинга клоуна", sub: `Убрано грязи: ${fmtNum(ce.mess_cleaned)}` },
+            { icon: "fa-masks-theater text-danger", val: fmtNum(ce.clown_abuse), lbl: "Индекс буллинга клоуна", sub: `Неубранной грязи: ${fmtNum(ce.mess_uncleaned)}` },
             { icon: "fa-droplet text-danger", val: ce.bloodiest_round?.label || "—", lbl: "Кровавая баня года", subHtml: `${bloodLink} ${esc(ce.bloodiest_round?.sub_text || "")}` },
-            { icon: "fa-explosion text-warning", val: ce.biggest_explosion?.label || "—", lbl: "Макс. взрыв года", subHtml: `${bigExpLink} ${esc(ce.biggest_explosion?.date || "")}` },
-            { icon: "fa-code-branch text-info", val: fmtNum(ce.unique_commits), lbl: "Обновлений билда", sub: `Тестмерж-сетов: ${fmtNum(ce.unique_test_merges)} · Ачивок: ${fmtNum(ce.achievements_got)}` },
+            { icon: "fa-explosion text-warning", val: ce.biggest_explosion?.label || "—", lbl: "Макс. взрыв года", subHtml: `${bigExpLink} ${esc(ce.biggest_explosion?.sub_text || ce.biggest_explosion?.date || "")}` },
+            { icon: "fa-medal text-warning", val: fmtNum((ce.medals_awarded || 0) + (ce.achievements_got || 0)), lbl: "Наград экипажу", sub: `Медалей: ${fmtNum(ce.medals_awarded)} · Ачивок: ${fmtNum(ce.achievements_got)}` },
         ];
         let chaosHtml = "";
         for (const c of chaosCards) {
@@ -1000,13 +1008,23 @@
         renderMiniList("#srv-wizard-list", d.antag_meta.top_wizard_spells);
 
         const cult = d.antag_meta.cult;
+        const cultMetaParts = [
+            `Жертв: <b>${fmtNum(cult.sacrificed)}</b>`,
+            `Нар-Си: <b>${cult.narsie_summons}</b>`,
+        ];
+        if (cult.anomalies_destroyed > 0) {
+            cultMetaParts.push(`Аномалий культа: <b>${fmtNum(cult.anomalies_destroyed)}</b>`);
+        }
+        if (cult.banana_rituals > 0) {
+            cultMetaParts.push(`Банан. ритуалов: <b>${fmtNum(cult.banana_rituals)}</b>`);
+        }
         let cultHtml = `
             <div class="row g-2 mb-2 text-center">
                 <div class="col-4"><div class="p-1 bg-dark bg-opacity-50 rounded"><div class="fw-bold text-danger">${fmtNum(cult.rounds)}</div><div class="text-muted" style="font-size:0.75rem">культов</div></div></div>
                 <div class="col-4"><div class="p-1 bg-dark bg-opacity-50 rounded"><div class="fw-bold text-warning">${fmtNum(cult.converted)}</div><div class="text-muted" style="font-size:0.75rem">обращено</div></div></div>
                 <div class="col-4"><div class="p-1 bg-dark bg-opacity-50 rounded"><div class="fw-bold text-light">${fmtNum(cult.runes_drawn)}</div><div class="text-muted" style="font-size:0.75rem">рун</div></div></div>
             </div>
-            <div class="mb-2">Жертв: <b>${fmtNum(cult.sacrificed)}</b> · Нар-Си: <b>${cult.narsie_summons}</b> · Банан. ритуалов: <b>${cult.banana_rituals}</b></div>
+            <div class="mb-2">${cultMetaParts.join(" · ")}</div>
             <div class="mb-1">${(cult.top_rites || []).map(r => `<span class="badge bg-danger bg-opacity-50 me-1 mb-1">${esc(r.name)}: ${r.count}</span>`).join("")}</div>
             <div>${(cult.top_aspects || []).map(a => `<span class="badge bg-dark border border-danger me-1 mb-1">${esc(a.name)}: ${a.count}</span>`).join("")}</div>
         `;
@@ -1061,10 +1079,14 @@
         // 1. Reliability & Alerts
         const rel = tel.reliability || {};
         const cult = tel.culture || {};
+        const ovTotalRounds = state.serverData?.overview?.total_rounds || 0;
+        const startsSubNote = rel.total_started > ovTotalRounds
+            ? `<div class="text-muted" style="font-size:0.65rem">вкл. краши и рестарты</div>`
+            : "";
         $("#srv-tel-reliability").html(`
             <div class="row g-2 mb-2 text-center">
                 <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-success">${rel.uptime_pct || 0}%</div><div class="text-muted" style="font-size:0.72rem">Аптайм</div></div></div>
-                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-info">${fmtNum(rel.total_started)}</div><div class="text-muted" style="font-size:0.72rem">Стартов</div></div></div>
+                <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-info">${fmtNum(rel.total_started)}</div><div class="text-muted" style="font-size:0.72rem">Стартов</div>${startsSubNote}</div></div>
                 <div class="col-4"><div class="wrapped-inset py-1 px-1"><div class="fs-5 fw-bold text-danger">${fmtNum(rel.server_crashes)}</div><div class="text-muted" style="font-size:0.72rem">Крашей</div></div></div>
             </div>
             <div class="d-flex flex-wrap gap-1 mb-2">
@@ -1072,6 +1094,7 @@
                 <span class="badge bg-danger">Ядерка: ${fmtNum(rel.nuke_completions)}</span>
                 <span class="badge bg-warning text-dark">Рестарт-голосований: ${fmtNum(rel.restart_votes)}</span>
                 <span class="badge bg-secondary">Админ-ребутов: ${fmtNum(rel.admin_reboots)}</span>
+                ${rel.graceful_shutdowns > 0 ? `<span class="badge bg-dark">Штатных выкл.: ${fmtNum(rel.graceful_shutdowns)}</span>` : ""}
             </div>
             <div class="text-muted">
                 Среднее лобби: <b>${rel.avg_lobby_min || 0} мин.</b> · Финишный онлайн: <b>${rel.avg_end_clients || 0}</b>
@@ -1084,9 +1107,7 @@
                 <span class="badge bg-info text-dark">Синий код: ${fmtNum(cult.blue_alerts)}</span>
                 <span class="badge bg-danger">Красный код: ${fmtNum(cult.red_alerts)}</span>
                 <span class="badge bg-warning text-dark">Вызовов ОБР: ${fmtNum(cult.ert_dispatches)}</span>
-                <span class="badge bg-dark">Ахелпов: ${fmtNum(cult.ahelps_handled)}</span>
-                <span class="badge bg-dark">Наручников: ${fmtNum(cult.handcuff_events)}</span>
-                <span class="badge bg-dark">Смывов мусорки: ${fmtNum(cult.disposal_flushes)}</span>
+                ${cult.legcuff_events > 0 ? `<span class="badge bg-dark">Бол и капканов: ${fmtNum(cult.legcuff_events)}</span>` : ""}
             </div>
         `);
 
@@ -1247,8 +1268,9 @@
         ).join("") || '<span class="text-muted">Нет данных</span>');
 
         // Transfer vote & mode votes & custom polls
-        if (dem.transfer_total > 0) {
-            const endPct = Math.round(dem.transfer_end * 100 / dem.transfer_total);
+        const knownTransferTotal = (dem.transfer_end || 0) + (dem.transfer_continue || 0);
+        if (knownTransferTotal > 0) {
+            const endPct = Math.round((dem.transfer_end || 0) * 100 / knownTransferTotal);
             const contPct = 100 - endPct;
             $("#srv-transfer-bar").html(`
                 <div class="d-flex justify-content-between mb-1">
@@ -1282,6 +1304,7 @@
 
     function renderServerQuotes() {
         const list = state.serverData?.hall_of_fame?.last_phrases || [];
+        $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length <= 6);
         if (list.length === 0) {
             $("#srv-last-phrases").html('<div class="text-muted small">Нет данных</div>');
             return;
@@ -1304,16 +1327,21 @@
     function renderServerMedalsAchievements() {
         const medals = state.serverData?.hall_of_fame?.medals || [];
         const achs = state.serverData?.hall_of_fame?.achievements || [];
+        $("#btn-shuffle-srv-ach").toggleClass("d-none", achs.length <= 4 && medals.length <= 4);
         let maHtml = "";
-        for (const m of medals.slice(0, 4)) {
-            const targetHtml = m.target_name
-                ? `<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(m.target_name)}">${esc(m.target_name)}</span>`
-                : esc(m.recipient);
-            maHtml += `<div class="quote-card" style="border-left-color:#fbd814;">
-                <div><span class="badge bg-warning text-dark me-1">Медаль</span> <b>${esc(m.title)}</b> → ${targetHtml}</div>
-                <div class="small text-light opacity-75 mt-1">${esc(m.reason)}</div>
-                <div class="small text-muted">От: ${esc(m.parent_name || "ЦК")} · <a class="wrapped-link" href="/round/${m.round_id}">#${m.round_id}</a></div>
-            </div>`;
+        if (medals.length > 0) {
+            const takeM = Math.min(4, medals.length);
+            for (let i = 0; i < takeM; i++) {
+                const m = medals[(state.srvMedalOffset + i) % medals.length];
+                const targetHtml = m.target_name
+                    ? `<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(m.target_name)}">${esc(m.target_name)}</span>`
+                    : esc(m.recipient);
+                maHtml += `<div class="quote-card" style="border-left-color:#fbd814;">
+                    <div><span class="badge bg-warning text-dark me-1">Медаль</span> <b>${esc(m.title)}</b> → ${targetHtml}</div>
+                    <div class="small text-light opacity-75 mt-1">${esc(m.reason)}</div>
+                    <div class="small text-muted">От: ${esc(m.parent_name || "ЦК")} · <a class="wrapped-link" href="/round/${m.round_id}">#${m.round_id}</a></div>
+                </div>`;
+            }
         }
         if (achs.length > 0) {
             const take = Math.min(4, achs.length);
@@ -1322,9 +1350,13 @@
                 const recHtml = a.recipient
                     ? `(<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(a.recipient)}">${esc(a.recipient)}</span>)`
                     : "";
+                const rndHtml = a.round_id
+                    ? `<div class="small text-muted"><a class="wrapped-link" href="/round/${a.round_id}">#${a.round_id}</a>${a.date ? ` (${esc(a.date)})` : ""}</div>`
+                    : "";
                 maHtml += `<div class="quote-card" style="border-left-color:#38bdf8;">
                     <div><span class="badge bg-info text-dark me-1">Ачивка</span> <b>${esc(a.title)}</b> ${recHtml}</div>
                     <div class="small text-light opacity-75 mt-1">${esc(a.reason)}</div>
+                    ${rndHtml}
                 </div>`;
             }
         }
@@ -1833,6 +1865,7 @@
                 for (let dy = -4; dy <= 4; dy++) {
                     if (dx * dx + dy * dy > 16) continue;
                     const nx = c.x + dx, ny = c.y + dy;
+                    if (nx < 1 || nx > 255 || ny < 1 || ny > 255) continue;
                     const v = grid.get((nx << 8) | ny) || 0;
                     if (v > bestPeak) {
                         bestPeak = v;
@@ -1846,7 +1879,9 @@
             for (let dx = -6; dx <= 6; dx++) {
                 for (let dy = -6; dy <= 6; dy++) {
                     if (dx * dx + dy * dy > 36) continue;
-                    zoneCount += grid.get(((px + dx) << 8) | (py + dy)) || 0;
+                    const nx = px + dx, ny = py + dy;
+                    if (nx < 1 || nx > 255 || ny < 1 || ny > 255) continue;
+                    zoneCount += grid.get((nx << 8) | ny) || 0;
                 }
             }
             chosen.push({
@@ -2094,10 +2129,17 @@
 
         if (mode === "safety") {
             const safety = layer.safety || {};
+            const getZonePct = (z) => {
+                if (subFilter === "deaths") return z.death_free_pct;
+                if (subFilter === "hazards") {
+                    return (z.hazard_free_pct !== undefined && z.hazard_free_pct !== null)
+                        ? z.hazard_free_pct
+                        : Math.min(z.explosion_free_pct, z.emp_free_pct);
+                }
+                return z.survival_pct;
+            };
             const bestZone = hotspots && hotspots.length > 0 ? hotspots[0] : null;
-            const bestPct = bestZone
-                ? (subFilter === "deaths" ? bestZone.death_free_pct : (subFilter === "hazards" ? Math.min(bestZone.explosion_free_pct, bestZone.emp_free_pct) : bestZone.survival_pct))
-                : 0;
+            const bestPct = bestZone ? getZonePct(bestZone) : 0;
 
             $("#srv-hm-legend-min").text("Зона риска");
             $("#srv-hm-legend-mid").text("Умеренно");
@@ -2127,12 +2169,21 @@
             let hsHtml = "";
             hotspots.forEach((z, idx) => {
                 const active = idx === state.heatmapActiveHotspot ? "active" : "";
-                const mainPct = subFilter === "deaths"
-                    ? z.death_free_pct
-                    : (subFilter === "hazards" ? Math.min(z.explosion_free_pct, z.emp_free_pct) : z.survival_pct);
-                const tagline = z.incident_rounds === 0
-                    ? "0 смертей, взрывов и ЭМИ за весь год!"
-                    : `С вероятностью ${mainPct}% смена здесь пройдёт спокойно`;
+                const mainPct = getZonePct(z);
+                let tagline = "";
+                if (subFilter === "deaths") {
+                    tagline = z.deaths === 0
+                        ? "0 смертей за весь год!"
+                        : `С вероятностью ${mainPct}% смена здесь пройдёт без смертей`;
+                } else if (subFilter === "hazards") {
+                    tagline = (z.explosions === 0 && z.emps === 0)
+                        ? "0 взрывов и ЭМИ за весь год!"
+                        : `С вероятностью ${mainPct}% смена здесь пройдёт без взрывов и ЭМИ`;
+                } else {
+                    tagline = z.incident_rounds === 0
+                        ? "0 смертей, взрывов и ЭМИ за весь год!"
+                        : `С вероятностью ${mainPct}% смена здесь пройдёт спокойно`;
+                }
                 const metaParts = [
                     `(${z.x}, ${z.y})`,
                     `смертей: ${fmtNum(z.deaths)}`,
@@ -2292,22 +2343,27 @@
         $("#hm-exp-cnt").text(fmtNum(layer.total_explodes));
         $("#hm-emp-cnt").text(fmtNum(layer.total_emps));
 
+        const view = getServerHeatmapViewData(hm);
         if (state.heatmapMode === "safety") {
-            const topSafe = (layer.safety?.safe_zones || [])[0];
+            const topSafe = (view.hotspots || [])[0];
             if (topSafe) {
-                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${topSafe.survival_pct}% тихих смен`);
+                const pct = view.subFilter === "deaths"
+                    ? topSafe.death_free_pct
+                    : (view.subFilter === "hazards"
+                        ? (topSafe.hazard_free_pct ?? Math.min(topSafe.explosion_free_pct, topSafe.emp_free_pct))
+                        : topSafe.survival_pct);
+                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${pct}% тихих смен`);
             } else {
                 $("#hm-deadliest-info").text("");
             }
-        } else if (layer.deadliest_tile && layer.deadliest_tile.count > 0) {
-            const dt = layer.deadliest_tile;
-            const roleNote = dt.top_role ? ` (${dt.top_role})` : "";
-            $("#hm-deadliest-info").text(`Пиковый тайл: (${dt.x}, ${dt.y}) — ${fmtNum(dt.count)} смертей${roleNote}`);
+        } else if (view.pts && view.pts.length > 0 && view.pts[0].count > 0) {
+            const dt = view.pts[0];
+            const roleNote = (view.mode === "deaths" && dt.top_role) ? ` (${dt.top_role})` : "";
+            $("#hm-deadliest-info").text(`Пиковый тайл: (${dt.x}, ${dt.y}) — ${fmtNum(dt.count)} ${view.unit}${roleNote}`);
         } else {
             $("#hm-deadliest-info").text("");
         }
 
-        const view = getServerHeatmapViewData(hm);
         renderServerHeatmapControls(view);
         drawServerHeatmapFrame(view);
     }
@@ -2471,7 +2527,7 @@
                     : "Распределение смертей по минутам смены:"
             );
             $("#srv-safety-timeline-bars").html(buckets.map(b => {
-                const pct = Math.max(3, Math.round(((b.deaths || 0) * 100) / maxVal));
+                const pct = (b.deaths || 0) === 0 ? 0 : Math.max(3, Math.round(((b.deaths || 0) * 100) / maxVal));
                 const isPeak = peakLbl && b.label === peakLbl ? "is-peak" : "";
                 return `<div class="safety-tl-row ${isPeak}" title="${esc(b.label)} мин.: ${fmtNum(b.deaths)} смертей, ${fmtNum(b.explosions)} взрывов, ${fmtNum(b.emps)} ЭМИ">
                     <span class="safety-tl-label">${esc(b.label)}м</span>
@@ -2504,7 +2560,7 @@
             const mx = cam.viewX + normX * cam.viewSize;
             const my = cam.viewY + normY * cam.viewSize;
             const tileX = Math.max(1, Math.min(255, Math.floor((mx + 5) / 4)));
-            const tileY = Math.max(1, Math.min(255, Math.floor((1028 - my) / 4)));
+            const tileY = Math.max(1, Math.min(255, Math.floor((1029 - my - 1e-6) / 4)));
 
             const prevTile = cam.hoverTile;
             const ctxInfo = getContextFn();
@@ -2535,10 +2591,29 @@
                     const eNear = countInRadius(layer.explosion_points, 6);
                     const mNear = countInRadius(layer.emp_points, 5);
                     const totRounds = layer.safety?.total_rounds || 0;
-                    const estInc = dNear + eNear + mNear;
-                    const estCalm = totRounds > 0
+                    const sf = state.heatmapSubFilter;
+                    const estInc = sf === "deaths" ? dNear : (sf === "hazards" ? eNear + mNear : dNear + eNear + mNear);
+                    let estCalm = totRounds > 0
                         ? (estInc === 0 ? 100.0 : Math.min(99.9, Math.max(0, Math.round(Math.exp(-estInc / totRounds) * 1000) / 10)))
                         : 0;
+                    let isExactZone = false;
+
+                    // Prefer exact SafeZone metric if cursor is within R=5 of a computed safe zone
+                    const activeZones = sf === "deaths"
+                        ? (layer.safety?.death_safe_zones || layer.safety?.safe_zones || [])
+                        : (sf === "hazards" ? (layer.safety?.hazard_safe_zones || layer.safety?.safe_zones || []) : (layer.safety?.safe_zones || []));
+                    let bestZoneD2 = 26;
+                    for (const z of activeZones) {
+                        const dx = z.x - tileX, dy = z.y - tileY;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 < bestZoneD2) {
+                            bestZoneD2 = d2;
+                            estCalm = sf === "deaths"
+                                ? z.death_free_pct
+                                : (sf === "hazards" ? (z.hazard_free_pct ?? Math.min(z.explosion_free_pct, z.emp_free_pct)) : z.survival_pct);
+                            isExactZone = true;
+                        }
+                    }
 
                     // Nearest known zone/room label within 9 tiles
                     let roomLabel = "";
@@ -2556,7 +2631,8 @@
                     lines.push(`Тайл (${tileX}, ${tileY})${roomLabel ? ` · <span class="text-info">${esc(roomLabel)}</span>` : ""}`);
                     if (totRounds > 0) {
                         const pctCls = estCalm >= 95 ? "text-success" : (estCalm >= 80 ? "text-warning" : "text-danger");
-                        lines.push(`Оценка тихой смены: <b class="${pctCls}">${estCalm}%</b>`);
+                        const lbl = isExactZone ? "Тихих смен в зоне" : "Оценка тихой смены";
+                        lines.push(`${lbl}: <b class="${pctCls}">${estCalm}%</b>`);
                     }
                     lines.push(`В радиусе R=5: смертей <b>${fmtNum(dNear)}</b> · взрывов <b>${fmtNum(eNear)}</b> · ЭМИ <b>${fmtNum(mNear)}</b>`);
                 }
@@ -2725,8 +2801,13 @@
         renderPlayerRankingsAndBenchmarks(d);
 
         let badgesHtml = "";
-        if (d.mmr) badgesHtml += `<span class="badge bg-dark border border-info">MMR: ${d.mmr}</span>`;
-        if (d.crawler_hours > 0) badgesHtml += `<span class="badge bg-dark border border-warning text-warning">Наиграно на Tau Ceti: ${fmtNum(d.crawler_hours)} ч.</span>`;
+        if (d.mmr) {
+            const mmrLabel = state.year < state.newestYear ? `Текущий MMR: ${d.mmr}` : `MMR: ${d.mmr}`;
+            badgesHtml += `<span class="badge bg-dark border border-info">${mmrLabel}</span>`;
+        }
+        if (d.crawler_hours > 0) {
+            badgesHtml += `<span class="badge bg-dark border border-warning text-warning">Наиграно всего: ${fmtNum(d.crawler_hours)} ч.</span>`;
+        }
         $("#plr-badges-box").html(badgesHtml);
 
         // Character Bio Card
@@ -2748,7 +2829,7 @@
 
         // KPI
         $("#plr-total-shifts").text(fmtNum(d.crew.total_shifts));
-        $("#plr-active-days").text(`${fmtNum(d.crew.active_days)} активных дней · ${esc(d.crew.favorite_map || "—")}`);
+        $("#plr-active-days").text(`${fmtNum(d.crew.active_days)} активных дней`);
         $("#plr-survival").text(`${d.crew.survival_rate}%`);
         $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
         $("#plr-antag-rounds").text(fmtNum(d.antag.antag_rounds));
@@ -2780,12 +2861,13 @@
 
         // Habits & Leave Profile + Announces
         const lp = d.crew.leave_profile;
+        const showSpeciesInHabits = !(bio && bio.name && bio.species);
         $("#plr-habits-box").html(`
             <div class="row g-2 mb-2">
                 <div class="col-6">Карта: <b class="text-info">${esc(d.crew.favorite_map || "—")}</b></div>
                 <div class="col-6">Прайм: <b class="text-info">${esc(d.crew.favorite_daytime || "—")}</b></div>
-                <div class="col-6">Раса: <b class="text-info">${esc(d.crew.favorite_species || "—")}</b></div>
-                <div class="col-6">Анонсы / факсы: <b class="text-info">${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}</b></div>
+                ${showSpeciesInHabits ? `<div class="col-6">Раса: <b class="text-info">${esc(d.crew.favorite_species || "—")}</b></div>` : ""}
+                <div class="${showSpeciesInHabits ? "col-6" : "col-12"}">Анонсы / факсы: <b class="text-info">${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}</b></div>
             </div>
             <div class="border-top border-secondary pt-2 mt-2">
                 <div class="text-muted mb-1">Как заканчивались смены:</div>
@@ -2974,11 +3056,17 @@
             return;
         }
         $("#plr-rankings-section").removeClass("d-none");
+        const charCount = (d.characters || []).length;
+        $("#plr-rankings-scope-note").text(
+            charCount > 1
+                ? `Суммарно по ${charCount} выбранным персонажам vs игроки года`
+                : "Сравнение со всеми активными игроками года"
+        );
 
         if (rankings.length > 0) {
             let rHtml = "";
             for (const r of rankings) {
-                const fillPct = Math.max(6, Math.min(100, 101 - (r.top_pct || 100)));
+                const fillPct = r.rank === 1 ? 100 : Math.max(6, Math.min(100, 101 - (r.top_pct || 100)));
                 const barColor = r.rank === 1 ? "bg-warning" : (r.theme === "syndicate" ? "bg-danger" : (r.theme === "medbay" ? "bg-success" : "bg-info"));
                 rHtml += `<div class="col-sm-6">
                     <div class="rank-card rank-theme-${esc(r.theme || "nt")}">
@@ -3035,6 +3123,7 @@
 
     function renderPlayerLastPhrases() {
         const list = state.playerData?.deaths?.last_phrases || [];
+        $("#btn-shuffle-plr-phrases").toggleClass("d-none", list.length <= 4);
         if (list.length === 0) {
             $("#plr-last-phrases").html('<div class="text-muted small">Предсмертных фраз не найдено.</div>');
             return;
@@ -3293,7 +3382,7 @@
         }
 
         const contentX = pal.isSyndie ? 54 : 84;
-        const headerY = pal.isSyndie ? 60 : 42;
+        const headerY = pal.isSyndie ? 50 : 42;
 
         if (!pal.isSyndie) {
             // Left Classified Emblem Box matching dossier_empty.png
@@ -3320,7 +3409,7 @@
         }
 
         const titleX = pal.isSyndie ? contentX : contentX + 172;
-        const titleMaxW = pal.isSyndie ? 810 : 680;
+        const titleMaxW = pal.isSyndie ? 760 : 640;
         ctx.textAlign = "left";
         ctx.fillStyle = pal.sub;
         ctx.font = "bold 16px Consolas, monospace";
@@ -3342,7 +3431,7 @@
                 { k: "СМЕРТЕЙ / ЯДЕРОК", v: `${fmtNum(d.chaos_and_economy.total_deaths)} / ${d.chaos_and_economy.nuked_count}`, s: `Без Капитана: ${d.chaos_and_economy.captainless_pct}%` },
                 { k: "БУЛЛИНГ КЛОУНА", v: fmtNum(d.chaos_and_economy.clown_abuse), s: `Яна на мясо: ${d.antag_meta.ian_meat_count}x` },
             ];
-            drawPosterCards(ctx, cards, contentX, 184, pal);
+            drawPosterCards(ctx, cards, contentX, 198, pal);
 
             const topMode = (d.top_modes || [])[0];
             const topUplink = (d.antag_meta.top_uplink_items || [])[0];
@@ -3368,17 +3457,19 @@
 
             if (d.percentiles && d.percentiles.length > 0) {
                 const topBadge = d.percentiles[0];
-                const bx = 870;
-                const by = 132;
+                const bx = 835;
+                const by = 162;
+                const bw = 315;
+                const bh = 26;
                 ctx.fillStyle = pal.isSyndie ? "rgba(20, 2, 2, 0.85)" : "#fbf0cf";
-                ctx.fillRect(bx, by, 275, 34);
+                ctx.fillRect(bx, by, bw, bh);
                 ctx.strokeStyle = pal.isSyndie ? "#fbbf24" : "#b5820d";
                 ctx.lineWidth = 1.5;
-                ctx.strokeRect(bx, by, 275, 34);
+                ctx.strokeRect(bx, by, bw, bh);
                 ctx.fillStyle = pal.isSyndie ? "#fef08a" : "#6b4500";
                 ctx.font = "bold 12px Consolas, monospace";
                 ctx.textAlign = "center";
-                ctx.fillText(topBadge.label, bx + 137, by + 21, 255);
+                ctx.fillText(topBadge.label, bx + bw / 2, by + 17, bw - 16);
                 ctx.textAlign = "left";
             }
 
@@ -3388,7 +3479,7 @@
                 { k: "АНТАГ-РАУНДОВ", v: fmtNum(d.antag.antag_rounds), s: `Винрейт: ${d.antag.winrate}%` },
                 { k: "ЦЕЛЬЮ СИНДИКАТА", v: fmtNum(d.targeted.times_targeted), s: `Пережито: ${d.targeted.survival_pct}%` },
             ];
-            drawPosterCards(ctx, cards, contentX, 184, pal);
+            drawPosterCards(ctx, cards, contentX, 198, pal);
 
             const favJob = (d.crew.top_jobs || [])[0];
             const jobRankNote = favJob && favJob.rank > 0 && (favJob.rank <= 10 || favJob.top_pct <= 25)
@@ -3402,8 +3493,8 @@
             ctx.fillText(`Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`, contentX, 478, 720);
             ctx.fillText(`Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет"} · Причина: ${d.deaths.main_cause}`, contentX, 516, 720);
 
-            drawPosterSparkline(ctx, (d.crew.monthly || []).map(m => m.crew_shifts + m.antag_rounds), 835, 398, 315, 145, pal, "Активность по месяцам");
-            drawPosterStamp(ctx, pal.stamp, 1048, 72, pal.isSyndie ? "rgba(255, 92, 92, 0.82)" : "rgba(157, 43, 43, 0.72)");
+            drawPosterSparkline(ctx, (d.crew.monthly || []).map(m => Math.max(m.crew_shifts || 0, m.antag_rounds || 0)), 835, 398, 315, 145, pal, "Активность по месяцам");
+            drawPosterStamp(ctx, pal.stamp, 1046, 98, pal.isSyndie ? "rgba(255, 92, 92, 0.82)" : "rgba(157, 43, 43, 0.72)");
         }
 
         ctx.fillStyle = pal.muted;
@@ -3419,7 +3510,7 @@
         const totalAvail = 1150 - startX;
         const gap = 18;
         const w = Math.floor((totalAvail - gap * 3) / 4);
-        const h = 182;
+        const h = 172;
         cards.forEach((c, idx) => {
             const x = startX + idx * (w + gap);
             ctx.fillStyle = pal.cardBg;
@@ -3436,15 +3527,15 @@
             ctx.fillStyle = pal.muted;
             ctx.font = "bold 12px Consolas, monospace";
             ctx.textAlign = "left";
-            ctx.fillText(c.k, x + 16, y + 34, w - 28);
+            ctx.fillText(c.k, x + 16, y + 32, w - 28);
 
             ctx.fillStyle = pal.ink;
             ctx.font = "bold 34px 'Arial Narrow', Verdana, sans-serif";
-            ctx.fillText(c.v, x + 16, y + 98, w - 28);
+            ctx.fillText(c.v, x + 16, y + 92, w - 28);
 
             ctx.fillStyle = pal.sub;
             ctx.font = "14px Verdana, sans-serif";
-            ctx.fillText(c.s, x + 16, y + 148, w - 28);
+            ctx.fillText(c.s, x + 16, y + 140, w - 28);
         });
     }
 
@@ -3590,7 +3681,7 @@
             $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
             return;
         }
-        let html = `<thead><tr><th>${esc(colName)}</th><th class="text-end">Раз</th><th class="text-end">WR</th></tr></thead><tbody>`;
+        let html = `<thead><tr><th>${esc(colName)}</th><th class="text-end">Раундов</th><th class="text-end">WR</th></tr></thead><tbody>`;
         for (const r of rows) {
             html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.count)}</td><td class="text-end text-warning">${r.winrate}%</td></tr>`;
         }

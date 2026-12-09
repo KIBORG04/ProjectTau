@@ -514,8 +514,8 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 	monthlyDeaths := make(map[int]int)
 
 	if len(nameVariants) > 0 {
-		fillPlayerCrew(resp, nameVariants, dateFrom, dateTo, monthlyCrew)
-		fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, monthlyDeaths)
+		useStandardCrew := fillPlayerCrew(resp, nameVariants, dateFrom, dateTo, monthlyCrew)
+		fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, monthlyDeaths, useStandardCrew)
 		fillPlayerTargeted(resp, nameVariants, dateFrom, dateTo)
 	}
 	fillPlayerAwards(resp, nameVariants, dateFrom, dateTo)
@@ -565,7 +565,7 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 	return resp, nil
 }
 
-func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, monthlyCrew map[int]int) {
+func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, monthlyCrew map[int]int) bool {
 	var summary struct {
 		TotalShifts int
 		ActiveDays  int
@@ -581,7 +581,8 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		  AND m.assigned_role IN ?;
 	`, dateFrom, dateTo, variants, crewPos).Scan(&summary)
 
-	if summary.TotalShifts == 0 {
+	useStandardCrew := summary.TotalShifts > 0
+	if !useStandardCrew {
 		r.Database.Raw(`
 			SELECT COUNT(DISTINCT m.root_id)::int AS total_shifts,
 			       COUNT(DISTINCT r.date)::int AS active_days
@@ -604,15 +605,29 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		Month int
 		Count int
 	}
-	r.Database.Raw(`
-		SELECT EXTRACT(MONTH FROM r.date)::int AS month,
-		       COUNT(DISTINCT m.root_id)::int AS count
-		FROM manifest_entries m
-		JOIN roots r ON r.round_id = m.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND lower(m.name) IN ?
-		GROUP BY month;
-	`, dateFrom, dateTo, variants).Scan(&mRows)
+	if useStandardCrew {
+		r.Database.Raw(`
+			SELECT EXTRACT(MONTH FROM r.date)::int AS month,
+			       COUNT(DISTINCT m.root_id)::int AS count
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role IN ?
+			GROUP BY month;
+		`, dateFrom, dateTo, variants, crewPos).Scan(&mRows)
+	} else {
+		r.Database.Raw(`
+			SELECT EXTRACT(MONTH FROM r.date)::int AS month,
+			       COUNT(DISTINCT m.root_id)::int AS count
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role <> 'MODE'
+			GROUP BY month;
+		`, dateFrom, dateTo, variants).Scan(&mRows)
+	}
 	for _, mr := range mRows {
 		monthlyCrew[mr.Month] = mr.Count
 	}
@@ -629,6 +644,7 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 			  AND lower(m.name) IN ?
 			  AND m.assigned_role <> ''
 			  AND m.assigned_role <> 'MODE'
+			ORDER BY m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"'), m.id
 		) t
 		GROUP BY assigned_role
 		ORDER BY count DESC;
@@ -668,37 +684,80 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		  );
 	`, dateFrom, dateTo, variants).Scan(&resp.Crew.CaptainFinishes)
 
-	// Favorite map
-	var favMap struct {
+	// Favorite map (merge Snowy / variant map names before picking max)
+	var rawFavMaps []struct {
 		Name  string
 		Count int
 	}
-	r.Database.Raw(`
-		SELECT r.map AS name, COUNT(DISTINCT m.root_id)::int AS count
-		FROM manifest_entries m
-		JOIN roots r ON r.round_id = m.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND lower(m.name) IN ?
-		GROUP BY r.map
-		ORDER BY count DESC
-		LIMIT 1;
-	`, dateFrom, dateTo, variants).Scan(&favMap)
-	resp.Crew.FavoriteMap = NormalizeMapName(favMap.Name)
+	if useStandardCrew {
+		r.Database.Raw(`
+			SELECT r.map AS name, COUNT(DISTINCT m.root_id)::int AS count
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role IN ?
+			GROUP BY r.map;
+		`, dateFrom, dateTo, variants, crewPos).Scan(&rawFavMaps)
+	} else {
+		r.Database.Raw(`
+			SELECT r.map AS name, COUNT(DISTINCT m.root_id)::int AS count
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role <> 'MODE'
+			GROUP BY r.map;
+		`, dateFrom, dateTo, variants).Scan(&rawFavMaps)
+	}
+	favMapCounts := make(map[string]int, len(rawFavMaps))
+	for _, rm := range rawFavMaps {
+		nm := NormalizeMapName(rm.Name)
+		if nm != "" {
+			favMapCounts[nm] += rm.Count
+		}
+	}
+	bestMapName := ""
+	bestMapCnt := 0
+	for nm, cnt := range favMapCounts {
+		if cnt > bestMapCnt || (cnt == bestMapCnt && nm < bestMapName) {
+			bestMapName = nm
+			bestMapCnt = cnt
+		}
+	}
+	resp.Crew.FavoriteMap = bestMapName
 
-	// Favorite species
+	// Favorite species (exclude empty species: silicons & cryo'd characters)
 	var favSpecies struct {
 		Species string
 	}
-	r.Database.Raw(`
-		SELECT COALESCE(NULLIF(m.species, ''), 'Human') AS species
-		FROM manifest_entries m
-		JOIN roots r ON r.round_id = m.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND lower(m.name) IN ?
-		GROUP BY species
-		ORDER BY COUNT(DISTINCT m.root_id) DESC
-		LIMIT 1;
-	`, dateFrom, dateTo, variants).Scan(&favSpecies)
+	if useStandardCrew {
+		r.Database.Raw(`
+			SELECT m.species AS species
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role IN ?
+			  AND m.species <> ''
+			GROUP BY m.species
+			ORDER BY COUNT(DISTINCT m.root_id) DESC
+			LIMIT 1;
+		`, dateFrom, dateTo, variants, crewPos).Scan(&favSpecies)
+	} else {
+		r.Database.Raw(`
+			SELECT m.species AS species
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role <> 'MODE'
+			  AND m.species <> ''
+			GROUP BY m.species
+			ORDER BY COUNT(DISTINCT m.root_id) DESC
+			LIMIT 1;
+		`, dateFrom, dateTo, variants).Scan(&favSpecies)
+	}
 	resp.Crew.FavoriteSpecies = favSpecies.Species
 
 	// Favorite daytime slot
@@ -706,31 +765,74 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		Hinterval int
 		Cnt       int
 	}
-	r.Database.Raw(`
-		SELECT (EXTRACT(HOUR FROM r.end_time::time)::int - (EXTRACT(HOUR FROM r.end_time::time)::int % 2))::int AS hinterval,
-		       COUNT(DISTINCT m.root_id)::int AS cnt
-		FROM manifest_entries m
-		JOIN roots r ON r.round_id = m.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND lower(m.name) IN ?
-		  AND r.end_time ~ '^\d{2}:\d{2}'
-		GROUP BY hinterval
-		ORDER BY cnt DESC
-		LIMIT 1;
-	`, dateFrom, dateTo, variants).Scan(&favHour)
+	if useStandardCrew {
+		r.Database.Raw(`
+			SELECT (EXTRACT(HOUR FROM r.end_time::time)::int - (EXTRACT(HOUR FROM r.end_time::time)::int % 2))::int AS hinterval,
+			       COUNT(DISTINCT m.root_id)::int AS cnt
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role IN ?
+			  AND r.end_time ~ '^\d{2}:\d{2}'
+			GROUP BY hinterval
+			ORDER BY cnt DESC
+			LIMIT 1;
+		`, dateFrom, dateTo, variants, crewPos).Scan(&favHour)
+	} else {
+		r.Database.Raw(`
+			SELECT (EXTRACT(HOUR FROM r.end_time::time)::int - (EXTRACT(HOUR FROM r.end_time::time)::int % 2))::int AS hinterval,
+			       COUNT(DISTINCT m.root_id)::int AS cnt
+			FROM manifest_entries m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(m.name) IN ?
+			  AND m.assigned_role <> 'MODE'
+			  AND r.end_time ~ '^\d{2}:\d{2}'
+			GROUP BY hinterval
+			ORDER BY cnt DESC
+			LIMIT 1;
+		`, dateFrom, dateTo, variants).Scan(&favHour)
+	}
 	if favHour.Cnt > 0 {
 		resp.Crew.FavoriteDaytime = fmt.Sprintf("%02d:00–%02d:00", favHour.Hinterval, (favHour.Hinterval+2)%24)
 	}
 
-	// Leave stats profile
+	// Leave stats profile (scoped to rounds where the player was in manifest)
 	var leaves []domain.LeaveStats
-	r.Database.Raw(`
-		SELECT DISTINCT ON (l.root_id, lower(l.name)) l.root_id, l.name, l.assigned_role, l.leave_type, l.leave_time
-		FROM leave_stats l
-		JOIN roots r ON r.round_id = l.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND lower(l.name) IN ?;
-	`, dateFrom, dateTo, variants).Scan(&leaves)
+	if useStandardCrew {
+		r.Database.Raw(`
+			SELECT DISTINCT ON (l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'))
+				l.root_id, l.name, l.assigned_role, l.leave_type, l.leave_time
+			FROM leave_stats l
+			JOIN roots r ON r.round_id = l.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(l.name) IN ?
+			  AND EXISTS (
+			      SELECT 1 FROM manifest_entries m
+			      WHERE m.root_id = l.root_id
+			        AND lower(m.name) IN ?
+			        AND m.assigned_role IN ?
+			  )
+			ORDER BY l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'), l.id;
+		`, dateFrom, dateTo, variants, variants, crewPos).Scan(&leaves)
+	} else {
+		r.Database.Raw(`
+			SELECT DISTINCT ON (l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'))
+				l.root_id, l.name, l.assigned_role, l.leave_type, l.leave_time
+			FROM leave_stats l
+			JOIN roots r ON r.round_id = l.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND lower(l.name) IN ?
+			  AND EXISTS (
+			      SELECT 1 FROM manifest_entries m
+			      WHERE m.root_id = l.root_id
+			        AND lower(m.name) IN ?
+			        AND m.assigned_role <> 'MODE'
+			  )
+			ORDER BY l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'), l.id;
+		`, dateFrom, dateTo, variants, variants).Scan(&leaves)
+	}
 
 	lp := &resp.Crew.LeaveProfile
 	lp.TotalLeaves = len(leaves)
@@ -850,7 +952,7 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		}
 		r.Database.Raw(`
 			SELECT
-				(SELECT COALESCE(NULLIF(m.species, ''), 'Human') FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS species,
+				(SELECT m.species FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.species <> '' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS species,
 				(SELECT m.gender FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.gender <> '' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS gender,
 				(SELECT m.age::int FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.age > 0 GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS age;
 		`, dateFrom, dateTo, bioVariants, dateFrom, dateTo, bioVariants, dateFrom, dateTo, bioVariants).Scan(&bioAgg)
@@ -921,9 +1023,10 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 	resp.Crew.BestCash = scoreAwards.BestCash
 	resp.Crew.MostDamagedCount = scoreAwards.MostDamagedCount
 	resp.Crew.WorstDamage = scoreAwards.WorstDamage
+	return useStandardCrew
 }
 
-func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, monthlyDeaths map[int]int) {
+func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, monthlyDeaths map[int]int, useStandardCrew bool) {
 	var dAgg struct {
 		TotalDeaths int
 		RoundsDied  int
@@ -938,13 +1041,13 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 
 	r.Database.Raw(`
 		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, lower(d.mind_name), d.time_of_death)
+			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
 				d.id, d.root_id, d.from_suicide
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND lower(d.mind_name) IN ?
-			ORDER BY d.root_id, lower(d.mind_name), d.time_of_death, d.id
+			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		)
 		SELECT
 			COUNT(dd.id)::int AS total_deaths,
@@ -976,14 +1079,27 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	// Survival rate across manifest shifts
 	if resp.Crew.TotalShifts > 0 {
 		var diedInManifestRounds int
-		r.Database.Raw(`
-			SELECT COUNT(DISTINCT m.root_id)::int
-			FROM manifest_entries m
-			JOIN roots r ON r.round_id = m.root_id
-			JOIN deaths d ON d.root_id = m.root_id AND lower(d.mind_name) IN ?
-			WHERE r.date BETWEEN ? AND ?
-			  AND lower(m.name) IN ?;
-		`, variants, dateFrom, dateTo, variants).Scan(&diedInManifestRounds)
+		if useStandardCrew {
+			r.Database.Raw(`
+				SELECT COUNT(DISTINCT m.root_id)::int
+				FROM manifest_entries m
+				JOIN roots r ON r.round_id = m.root_id
+				JOIN deaths d ON d.root_id = m.root_id AND lower(d.mind_name) IN ?
+				WHERE r.date BETWEEN ? AND ?
+				  AND lower(m.name) IN ?
+				  AND m.assigned_role IN ?;
+			`, variants, dateFrom, dateTo, variants, CrewPositions()).Scan(&diedInManifestRounds)
+		} else {
+			r.Database.Raw(`
+				SELECT COUNT(DISTINCT m.root_id)::int
+				FROM manifest_entries m
+				JOIN roots r ON r.round_id = m.root_id
+				JOIN deaths d ON d.root_id = m.root_id AND lower(d.mind_name) IN ?
+				WHERE r.date BETWEEN ? AND ?
+				  AND lower(m.name) IN ?
+				  AND m.assigned_role <> 'MODE';
+			`, variants, dateFrom, dateTo, variants).Scan(&diedInManifestRounds)
+		}
 		survived := resp.Crew.TotalShifts - diedInManifestRounds
 		if survived < 0 {
 			survived = 0
@@ -998,12 +1114,13 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 	r.Database.Raw(`
 		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, lower(d.mind_name), d.time_of_death)
+			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
 				d.root_id, r.date
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND lower(d.mind_name) IN ?
+			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		)
 		SELECT EXTRACT(MONTH FROM date)::int AS month, COUNT(*)::int AS count
 		FROM dedup_deaths
@@ -1027,6 +1144,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			  AND lower(d.last_attacker_name) <> 'unknown'
 			  AND lower(d.last_attacker_name) NOT IN ?
 			  AND replace(replace(lower(d.last_attacker_name), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"')
+			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		)
 		SELECT last_attacker_name AS name, COUNT(*)::int AS count
 		FROM dedup_deaths
@@ -1046,7 +1164,8 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
-		  AND lower(d.last_attacker_name) IN ?;
+		  AND lower(d.last_attacker_name) IN ?
+		ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id;
 	`, dateFrom, dateTo, variants).Scan(&killVictimRows)
 
 	selfSet := make(map[string]struct{}, len(resp.Characters))
@@ -1086,14 +1205,15 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND lower(d.mind_name) IN ?
-		  AND d.time_of_death <> '';
+		  AND d.time_of_death <> ''
+		ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id;
 	`, dateFrom, dateTo, variants).Scan(&deathTimes)
 
 	sumDeathMin := 0
 	cntDeathMin := 0
 	fastestMin := 999999
 	for _, dt := range deathTimes {
-		mins, ok := ParseShiftMinute(dt.TimeOfDeath)
+		mins, ok := ParseElapsedShiftMinute(dt.TimeOfDeath)
 		if !ok || mins < 1 {
 			continue
 		}
@@ -1307,7 +1427,8 @@ func fillPlayerTargeted(resp *PlayerWrappedResponse, variants []string, dateFrom
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
-		  AND lower(ro.target_name) IN ?;
+		  AND lower(ro.target_name) IN ?
+		  AND ro.type NOT ILIKE '%protect%';
 	`, dateFrom, dateTo, variants).Scan(&objRows)
 
 	resp.Targeted.TimesTargeted = len(objRows)
@@ -1432,6 +1553,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 
 func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, monthlyAntag map[int]int) {
 	soloRoles := ScoredSoloRoles()
+	teamFactions := TeamAntagFactions()
 	var roundRoles []struct {
 		RoundID     int32
 		FactionID   int32
@@ -1459,8 +1581,9 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND rl.mind_ckey = ?
-		ORDER BY f.root_id, rl.role_name, f.faction_name;
-	`, stats.TeamlRoles, soloRoles, stats.TeamlRoles, soloRoles, dateFrom, dateTo, resp.Ckey).Scan(&roundRoles)
+		  AND f.faction_name NOT IN ?
+		ORDER BY f.root_id, rl.role_name, f.faction_name, rl.id;
+	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, resp.Ckey, NonAntagFactions()).Scan(&roundRoles)
 
 	if len(roundRoles) == 0 {
 		return
@@ -1603,11 +1726,12 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 			WHERE r.date BETWEEN ? AND ?
 			  AND rl.mind_ckey = ?
 			  AND up.bundlename <> ''
+			ORDER BY f.root_id, rl.id, up.bundlename, up.id
 		) t
 		GROUP BY bundlename
 		ORDER BY count DESC
 		LIMIT 6;
-	`, stats.TeamlRoles, soloRoles, dateFrom, dateTo, resp.Ckey).Scan(&uplinkRows)
+	`, teamFactions, soloRoles, dateFrom, dateTo, resp.Ckey).Scan(&uplinkRows)
 	for _, u := range uplinkRows {
 		resp.Antag.TopUplinkItems = append(resp.Antag.TopUplinkItems, PurchaseStat{
 			Name:      CleanText(u.Name),
@@ -1618,7 +1742,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		})
 	}
 
-	// Top Changeling powers
+	// Top Changeling powers (deduplicated per role-round)
 	var lingRows []struct {
 		Name      string
 		Count     int
@@ -1626,17 +1750,24 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		TotalCost int
 	}
 	r.Database.Raw(`
-		SELECT cp.power_name AS name,
+		SELECT power_name AS name,
 		       COUNT(*)::int AS count,
-		       COALESCE(SUM(rl.victory), 0)::int AS wins,
-		       COALESCE(SUM(cp.cost), 0)::int AS total_cost
-		FROM changeling_purchases cp
-		JOIN changeling_infos ci ON ci.id = cp.changeling_info_id
-		JOIN roles rl ON rl.id = ci.role_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey = ? AND cp.power_name <> ''
-		GROUP BY cp.power_name
+		       COALESCE(SUM(win), 0)::int AS wins,
+		       COALESCE(SUM(total_cost), 0)::int AS total_cost
+		FROM (
+			SELECT DISTINCT ON (f.root_id, rl.id, cp.power_name)
+				cp.power_name,
+				rl.victory AS win,
+				SUM(cp.cost) OVER (PARTITION BY f.root_id, rl.id, cp.power_name) AS total_cost
+			FROM changeling_purchases cp
+			JOIN changeling_infos ci ON ci.id = cp.changeling_info_id
+			JOIN roles rl ON rl.id = ci.role_id
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey = ? AND cp.power_name <> ''
+			ORDER BY f.root_id, rl.id, cp.power_name, cp.id
+		) t
+		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 5;
 	`, dateFrom, dateTo, resp.Ckey).Scan(&lingRows)
@@ -1650,7 +1781,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		})
 	}
 
-	// Top Wizard spells
+	// Top Wizard spells (deduplicated per role-round)
 	var wizRows []struct {
 		Name      string
 		Count     int
@@ -1658,17 +1789,24 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, month
 		TotalCost int
 	}
 	r.Database.Raw(`
-		SELECT wp.power_name AS name,
+		SELECT power_name AS name,
 		       COUNT(*)::int AS count,
-		       COALESCE(SUM(rl.victory), 0)::int AS wins,
-		       COALESCE(SUM(wp.cost), 0)::int AS total_cost
-		FROM wizard_purchases wp
-		JOIN wizard_infos wi ON wi.id = wp.wizard_info_id
-		JOIN roles rl ON rl.id = wi.role_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey = ? AND wp.power_name <> ''
-		GROUP BY wp.power_name
+		       COALESCE(SUM(win), 0)::int AS wins,
+		       COALESCE(SUM(total_cost), 0)::int AS total_cost
+		FROM (
+			SELECT DISTINCT ON (f.root_id, rl.id, wp.power_name)
+				wp.power_name,
+				rl.victory AS win,
+				SUM(wp.cost) OVER (PARTITION BY f.root_id, rl.id, wp.power_name) AS total_cost
+			FROM wizard_purchases wp
+			JOIN wizard_infos wi ON wi.id = wp.wizard_info_id
+			JOIN roles rl ON rl.id = wi.role_id
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey = ? AND wp.power_name <> ''
+			ORDER BY f.root_id, rl.id, wp.power_name, wp.id
+		) t
+		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 5;
 	`, dateFrom, dateTo, resp.Ckey).Scan(&wizRows)
@@ -1815,7 +1953,6 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 
 	// Top 3 Job Mastery cards (evaluated across all jobs played by this player)
 	jobCards := make([]PlayerRankingItem, 0)
-	hasCaptainRank1 := false
 	for _, jr := range resp.Crew.AllJobs {
 		d := dists.JobShifts[jr.Name]
 		if d == nil {
@@ -1826,10 +1963,8 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			minReq = 2
 		}
 		ruTitle, icon, theme := TranslateJobMeta(jr.Name)
-		if item := addIntRank("job", fmt.Sprintf("Должность: %s", ruTitle), ruTitle, icon, theme, fmt.Sprintf("%d смен", jr.Count), jr.Count, minReq, d, jr.Name); item != nil {
-			if jr.Name == "Captain" && item.Rank == 1 {
-				hasCaptainRank1 = true
-			}
+		valLbl := PluralRu(jr.Count, "смена", "смены", "смен")
+		if item := addIntRank("job", fmt.Sprintf("Должность: %s", ruTitle), ruTitle, icon, theme, valLbl, jr.Count, minReq, d, jr.Name); item != nil {
 			jobCards = append(jobCards, *item)
 		}
 	}
@@ -1839,15 +1974,6 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 	}
 	items = append(items, jobCards...)
 
-	// Round-end Captaincy finishes (avoid duplicate #1 clutter if Captain job already #1)
-	if resp.Crew.CaptainFinishes >= 3 {
-		if item := addIntRank("job", "Финишей на Капитане", "Капитан (финиш)", "fa-crown", "gold", fmt.Sprintf("%d раз", resp.Crew.CaptainFinishes), resp.Crew.CaptainFinishes, 3, dists.CaptainFinishes, "CaptainFinish"); item != nil {
-			if !hasCaptainRank1 || item.Rank == 1 {
-				items = append(items, *item)
-			}
-		}
-	}
-
 	// Best 1 Department card
 	var bestDept *PlayerRankingItem
 	for _, dp := range resp.Crew.Departments {
@@ -1855,7 +1981,8 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			continue
 		}
 		icon, theme := TranslateDepartmentMeta(dp.Name)
-		if item := addIntRank("dept", fmt.Sprintf("Отдел: %s", dp.Name), dp.Name, icon, theme, fmt.Sprintf("%d смен", dp.Count), dp.Count, 4, dists.DeptShifts[dp.Name], dp.Name); item != nil {
+		valLbl := PluralRu(dp.Count, "смена", "смены", "смен")
+		if item := addIntRank("dept", fmt.Sprintf("Отдел: %s", dp.Name), dp.Name, icon, theme, valLbl, dp.Count, 4, dists.DeptShifts[dp.Name], dp.Name); item != nil {
 			if bestDept == nil || item.Score > bestDept.Score {
 				bestDept = item
 			}
@@ -1866,13 +1993,13 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 	}
 
 	// Crew Activity & Stamina
-	if item := addIntRank("crew", "Работяга года (смены)", "по сменам", "fa-clock-rotate-left", "nt", fmt.Sprintf("%d смен", resp.Crew.TotalShifts), resp.Crew.TotalShifts, 3, dists.CrewShifts, ""); item != nil {
+	if item := addIntRank("crew", "Работяга года (смены)", "по сменам", "fa-clock-rotate-left", "nt", PluralRu(resp.Crew.TotalShifts, "смена", "смены", "смен"), resp.Crew.TotalShifts, 3, dists.CrewShifts, ""); item != nil {
 		items = append(items, *item)
 	}
-	if item := addIntRank("crew", "Посещаемость (дни)", "по дням", "fa-calendar-check", "nt", fmt.Sprintf("%d дней", resp.Crew.ActiveDays), resp.Crew.ActiveDays, 3, dists.ActiveDays, ""); item != nil {
+	if item := addIntRank("crew", "Посещаемость (дни)", "по дням", "fa-calendar-check", "nt", PluralRu(resp.Crew.ActiveDays, "день", "дня", "дней"), resp.Crew.ActiveDays, 3, dists.ActiveDays, ""); item != nil {
 		items = append(items, *item)
 	}
-	if item := addIntRank("crew", "Универсал профессий", "по профессиям", "fa-compass", "gold", fmt.Sprintf("%d профы", resp.Crew.UniqueJobsCount), resp.Crew.UniqueJobsCount, 5, dists.UniqueJobs, ""); item != nil {
+	if item := addIntRank("crew", "Универсал профессий", "по профессиям", "fa-compass", "gold", PluralRu(resp.Crew.UniqueJobsCount, "профа", "профы", "проф"), resp.Crew.UniqueJobsCount, 5, dists.UniqueJobs, ""); item != nil {
 		items = append(items, *item)
 	}
 	if resp.Crew.TotalShifts >= 10 {
@@ -1887,7 +2014,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 	}
 
 	// Combat, Survival & Medbay
-	if item := addIntRank("combat", "Боевой счёт (фраги)", "по фрагам", "fa-crosshairs", "syndicate", fmt.Sprintf("%d фрагов", resp.Deaths.KillsTotal), resp.Deaths.KillsTotal, 3, dists.Kills, ""); item != nil {
+	if item := addIntRank("combat", "Боевой счёт (фраги)", "по фрагам", "fa-crosshairs", "syndicate", PluralRu(resp.Deaths.KillsTotal, "фраг", "фрага", "фрагов"), resp.Deaths.KillsTotal, 3, dists.Kills, ""); item != nil {
 		items = append(items, *item)
 	}
 	if resp.Crew.TotalShifts >= 10 {
@@ -1896,7 +2023,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 		}
 	}
 	if resp.Deaths.TotalDeaths >= 8 {
-		if item := addIntRank("combat", "Постоянный клиент Морга", "по смертям", "fa-skull", "medbay", fmt.Sprintf("%d смертей", resp.Deaths.TotalDeaths), resp.Deaths.TotalDeaths, 8, dists.Deaths, ""); item != nil && item.TopPct <= 25 {
+		if item := addIntRank("combat", "Постоянный клиент Морга", "по смертям", "fa-skull", "medbay", PluralRu(resp.Deaths.TotalDeaths, "смерть", "смерти", "смертей"), resp.Deaths.TotalDeaths, 8, dists.Deaths, ""); item != nil && item.TopPct <= 25 {
 			items = append(items, *item)
 		}
 	}
@@ -1910,7 +2037,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			resp.Arena.KillsTopPct = topPct
 			resp.Arena.KillsPeers = total
 		}
-		if item := addIntRank("combat", "Гладиатор Арены (EORG)", "Арена EORG", "fa-burst", "syndicate", fmt.Sprintf("%d фрагов", resp.Arena.Kills), resp.Arena.Kills, 3, dists.ArenaKills, "ArenaKills"); item != nil {
+		if item := addIntRank("combat", "Гладиатор Арены (EORG)", "Арена EORG", "fa-burst", "syndicate", PluralRu(resp.Arena.Kills, "фраг", "фрага", "фрагов"), resp.Arena.Kills, 3, dists.ArenaKills, "ArenaKills"); item != nil {
 			items = append(items, *item)
 		}
 	}
@@ -1920,7 +2047,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 	if item := addIntRank("social", "Голос интеркома и факсов", "по анонсам", "fa-bullhorn", "gold", fmt.Sprintf("%d сообщ.", commsTotal), commsTotal, 3, dists.CommsTotal, ""); item != nil {
 		items = append(items, *item)
 	}
-	if item := addIntRank("social", "Корреспондент Центкома", "по факсам", "fa-fax", "nt", fmt.Sprintf("%d факсов", resp.Crew.FaxesCount), resp.Crew.FaxesCount, 2, dists.FaxesSent, ""); item != nil {
+	if item := addIntRank("social", "Корреспондент Центкома", "по факсам", "fa-fax", "nt", PluralRu(resp.Crew.FaxesCount, "факс", "факса", "факсов"), resp.Crew.FaxesCount, 2, dists.FaxesSent, ""); item != nil {
 		items = append(items, *item)
 	}
 	if resp.Crew.BestCash > 0 {
@@ -1928,17 +2055,17 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			items = append(items, *item)
 		}
 	}
-	if item := addIntRank("social", "Губка для урона (рекорд)", "по урону", "fa-burst", "medbay", fmt.Sprintf("%d урона", resp.Crew.WorstDamage), resp.Crew.WorstDamage, 200, dists.WorstDamage, ""); item != nil {
+	if item := addIntRank("social", "Губка для урона (рекорд)", "по урону", "fa-burst", "medbay", fmt.Sprintf("%d урона", resp.Crew.WorstDamage), resp.Crew.WorstDamage, 100, dists.WorstDamage, ""); item != nil {
 		items = append(items, *item)
 	}
 	awardsTotal := len(resp.Targeted.Medals) + len(resp.Targeted.Achievements)
-	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", fmt.Sprintf("%d наград", awardsTotal), awardsTotal, 1, dists.AwardsTotal, ""); item != nil {
+	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, dists.AwardsTotal, ""); item != nil {
 		items = append(items, *item)
 	}
 
 	// Antagonist Mastery
 	if resp.HasAntagData {
-		if item := addIntRank("antag", "Активность на рольках", "на рольках", "fa-user-secret", "syndicate", fmt.Sprintf("%d раундов", resp.Antag.AntagRounds), resp.Antag.AntagRounds, 3, dists.AntagRounds, ""); item != nil {
+		if item := addIntRank("antag", "Активность на рольках", "на рольках", "fa-user-secret", "syndicate", PluralRu(resp.Antag.AntagRounds, "раунд", "раунда", "раундов"), resp.Antag.AntagRounds, 3, dists.AntagRounds, ""); item != nil {
 			items = append(items, *item)
 		}
 		if resp.Antag.ScoredRounds >= 5 {
@@ -1952,7 +2079,8 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 				continue
 			}
 			ruRole, icon := TranslateAntagRoleMeta(ar.Name)
-			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", fmt.Sprintf("%d игр", ar.Count), ar.Count, 2, dists.AntagRoleCounts[ar.Name], ar.Name); item != nil {
+			valLbl := PluralRu(ar.Count, "игра", "игры", "игр")
+			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", valLbl, ar.Count, 2, dists.AntagRoleCounts[ar.Name], ar.Name); item != nil {
 				antagRoleCards = append(antagRoleCards, *item)
 			}
 		}
@@ -1965,13 +2093,13 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 		if item := addIntRank("antag", "Закупы в Аплинке (TC)", "потрачено TC", "fa-gem", "syndicate", fmt.Sprintf("%d TC", resp.Antag.TotalTCSpent), resp.Antag.TotalTCSpent, 20, dists.TCSpent, ""); item != nil {
 			items = append(items, *item)
 		}
-		if item := addIntRank("antag", "Выполнено целей Синдиката", "целей выполнено", "fa-check-double", "syndicate", fmt.Sprintf("%d целей", resp.Antag.CompletedObjs), resp.Antag.CompletedObjs, 3, dists.ObjectivesDone, ""); item != nil {
+		if item := addIntRank("antag", "Выполнено целей Синдиката", "целей выполнено", "fa-check-double", "syndicate", PluralRu(resp.Antag.CompletedObjs, "цель", "цели", "целей"), resp.Antag.CompletedObjs, 3, dists.ObjectivesDone, ""); item != nil {
 			items = append(items, *item)
 		}
-		if item := addIntRank("antag", "Жертв за Генокрада", "поглощений", "fa-dna", "syndicate", fmt.Sprintf("%d жертв", resp.Antag.LingVictims), resp.Antag.LingVictims, 3, dists.LingVictims, ""); item != nil {
+		if item := addIntRank("antag", "Жертв за Генокрада", "поглощений", "fa-dna", "syndicate", PluralRu(resp.Antag.LingVictims, "жертва", "жертвы", "жертв"), resp.Antag.LingVictims, 3, dists.LingVictims, ""); item != nil {
 			items = append(items, *item)
 		}
-		if resp.MMR > 1000 {
+		if year == DefaultYear() && resp.MMR > 1000 {
 			if item := addIntRank("antag", "Глобальный рейтинг MMR", "рейтинг MMR", "fa-ranking-star", "syndicate", fmt.Sprintf("%d MMR", resp.MMR), int(resp.MMR), 1001, dists.MMRGlobal, ""); item != nil {
 				items = append(items, *item)
 			}

@@ -85,6 +85,7 @@ type SafeZone struct {
 	DeathFreePct     float64 `json:"death_free_pct"`
 	ExplosionFreePct float64 `json:"explosion_free_pct"`
 	EMPFreePct       float64 `json:"emp_free_pct"`
+	HazardFreePct    float64 `json:"hazard_free_pct"`
 	Deaths           int     `json:"deaths"`
 	Explosions       int     `json:"explosions"`
 	EMPs             int     `json:"emps"`
@@ -174,9 +175,10 @@ type CultSummary struct {
 	RunesDrawn      int         `json:"runes_drawn"`
 	Converted       int         `json:"converted"`
 	Sacrificed      int         `json:"sacrificed"`
-	NarsieSummons   int         `json:"narsie_summons"`
-	BananaRituals   int         `json:"banana_rituals"`
-	TopRites        []NameCount `json:"top_rites"`
+	NarsieSummons      int         `json:"narsie_summons"`
+	BananaRituals      int         `json:"banana_rituals"`
+	AnomaliesDestroyed int         `json:"anomalies_destroyed"`
+	TopRites           []NameCount `json:"top_rites"`
 	TopAspects      []NameCount `json:"top_aspects"`
 }
 
@@ -238,7 +240,7 @@ type ServerChaosEconomy struct {
 	ResearchDone       int64       `json:"research_done"`
 	FoodEaten          int64       `json:"food_eaten"`
 	MealsCooked        int64       `json:"meals_cooked"`
-	MessCleaned        int64       `json:"mess_cleaned"`
+	MessUncleaned      int64       `json:"mess_uncleaned"`
 	PowerLossEvents    int64       `json:"power_loss_events"`
 	EventsEndured      int64       `json:"events_endured"`
 	ClownAbuse         int64       `json:"clown_abuse"`
@@ -452,7 +454,7 @@ type StationCultureTelemetry struct {
 	RedAlerts          int               `json:"red_alerts"`
 	ERTDispatches      int               `json:"ert_dispatches"`
 	AhelpsHandled      int               `json:"ahelps_handled"`
-	HandcuffEvents     int               `json:"handcuff_events"`
+	LegcuffEvents      int               `json:"legcuff_events"`
 	DisposalFlushes    int               `json:"disposal_flushes"`
 	NewscasterChannels int               `json:"newscaster_channels"`
 	NewscasterStories  int               `json:"newscaster_stories"`

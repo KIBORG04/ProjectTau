@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"ssstatistics/internal/controller"
+	"ssstatistics/internal/domain"
 	r "ssstatistics/internal/repository"
 	"ssstatistics/internal/service/stats"
 	"ssstatistics/internal/service/stats/wrapped"
@@ -122,6 +123,41 @@ func TestWrappedHelpers(t *testing.T) {
 	}
 	if got := wrapped.TranslateAreaName("Central Primary Hallway"); got != "Центральный коридор" {
 		t.Fatalf("unexpected area translation: %q", got)
+	}
+	if got := wrapped.NormalizeFactionDisplayName("Zobmies"); got != "Zombies" {
+		t.Fatalf("expected Zombies, got %q", got)
+	}
+	for _, sr := range wrapped.ScoredSoloRoles() {
+		if sr == "Thrall" || sr == "Shadowling" {
+			t.Fatalf("unexpected shadowling role %q in ScoredSoloRoles", sr)
+		}
+	}
+	if got := wrapped.PluralRu(1, "смена", "смены", "смен"); got != "1 смена" {
+		t.Fatalf("PluralRu(1) = %q", got)
+	}
+	if got := wrapped.PluralRu(2, "смена", "смены", "смен"); got != "2 смены" {
+		t.Fatalf("PluralRu(2) = %q", got)
+	}
+	if got := wrapped.PluralRu(5, "смена", "смены", "смен"); got != "5 смен" {
+		t.Fatalf("PluralRu(5) = %q", got)
+	}
+	if got := wrapped.PluralRu(11, "смена", "смены", "смен"); got != "11 смен" {
+		t.Fatalf("PluralRu(11) = %q", got)
+	}
+	if got := wrapped.PluralRu(21, "смена", "смены", "смен"); got != "21 смена" {
+		t.Fatalf("PluralRu(21) = %q", got)
+	}
+	if !stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Ghosted, LeaveTime: "00:20"}) {
+		t.Fatalf("expected 00:20 Ghosted to be early leaver")
+	}
+	if stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Ghosted, LeaveTime: "01:20"}) {
+		t.Fatalf("expected 01:20 Ghosted NOT to be early leaver")
+	}
+	if stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Cryo, LeaveTime: "01:35"}) {
+		t.Fatalf("expected 01:35 Cryo NOT to be early leaver")
+	}
+	if !stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Cryo, LeaveTime: "00:25"}) {
+		t.Fatalf("expected 00:25 Cryo to be early leaver")
 	}
 
 	dist := &wrapped.RankedDist{
@@ -230,7 +266,7 @@ func TestStationMaskAndSafetyAnalysis(t *testing.T) {
 		{RoundID: 3, X: 154, Y: 135, Radius: 3},
 	}
 	deadliest := &wrapped.HotspotZone{Rank: 1, X: 119, Y: 129, ZoneCount: 200}
-	prof := wrapped.BuildMapSafetyProfile("box", boxMask, 1000, 12, deaths, exps, emps, deadliest, nil, nil)
+	prof := wrapped.BuildMapSafetyProfile("box", boxMask, 1000, 12, deaths, exps, emps, deadliest, nil, nil, nil)
 	if prof.TotalRounds != 1000 || prof.NukedRounds != 12 {
 		t.Fatalf("unexpected rounds/nuked: %+v", prof)
 	}
@@ -240,6 +276,9 @@ func TestStationMaskAndSafetyAnalysis(t *testing.T) {
 	for i := 0; i < len(prof.SafeZones); i++ {
 		if prof.SafeZones[i].SurvivalPct < 99.0 {
 			t.Errorf("expected calm safe zone[%d] >= 99%%, got %+v", i, prof.SafeZones[i])
+		}
+		if prof.SafeZones[i].HazardFreePct < 99.0 {
+			t.Errorf("expected calm safe zone[%d] HazardFreePct >= 99%%, got %+v", i, prof.SafeZones[i])
 		}
 		if prof.SafeZones[i].AreaName == "" {
 			t.Errorf("expected non-empty AreaName on safe zone[%d]", i)
@@ -254,6 +293,21 @@ func TestStationMaskAndSafetyAnalysis(t *testing.T) {
 	}
 	if len(prof.SafestRooms) < 5 {
 		t.Fatalf("expected >= 5 spatial fallback SafestRooms on box, got %d", len(prof.SafestRooms))
+	}
+	// Verify 0-death Box landmarks are merged even when erroRooms only reports rooms with deaths
+	erroRoomsOnlyDeaths := []wrapped.ErroRoomAgg{
+		{RawName: "Central Primary Hallway", MapName: "Box Station", TotalDeaths: 150, DeathRounds: 100, RoundIDs: []int32{1, 2, 3}, CentroidX: 119, CentroidY: 129},
+	}
+	profWithErro := wrapped.BuildMapSafetyProfile("box", boxMask, 1000, 12, deaths, exps, emps, deadliest, erroRoomsOnlyDeaths, nil, nil)
+	hasZeroDeathRoom := false
+	for _, rm := range profWithErro.SafestRooms {
+		if rm.TotalDeaths == 0 {
+			hasZeroDeathRoom = true
+			break
+		}
+	}
+	if !hasZeroDeathRoom {
+		t.Fatalf("expected 0-death Box landmarks to be merged into SafestRooms alongside erroRooms, got %+v", profWithErro.SafestRooms)
 	}
 	if prof.DeadliestRoom == nil || prof.DeadliestRoom.DeathRounds != 100 {
 		t.Fatalf("expected DeadliestRoom with 100 death rounds, got %+v", prof.DeadliestRoom)
@@ -466,6 +520,26 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		if len(srv.HallOfFame.SafestJobs) < 3 {
 			t.Errorf("expected >= 3 SafestJobs, got %d", len(srv.HallOfFame.SafestJobs))
 		}
+		for _, sj := range srv.HallOfFame.SafestJobs {
+			if sj.Job == "AI" || sj.Job == "pAI" {
+				t.Errorf("AI/pAI should be excluded from SafestJobs, got %+v", sj)
+			}
+		}
+		for _, dj := range srv.HallOfFame.DeadliestJobs {
+			if dj.Job == "Cyborg" && dj.DeathRate >= 50.0 {
+				t.Errorf("expected Cyborg death rate < 50%% after excluding maintenance drones, got %.1f%%", dj.DeathRate)
+			}
+		}
+		for _, tf := range srv.AntagMeta.TeamFactions {
+			if tf.Name == "Zobmies" {
+				t.Errorf("expected Zobmies normalized to Zombies in TeamFactions")
+			}
+		}
+		for _, sr := range srv.AntagMeta.SoloRoles {
+			if sr.Name == "Thrall" || sr.Name == "Shadowling" {
+				t.Errorf("unexpected %q in SoloRoles", sr.Name)
+			}
+		}
 	}
 
 	// Omnibox
@@ -497,6 +571,9 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if plr.Deaths.KillsTotal <= 0 {
 		t.Errorf("expected KillsTotal > 0 for Carl Reid, got %d", plr.Deaths.KillsTotal)
+	}
+	if plr.Deaths.AvgDeathMin <= 0 || plr.Deaths.FastestDeath.RoundID <= 0 {
+		t.Errorf("expected AvgDeathMin > 0 and FastestDeath.RoundID > 0 for Carl Reid, got avg=%d fastest=%+v", plr.Deaths.AvgDeathMin, plr.Deaths.FastestDeath)
 	}
 	if len(plr.Deaths.DeathMaps) == 0 || len(plr.Deaths.DeathMaps[0].Points) == 0 {
 		t.Errorf("expected DeathMaps populated for Carl Reid, got %+v", plr.Deaths.DeathMaps)

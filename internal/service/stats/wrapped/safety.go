@@ -559,11 +559,12 @@ func markDiskGrid(grid *[256][256]int, cx, cy, r int) {
 func evalZoneExactRounds(
 	cx, cy, zoneRadius, totalRounds int,
 	deaths, exps, emps []RoundTileEvent,
-) (deathCnt, expCnt, empCnt, deathRndCnt, expRndCnt, empRndCnt, anyRndCnt int) {
+) (deathCnt, expCnt, empCnt, deathRndCnt, expRndCnt, empRndCnt, hazRndCnt, anyRndCnt int) {
 	zrSq := zoneRadius * zoneRadius
 	dRounds := make(map[int32]struct{})
 	eRounds := make(map[int32]struct{})
 	mRounds := make(map[int32]struct{})
+	hazRounds := make(map[int32]struct{})
 	anyRounds := make(map[int32]struct{})
 
 	for _, ev := range deaths {
@@ -582,6 +583,7 @@ func evalZoneExactRounds(
 		if dx*dx+dy*dy <= lim*lim {
 			expCnt++
 			eRounds[ev.RoundID] = struct{}{}
+			hazRounds[ev.RoundID] = struct{}{}
 			anyRounds[ev.RoundID] = struct{}{}
 		}
 	}
@@ -592,11 +594,38 @@ func evalZoneExactRounds(
 		if dx*dx+dy*dy <= lim*lim {
 			empCnt++
 			mRounds[ev.RoundID] = struct{}{}
+			hazRounds[ev.RoundID] = struct{}{}
 			anyRounds[ev.RoundID] = struct{}{}
 		}
 	}
 	_ = totalRounds
-	return deathCnt, expCnt, empCnt, len(dRounds), len(eRounds), len(mRounds), len(anyRounds)
+	return deathCnt, expCnt, empCnt, len(dRounds), len(eRounds), len(mRounds), len(hazRounds), len(anyRounds)
+}
+
+func collectHazardRoundSets(
+	cx, cy, zoneRadius int,
+	exps, emps []RoundTileEvent,
+) (expCnt, empCnt int, hazRounds map[int32]struct{}) {
+	hazRounds = make(map[int32]struct{})
+	for _, ev := range exps {
+		lim := zoneRadius + ev.Radius
+		dx := ev.X - cx
+		dy := ev.Y - cy
+		if dx*dx+dy*dy <= lim*lim {
+			expCnt++
+			hazRounds[ev.RoundID] = struct{}{}
+		}
+	}
+	for _, ev := range emps {
+		lim := zoneRadius + ev.Radius
+		dx := ev.X - cx
+		dy := ev.Y - cy
+		if dx*dx+dy*dy <= lim*lim {
+			empCnt++
+			hazRounds[ev.RoundID] = struct{}{}
+		}
+	}
+	return expCnt, empCnt, hazRounds
 }
 
 // BuildMapSafetyProfile computes top statistically safe interior zones, specialist bunkers,
@@ -609,6 +638,7 @@ func BuildMapSafetyProfile(
 	deadliestHotspot *HotspotZone,
 	erroRooms []ErroRoomAgg,
 	erroCoords []ErroCoordLabel,
+	validRounds map[int32]struct{},
 ) MapSafetyProfile {
 	prof := MapSafetyProfile{
 		TotalRounds:     totalRounds,
@@ -657,7 +687,7 @@ func BuildMapSafetyProfile(
 	// Deadliest hotspot incident-round rate for dramatic contrast
 	deadliestRate := 0.0
 	if deadliestHotspot != nil && deadliestHotspot.X > 0 && deadliestHotspot.Y > 0 {
-		_, _, _, _, _, _, hotAny := evalZoneExactRounds(deadliestHotspot.X, deadliestHotspot.Y, 6, totalRounds, deaths, exps, emps)
+		_, _, _, _, _, _, _, hotAny := evalZoneExactRounds(deadliestHotspot.X, deadliestHotspot.Y, 6, totalRounds, deaths, exps, emps)
 		if hotAny > 0 {
 			deadliestRate = float64(hotAny) / float64(totalRounds)
 			prof.DeadliestHotspotPct = roundPct(hotAny, totalRounds)
@@ -797,7 +827,7 @@ func BuildMapSafetyProfile(
 				continue
 			}
 
-			dCnt, eCnt, mCnt, dRnds, eRnds, mRnds, anyRnds := evalZoneExactRounds(
+			dCnt, eCnt, mCnt, dRnds, eRnds, mRnds, hazRnds, anyRnds := evalZoneExactRounds(
 				sc.x, sc.y, safeZoneRadius, totalRounds, deaths, exps, emps,
 			)
 			saferFactor := 0.0
@@ -823,6 +853,7 @@ func BuildMapSafetyProfile(
 				DeathFreePct:     safePct(dRnds, totalRounds),
 				ExplosionFreePct: safePct(eRnds, totalRounds),
 				EMPFreePct:       safePct(mRnds, totalRounds),
+				HazardFreePct:    safePct(hazRnds, totalRounds),
 				Deaths:           dCnt,
 				Explosions:       eCnt,
 				EMPs:             mCnt,
@@ -856,7 +887,8 @@ func BuildMapSafetyProfile(
 
 	// Named compartment safety ranking
 	if len(erroRooms) > 0 {
-		habitable := make([]SafeRoomStat, 0, len(erroRooms))
+		habitable := make([]SafeRoomStat, 0, len(erroRooms)+len(boxStationLandmarks))
+		seenHabitable := make(map[string]struct{}, len(erroRooms)*2)
 		var deadliest *SafeRoomStat
 		for _, rm := range erroRooms {
 			if rm.CentroidX < 1 || rm.CentroidX > 255 || rm.CentroidY < 1 || rm.CentroidY > 255 {
@@ -865,24 +897,55 @@ func BuildMapSafetyProfile(
 			if isGenericCoordRoom(rm.RawName) {
 				continue
 			}
-			_, eCnt, mCnt, _, eRnds, mRnds, _ := evalZoneExactRounds(rm.CentroidX, rm.CentroidY, 6, totalRounds, nil, exps, emps)
-			// Combine erro death rounds with nearby explosion/EMP rounds (conservative union upper bound capped at totalRounds)
-			incRnds := rm.DeathRounds + eRnds + mRnds
+			eCnt, mCnt, hazSet := collectHazardRoundSets(rm.CentroidX, rm.CentroidY, 6, exps, emps)
+			// Build exact round-set union of room deaths (intersected with validRounds when available) and nearby hazards
+			deathSet := make(map[int32]struct{}, len(rm.RoundIDs))
+			if len(rm.RoundIDs) > 0 {
+				for _, rid := range rm.RoundIDs {
+					if len(validRounds) > 0 && rid > 0 {
+						if _, ok := validRounds[rid]; !ok {
+							continue
+						}
+					}
+					deathSet[rid] = struct{}{}
+				}
+			}
+			deathRnds := len(deathSet)
+			if len(rm.RoundIDs) == 0 {
+				deathRnds = rm.DeathRounds
+			}
+			if deathRnds > totalRounds {
+				deathRnds = totalRounds
+			}
+			var incRnds int
+			if len(rm.RoundIDs) > 0 {
+				unionSet := make(map[int32]struct{}, len(deathSet)+len(hazSet))
+				for rid := range deathSet {
+					unionSet[rid] = struct{}{}
+				}
+				for rid := range hazSet {
+					unionSet[rid] = struct{}{}
+				}
+				incRnds = len(unionSet)
+			} else {
+				incRnds = deathRnds + len(hazSet)
+			}
 			if incRnds > totalRounds {
 				incRnds = totalRounds
 			}
+			ruName := TranslateAreaName(rm.RawName)
 			stat := SafeRoomStat{
-				Name:             TranslateAreaName(rm.RawName),
+				Name:             ruName,
 				RawName:          rm.RawName,
 				X:                rm.CentroidX,
 				Y:                rm.CentroidY,
 				TotalDeaths:      rm.TotalDeaths,
-				DeathRounds:      rm.DeathRounds,
+				DeathRounds:      deathRnds,
 				NearbyExplosions: eCnt,
 				NearbyEMPs:       mCnt,
 				IncidentRounds:   incRnds,
 				SurvivalPct:      safePct(incRnds, totalRounds),
-				DeathFreePct:     safePct(rm.DeathRounds, totalRounds),
+				DeathFreePct:     safePct(deathRnds, totalRounds),
 				Source:           "telemetry",
 			}
 			if deadliest == nil || stat.DeathRounds > deadliest.DeathRounds || (stat.DeathRounds == deadliest.DeathRounds && stat.TotalDeaths > deadliest.TotalDeaths) {
@@ -891,6 +954,39 @@ func BuildMapSafetyProfile(
 			}
 			if IsHabitableStationRoom(rm.RawName) && mask.MainHull[rm.CentroidX][rm.CentroidY] {
 				habitable = append(habitable, stat)
+				seenHabitable[CanonicalKey(rm.RawName)] = struct{}{}
+				seenHabitable[CanonicalKey(ruName)] = struct{}{}
+			}
+		}
+		// Include habitable Box Station landmarks that had 0 deaths in erro_death so they aren't excluded from SafestRooms
+		if mapKey == "box" {
+			for _, lm := range boxStationLandmarks {
+				if !lm.Habitable {
+					continue
+				}
+				if _, ok := seenHabitable[CanonicalKey(lm.RawName)]; ok {
+					continue
+				}
+				if _, ok := seenHabitable[CanonicalKey(lm.RuName)]; ok {
+					continue
+				}
+				dCnt, eCnt, mCnt, dRnds, _, _, _, anyRnds := evalZoneExactRounds(lm.X, lm.Y, safeZoneRadius, totalRounds, deaths, exps, emps)
+				habitable = append(habitable, SafeRoomStat{
+					Name:             lm.RuName,
+					RawName:          lm.RawName,
+					X:                lm.X,
+					Y:                lm.Y,
+					TotalDeaths:      dCnt,
+					DeathRounds:      dRnds,
+					NearbyExplosions: eCnt,
+					NearbyEMPs:       mCnt,
+					IncidentRounds:   anyRnds,
+					SurvivalPct:      safePct(anyRnds, totalRounds),
+					DeathFreePct:     safePct(dRnds, totalRounds),
+					Source:           "spatial",
+				})
+				seenHabitable[CanonicalKey(lm.RawName)] = struct{}{}
+				seenHabitable[CanonicalKey(lm.RuName)] = struct{}{}
 			}
 		}
 		sort.Slice(habitable, func(i, j int) bool {
@@ -917,7 +1013,7 @@ func BuildMapSafetyProfile(
 		habitable := make([]SafeRoomStat, 0, len(boxStationLandmarks))
 		var deadliest *SafeRoomStat
 		for _, lm := range boxStationLandmarks {
-			dCnt, eCnt, mCnt, dRnds, _, _, anyRnds := evalZoneExactRounds(lm.X, lm.Y, safeZoneRadius, totalRounds, deaths, exps, emps)
+			dCnt, eCnt, mCnt, dRnds, _, _, _, anyRnds := evalZoneExactRounds(lm.X, lm.Y, safeZoneRadius, totalRounds, deaths, exps, emps)
 			stat := SafeRoomStat{
 				Name:             lm.RuName,
 				RawName:          lm.RawName,

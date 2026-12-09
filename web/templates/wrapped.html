@@ -206,36 +206,34 @@
             </div>
             <div class="col-lg-5">
                 <div class="nt-card">
-                    <h6 class="text-info mb-2">Прайм-тайм (средний экипаж по часам)</h6>
+                    <h6 class="text-info mb-2">Прайм-тайм (ср. экипаж по часу завершения смены, МСК)</h6>
                     <div class="chart-box"><canvas id="chart-srv-hourly"></canvas></div>
                 </div>
             </div>
         </div>
 
-        <!-- Servers, Maps, Modes, Chronicles/YoY -->
+        <!-- Servers, Maps, Modes, Chronicles -->
         <div class="row g-3 mt-1">
-            <div class="col-md-4">
+            <div class="col-md-4" id="srv-col-maps">
                 <div class="nt-card">
-                    <h6 class="text-info mb-2"><i class="fa-solid fa-server me-1"></i>Серверы и Карты</h6>
-                    <div id="srv-servers-list" class="mb-3"></div>
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-server me-1"></i><span id="srv-maps-card-title">Серверы и Карты</span></h6>
+                    <div id="srv-servers-block" class="mb-3">
+                        <div id="srv-servers-list"></div>
+                    </div>
                     <div class="small text-muted mb-1">Топ карт года:</div>
                     <table class="wrapped-table" id="srv-maps-table"></table>
                 </div>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-4" id="srv-col-modes">
                 <div class="nt-card">
                     <h6 class="text-info mb-2"><i class="fa-solid fa-dice me-1"></i>Топ режимов</h6>
                     <table class="wrapped-table" id="srv-modes-table"></table>
                 </div>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-4" id="srv-col-chronicles">
                 <div class="nt-card">
-                    <h6 class="text-info mb-2"><i class="fa-solid fa-scroll me-1"></i>Вехи года и динамика</h6>
-                    <div id="srv-yoy-summary" class="mb-2"></div>
+                    <h6 class="text-info mb-2"><i class="fa-solid fa-scroll me-1"></i>Вехи года</h6>
                     <div id="srv-chronicles-list"></div>
-                    <hr class="my-2">
-                    <div class="small text-muted mb-1">Лидеры населения:</div>
-                    <div id="srv-depts-summary" class="small"></div>
                 </div>
             </div>
         </div>
@@ -278,7 +276,7 @@
                     <div class="small text-muted mb-1">Итоги смены по отчёту ЦК:</div>
                     <div id="srv-centcomm-verdicts" class="mb-3"></div>
                     <hr class="my-2">
-                    <div class="small text-muted mb-1">Топ Капитанов года (по финишу смены):</div>
+                    <div class="small text-muted mb-1">Топ Капитанов года:</div>
                     <table class="wrapped-table" id="srv-top-captains"></table>
                 </div>
             </div>
@@ -702,7 +700,7 @@
             <div class="section-heading">
                 <span class="section-code">RNK-01</span>
                 <i class="fa-solid fa-ranking-star text-warning"></i> Твоё место в иерархии станции
-                <span class="ms-auto small text-muted fw-normal">Сравнение со всеми активными игроками года</span>
+                <span class="ms-auto small text-muted fw-normal" id="plr-rankings-scope-note">Сравнение со всеми активными игроками года</span>
             </div>
             <div class="row g-3">
                 <div class="col-lg-7">
