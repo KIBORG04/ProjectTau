@@ -386,6 +386,7 @@ type ServerHallOfFame struct {
 	Medals           []MedalShowcaseItem `json:"medals"`
 	Achievements     []MedalShowcaseItem `json:"achievements"`
 	LastPhrases      []QuoteItem         `json:"last_phrases"`
+	TotalLastPhrases int                 `json:"total_last_phrases"`
 	CentcommVerdicts []NameCount         `json:"centcomm_verdicts"`
 	TopCaptains      []NameCount         `json:"top_captains"`
 	DeadliestJobs    []JobDangerStat     `json:"deadliest_jobs"`

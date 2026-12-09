@@ -125,6 +125,22 @@ img { max-width: 100%; }
 .station-brand img { width: 122px; height: auto; }
 
 .station-header .navbar-collapse { flex-grow: 0; }
+.station-wrapped-link {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    padding: .5rem .65rem;
+    border-radius: 2px;
+    background: var(--paper-light);
+    color: var(--ink);
+    font-weight: 700;
+    font-size: .88rem;
+    white-space: nowrap;
+}
+.station-wrapped-link:hover, .station-wrapped-link:focus-visible {
+    background: var(--vellum);
+    color: var(--ink);
+}
 .station-header .navbar-nav { gap: clamp(.3rem, 1.25vw, 1.2rem); }
 .station-header .nav-link {
     position: relative;
@@ -271,7 +287,7 @@ img { max-width: 100%; }
 .evidence-photo::before,
 .field-note::before,
 .archive-summary > :nth-child(2)::before,
-.dispatch-grid .dispatch-note:first-child::before {
+.dispatch-grid .dispatch-note:is(:first-child, [data-paper])::before {
     position: absolute;
     z-index: 1;
     top: -.55rem;
@@ -360,7 +376,7 @@ img { max-width: 100%; }
 
 .archive-dashboard { align-items: start; }
 
-.archive-charts { display: grid; gap: .85rem; min-width: 0; }
+.archive-charts { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; min-width: 0; }
 
 .dashboard-heading {
     display: flex;
@@ -452,14 +468,28 @@ img { max-width: 100%; }
 }
 .dispatch-note { position: relative; padding: .65rem .75rem; min-width: 0; }
 .dispatch-grid .dispatch-note {
+    --note-angle: .85deg;
     padding: .8rem .95rem;
     border-radius: 1px 3px 4px 2px;
     text-align: start;
+    background-color: var(--note-paper, var(--paper));
+    transform: rotate(var(--note-angle));
 }
 .dispatch-grid .dispatch-note p { word-break: normal; overflow-wrap: break-word; }
-.dispatch-grid .dispatch-note:nth-child(odd) { transform: rotate(.85deg); }
-.dispatch-grid .dispatch-note:nth-child(even) { background-color: #edf0e9; transform: rotate(-.75deg); }
-.dispatch-grid .dispatch-note:first-child::before { left: 26%; width: 2.6rem; height: .7rem; top: -.35rem; }
+.dispatch-grid .dispatch-note:nth-child(even) { --note-paper: #edf0e9; --note-angle: -.75deg; }
+.dispatch-grid .dispatch-note[data-paper="cream"] { --note-paper: #f5e9d2; --note-angle: -1.3deg; }
+.dispatch-grid .dispatch-note[data-paper="blue"] { --note-paper: #e2edf2; --note-angle: 1.4deg; }
+.dispatch-grid .dispatch-note[data-paper="rose"] { --note-paper: #f1e2e4; --note-angle: -.6deg; }
+.dispatch-grid .dispatch-note[data-paper="green"] { --note-paper: #e3ecdc; --note-angle: .65deg; }
+.dispatch-grid .dispatch-note:is(:first-child, [data-paper])::before {
+    left: 26%;
+    width: 2.6rem;
+    height: .7rem;
+    top: -.35rem;
+}
+.dispatch-grid .dispatch-note[data-paper="blue"]::before { left: 63%; background-color: #9babba9c; transform: rotate(9deg); }
+.dispatch-grid .dispatch-note[data-paper="rose"]::before { width: 2rem; background-color: #b985898c; }
+.dispatch-grid .dispatch-note[data-paper="green"]::before { left: 47%; width: 3.2rem; background-color: #a6ab828e; transform: rotate(5deg); }
 .dispatch-note .dispatch-header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .dispatch-note h2, .dispatch-note h3 {
     margin: 0;
@@ -770,15 +800,12 @@ img { max-width: 100%; }
 .station-footer a { color: var(--light-ink); }
 .footer-links { display: flex; flex-wrap: wrap; gap: .5rem 1.1rem; margin: 0; padding: 0; list-style: none; }
 
-@media (min-width: 1200px) {
-    .archive-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .dashboard-heading, .archive-charts .chart-sheet:first-of-type { grid-column: 1 / -1; }
-    .archive-charts .chart-sheet { display: flex; flex-direction: column; }
-    .archive-charts .chart-sheet:not(:first-of-type) .chart-plot { height: clamp(225px, 18vw, 280px); margin-top: auto; }
+@media (min-width: 992px) {
+    .station-wrapped-link { order: 1; }
 }
 
 @media (max-width: 991.98px) {
-    .station-header .navbar-collapse { flex-basis: 100%; padding: .45rem 0; }
+    .station-header .navbar-collapse { order: 1; flex-basis: 100%; padding: .45rem 0; }
     .station-header .nav-link.active::before { right: auto; width: 1.6rem; }
     .station-header .dropdown-menu { width: fit-content; }
     .archive-overview { grid-template-columns: minmax(0, 1fr); }

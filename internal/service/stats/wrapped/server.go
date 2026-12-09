@@ -291,6 +291,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		TotalRounds        int
 		TotalMinutes       int64
 		CrewTotal          int64
+		AvgCrew            int
 		CrewSurvived       int64
 		CrewEscaped        int64
 		PeakCrew           int
@@ -324,6 +325,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			COUNT(r.round_id)::int AS total_rounds,
 			COALESCE(SUM(CASE WHEN r.duration ~ '^\d+:\d+$' THEN split_part(r.duration, ':', 1)::int * 60 + split_part(r.duration, ':', 2)::int ELSE 0 END), 0)::bigint AS total_minutes,
 			COALESCE(SUM(s.crew_total), 0)::bigint AS crew_total,
+			COALESCE(ROUND(AVG(s.crew_total) FILTER (WHERE s.crew_total > 0)), 0)::int AS avg_crew,
 			COALESCE(SUM(s.crew_survived), 0)::bigint AS crew_survived,
 			COALESCE(SUM(s.crew_escaped), 0)::bigint AS crew_escaped,
 			COALESCE(MAX(s.crew_total), 0)::int AS peak_crew,
@@ -357,8 +359,8 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 	resp.Overview.TotalHours = int(agg.TotalMinutes / 60)
 	if agg.TotalRounds > 0 {
 		resp.Overview.AvgDurationMin = int(agg.TotalMinutes / int64(agg.TotalRounds))
-		resp.Overview.AvgCrewPerRound = int(agg.CrewTotal / int64(agg.TotalRounds))
 	}
+	resp.Overview.AvgCrewPerRound = agg.AvgCrew
 	resp.Overview.TotalCrewEntries = int(agg.CrewTotal)
 	resp.Overview.PeakCrew = agg.PeakCrew
 	resp.Overview.SurvivalRate = roundPct(int(agg.CrewSurvived), int(agg.CrewTotal))
@@ -388,7 +390,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 	prevFrom, prevTo, _ := YearDateRange(year - 1)
 	var prevAgg struct {
 		TotalRounds int
-		CrewTotal   int64
+		AvgCrew     int
 	}
 	r.Database.Raw(`
 		WITH dedup_scores AS (
@@ -397,13 +399,13 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			ORDER BY root_id, id DESC
 		)
 		SELECT COUNT(r.round_id)::int AS total_rounds,
-		       COALESCE(SUM(s.crew_total), 0)::bigint AS crew_total
+		       COALESCE(ROUND(AVG(s.crew_total) FILTER (WHERE s.crew_total > 0)), 0)::int AS avg_crew
 		FROM roots r
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 		WHERE r.date BETWEEN ? AND ?;
 	`, prevFrom, prevTo).Scan(&prevAgg)
 	if prevAgg.TotalRounds > 0 {
-		prevAvg := int(prevAgg.CrewTotal / int64(prevAgg.TotalRounds))
+		prevAvg := prevAgg.AvgCrew
 		resp.Overview.HasPrevYear = true
 		resp.Overview.PrevYear = year - 1
 		resp.Overview.PrevYearRounds = prevAgg.TotalRounds
@@ -611,7 +613,7 @@ func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, next
 		SELECT
 			EXTRACT(MONTH FROM r.date)::int AS month,
 			COUNT(r.round_id)::int AS rounds,
-			COALESCE(ROUND(AVG(s.crew_total)), 0)::int AS avg_crew,
+			COALESCE(ROUND(AVG(s.crew_total) FILTER (WHERE s.crew_total > 0)), 0)::int AS avg_crew,
 			COALESCE(MAX(s.crew_total), 0)::int AS peak
 		FROM roots r
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
@@ -643,7 +645,7 @@ func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, next
 		)
 		SELECT
 			(EXTRACT(HOUR FROM r.end_time::time)::int - (EXTRACT(HOUR FROM r.end_time::time)::int % 2))::int AS hour,
-			COALESCE(ROUND(AVG(s.crew_total)), 0)::int AS avg_crew,
+			COALESCE(ROUND(AVG(s.crew_total) FILTER (WHERE s.crew_total > 0)), 0)::int AS avg_crew,
 			COUNT(r.round_id)::int AS rounds
 		FROM roots r
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
@@ -2472,11 +2474,12 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		Author       string
 		AssignedRole string
 		LastPhrase   string
+		TotalPhrases int
 	}
 	r.Database.Raw(`
-		SELECT round_id, date, author, assigned_role, last_phrase
+		SELECT round_id, date, author, assigned_role, last_phrase, COUNT(*) OVER () AS total_phrases
 		FROM (
-			SELECT DISTINCT ON (d.root_id, lower(d.last_phrase))
+			SELECT DISTINCT ON (d.root_id, lower(btrim(d.last_phrase)))
 				d.root_id AS round_id,
 				r.date::text AS date,
 				d.mind_name AS author,
@@ -2485,14 +2488,17 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
-			  AND char_length(d.last_phrase) BETWEEN 10 AND 140
+			  AND btrim(d.last_phrase) <> ''
 			  AND d.mind_name <> ''
 			  AND lower(d.mind_name) <> 'unknown'
-			ORDER BY d.root_id DESC, lower(d.last_phrase)
+			ORDER BY d.root_id DESC, lower(btrim(d.last_phrase)), d.id
 		) t
-		ORDER BY md5(round_id::text || last_phrase)
-		LIMIT 48;
+		ORDER BY md5(round_id::text || last_phrase), round_id, last_phrase
+		LIMIT 160;
 	`, dateFrom, dateTo).Scan(&phraseRows)
+	if len(phraseRows) > 0 {
+		resp.HallOfFame.TotalLastPhrases = phraseRows[0].TotalPhrases
+	}
 	for _, p := range phraseRows {
 		resp.HallOfFame.LastPhrases = append(resp.HallOfFame.LastPhrases, QuoteItem{
 			RoundID: p.RoundID,

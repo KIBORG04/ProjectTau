@@ -499,8 +499,9 @@
             if (!state.serverData) return;
             const list = state.serverData.hall_of_fame.last_phrases || [];
             if (list.length <= 8) return;
-            state.srvPhraseOffset = (state.srvPhraseOffset + 8) % list.length;
-            renderServerQuotes();
+            const next = state.srvPhraseOffset + 8;
+            state.srvPhraseOffset = next < list.length ? next : 0;
+            renderServerQuotes(true);
         });
 
         $(document).on("click", ".srv-awards-tab", function () {
@@ -739,6 +740,7 @@
         syncActionButtons(false);
         try {
             const data = await postJSON("/api/wrapped/server", { year });
+            if (state.mode !== "server" || state.year !== year) return;
             state.serverData = data;
             state.heatmapMapKey = (data.heatmap.maps && data.heatmap.maps[0]) ? data.heatmap.maps[0].map_key : "box";
             state.heatmapActiveHotspot = -1;
@@ -749,20 +751,23 @@
             syncActionButtons(true);
             drawPoster();
         } catch (xhr) {
+            if (state.mode !== "server" || state.year !== year) return;
             setLoading(false, xhr.responseJSON?.error || "Ошибка загрузки серверных итогов.");
         }
     }
 
     async function loadPlayerWrapped(ckey, chars) {
+        const year = state.year;
         setLoading(true);
         $("#player-dashboard").addClass("d-none");
         syncActionButtons(false);
         try {
             const data = await postJSON("/api/wrapped/player", {
-                year: state.year,
+                year,
                 ckey: ckey || "",
                 chars: Array.isArray(chars) ? chars : [],
             });
+            if (state.mode !== "player" || state.year !== year) return;
             state.playerData = data;
             state.plrPhraseOffset = 0;
             state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
@@ -773,6 +778,7 @@
             syncActionButtons(true);
             drawPoster();
         } catch (xhr) {
+            if (state.mode !== "player" || state.year !== year) return;
             setLoading(false, xhr.responseJSON?.error || "Ошибка загрузки личного досье.");
         }
     }
@@ -804,7 +810,8 @@
         const peakLink = ov.peak_crew_round.round_id
             ? `<a class="wrapped-link" href="/round/${ov.peak_crew_round.round_id}">#${ov.peak_crew_round.round_id}</a>`
             : "";
-        $("#srv-peak-crew").html(`Ср. ${ov.avg_crew_per_round} чел./смену · Пик: ${ov.peak_crew} ${peakLink}`);
+        $("#srv-peak-crew").html(`В среднем ${ov.avg_crew_per_round} за смену · Пик: ${ov.peak_crew} ${peakLink}`)
+            .attr("title", "Среднее по сменам, в которых кто-то играл. Учитываются входы за экипаж.");
 
         $("#srv-survival-rate").text(`${ov.survival_rate}%`);
         $("#srv-escape-rate").text(`На шаттле эвакуировалось: ${ov.escape_rate}%`);
@@ -871,7 +878,7 @@
             $("#srv-maps-card-title").text("Топ карт года");
         } else {
             $("#srv-servers-block").removeClass("d-none");
-            $("#srv-maps-card-title").text("Серверы и Карты");
+            $("#srv-maps-card-title").text("Серверы и карты");
             let srvHtml = "";
             const totalRounds = ov.total_rounds || 1;
             for (const s of serversList) {
@@ -912,14 +919,14 @@
         const chaosCards = [
             { icon: "fa-radiation text-danger", val: fmtNum(ce.nuked_count), lbl: "Ядерных взрывов", sub: `Убито нюкеров: ${fmtNum(ce.ops_killed)}` },
             { icon: "fa-eye text-danger", val: fmtNum(ce.narsie_count), lbl: "Призывов Нар-Си", sub: `Раундов культа: ${fmtNum(d.antag_meta?.cult?.rounds || 0)}` },
-            { icon: "fa-skull text-light", val: fmtNum(ce.total_deaths), lbl: "Всего смертей", sub: `Суицидов: ${fmtNum(ce.suicides_count)}` },
+            { icon: "fa-skull text-light", val: fmtNum(ce.total_deaths), lbl: "Смертей за год", sub: `Из них самоубийств: ${fmtNum(ce.suicides_count)}` },
             { icon: "fa-bomb text-warning", val: fmtNum(ce.explosions_count), lbl: "Взрывов", sub: `Мощных (≥3): ${fmtNum(ce.big_explosions_count)}` },
-            { icon: "fa-bolt text-info", val: fmtNum(ce.emps_count), lbl: "ЭМИ-взрывов", sub: `В ср. ${avgEmp} за смену` },
-            { icon: "fa-crown text-warning", val: `${ce.captainless_pct}%`, lbl: "Смен без Капитана", sub: `С Капитаном: ${fmtNum(ce.rounds_with_captain)} смен` },
-            { icon: "fa-fax text-info", val: fmtNum(ce.faxes_sent), lbl: "Факсов в Центком", sub: `Ответов ЦК: ${fmtNum(ce.faxes_answered)} (${faxRate}%) · Анонсов глав/ИИ: ${fmtNum(ce.station_announces)}` },
+            { icon: "fa-bolt text-info", val: fmtNum(ce.emps_count), lbl: "ЭМИ-взрывов", sub: `В среднем ${avgEmp} за смену` },
+            { icon: "fa-crown text-warning", val: `${ce.captainless_pct}%`, lbl: "Смены без капитана", sub: `С капитаном прошло ${fmtNum(ce.rounds_with_captain)} смен` },
+            { icon: "fa-fax text-info", val: fmtNum(ce.faxes_sent), lbl: "Факсов в Центком", sub: `Центком ответил на ${fmtNum(ce.faxes_answered)} (${faxRate}%) · Объявлений глав и ИИ: ${fmtNum(ce.station_announces)}` },
             { icon: "fa-medal text-warning", val: fmtNum((ce.medals_awarded || 0) + (ce.achievements_got || 0)), lbl: "Наград экипажу", sub: `Медалей: ${fmtNum(ce.medals_awarded)} · Ачивок: ${fmtNum(ce.achievements_got)}` },
             { icon: "fa-gem text-info", val: fmtNum(ce.ore_mined), lbl: "Добыто руды", sub: `Ящиков Карго: ${fmtNum(ce.stuff_shipped)} · Урожая: ${fmtNum(ce.stuff_harvested)}` },
-            { icon: "fa-utensils text-success", val: fmtNum(ce.food_eaten), lbl: "Съедено порций еды", sub: `Приготовлено блюд на кухне: ${fmtNum(ce.meals_cooked)}` },
+            { icon: "fa-utensils text-success", val: fmtNum(ce.food_eaten), lbl: "Порций съели", sub: `На кухне приготовили ${fmtNum(ce.meals_cooked)} блюд` },
             { icon: "fa-masks-theater text-danger", val: fmtNum(ce.clown_abuse), lbl: "Ударов по клоуну", sub: `В ср. ${avgClown} за смену${ce.clown_abuse_max > 0 ? ` · макс. ${fmtNum(ce.clown_abuse_max)}` : ""}` },
             { icon: "fa-broom text-warning", val: `~${fmtNum(avgMess)} / смену`, lbl: "Пятен грязи к финишу", sub: `Кровь, лужи, мусор · всего ${fmtNum(ce.mess_uncleaned)}` },
         ];
@@ -1017,17 +1024,16 @@
         ];
         $("#srv-rich-dmg-records").html(
             `<h6 class="text-warning mb-2"><i class="fa-solid fa-crown me-1"></i>Рекорды смены</h6>` +
-            recordItems.map((item, idx) => {
+            '<div class="shift-records">' + recordItems.map(item => {
                 const rec = item.rec || {};
-                const mb = idx < recordItems.length - 1 ? "mb-2" : "";
-                return `<div class="${mb} wrapped-inset">
+                return `<div class="wrapped-inset">
                     <div class="small text-muted"><i class="fa-solid ${item.icon} me-1"></i>${esc(item.title)}</div>
                     <div class="fs-5 fw-bold ${item.cls}">${esc(rec.label || "—")}
                         ${rec.round_id ? `<a class="small wrapped-link ms-2" href="/round/${rec.round_id}">#${rec.round_id}</a>` : ""}
                     </div>
                     <div class="small">${esc(rec.sub_text || rec.date || "Нет данных")}</div>
                 </div>`;
-            }).join("")
+            }).join("") + '</div>'
         );
 
         // Combined Deadliest & Safest Jobs tables
@@ -1223,13 +1229,13 @@
 
         let mrHtml = "";
         if (dem.best_rated_modes && dem.best_rated_modes.length > 0) {
-            mrHtml += `<div class="text-muted mb-1">Любимые режимы:</div><div class="mb-2">`;
-            mrHtml += dem.best_rated_modes.map(m => `<span class="badge bg-success bg-opacity-75 me-1 mb-1">${esc(m.mode)}: ${m.avg.toFixed(2)}</span>`).join("");
+            mrHtml += `<div class="text-muted mb-1">Любимые режимы:</div><div class="paper-labels mb-2">`;
+            mrHtml += dem.best_rated_modes.map(m => `<span class="paper-label paper-label-favorite">${esc(m.mode)} <b>${m.avg.toFixed(2)}</b></span>`).join("");
             mrHtml += `</div>`;
         }
         if (dem.worst_rated_modes && dem.worst_rated_modes.length > 0) {
-            mrHtml += `<div class="text-muted mb-1">Самые «душные» режимы:</div><div>`;
-            mrHtml += dem.worst_rated_modes.map(m => `<span class="badge bg-danger bg-opacity-75 me-1 mb-1">${esc(m.mode)}: ${m.avg.toFixed(2)}</span>`).join("");
+            mrHtml += `<div class="text-muted mb-1">Самые «душные» режимы:</div><div class="paper-labels">`;
+            mrHtml += dem.worst_rated_modes.map(m => `<span class="paper-label paper-label-low-score">${esc(m.mode)} <b>${m.avg.toFixed(2)}</b></span>`).join("");
             mrHtml += `</div>`;
         }
         $("#srv-mode-ratings").html(mrHtml);
@@ -1261,13 +1267,13 @@
         }
 
         $("#srv-mode-votes").html((dem.mode_votes || []).map(v =>
-            `<span class="badge bg-dark border border-info me-1 mb-1">${esc(v.name)}: ${fmtNum(v.count)}</span>`
+            `<span class="paper-label">${esc(v.name)} <b>${fmtNum(v.count)}</b></span>`
         ).join("") || '<span class="text-muted small">Нет данных</span>');
 
         $("#srv-custom-polls").html((dem.custom_polls || []).slice(0, 5).map(p =>
-            `<div class="quote-card py-1 px-2 mb-1">
+            `<div class="poll-slip">
                 <div class="fw-semibold">${esc(p.question)}</div>
-                <div class="text-muted" style="font-size:0.75rem;">Победило: <b class="text-warning">«${esc(p.winner)}»</b> (${p.total_voters} гол.) · <a class="wrapped-link" href="/round/${p.round_id}">#${p.round_id}</a></div>
+                <div class="text-muted small">Победило: <b>«${esc(p.winner)}»</b> (${p.total_voters} гол.) · <a class="wrapped-link" href="/round/${p.round_id}">#${p.round_id}</a></div>
             </div>`
         ).join("") || '<span class="text-muted">Кастомных опросов не было</span>');
 
@@ -1276,8 +1282,9 @@
         renderSimpleRankTable("#srv-top-captains", ["Капитан", "Смен"], hof.top_captains || [], "char");
     }
 
-    function renderServerQuotes() {
-        const list = state.serverData?.hall_of_fame?.last_phrases || [];
+    function renderServerQuotes(animate = false) {
+        const hall = state.serverData?.hall_of_fame;
+        const list = hall?.last_phrases || [];
         const pageSize = 8;
         $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length <= pageSize);
         if (list.length === 0) {
@@ -1285,23 +1292,21 @@
             $("#srv-last-phrases").html('<div class="text-muted small">Нет данных</div>');
             return;
         }
-        const slice = [];
-        const take = Math.min(pageSize, list.length);
-        const startIdx = state.srvPhraseOffset % list.length;
-        for (let i = 0; i < take; i++) {
-            slice.push(list[(startIdx + i) % list.length]);
-        }
+        const startIdx = state.srvPhraseOffset;
+        const slice = list.slice(startIdx, startIdx + pageSize);
         const startNum = startIdx + 1;
-        const endNum = Math.min(startIdx + take, list.length);
-        $("#srv-phrases-counter").text(list.length > pageSize ? `${startNum}–${endNum} из ${list.length}` : `${list.length}`);
-        $("#srv-last-phrases").html(slice.map(q =>
-            `<div class="quote-card">
+        const endNum = startIdx + slice.length;
+        $("#srv-phrases-counter").text(`Подборка: ${startNum}–${endNum} из ${list.length} · В журнале: ${fmtNum(hall.total_last_phrases ?? list.length)}`);
+        const notes = $("#srv-last-phrases");
+        notes.html(slice.map((q, index) =>
+            `<div class="quote-card quote-slip${animate ? " quote-slip-new" : ""}" data-paper="${(index + Math.floor(startIdx / pageSize)) % 4}" style="--slip-delay: ${index * 23}ms">
                 <div class="fst-italic">«${esc(q.text)}»</div>
                 <div class="small text-muted mt-1">— <b class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</b> (${esc(q.role)}),
                     <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a> (${esc(q.date)})
                 </div>
             </div>`
         ).join(""));
+        notes.scrollTop(0);
     }
 
     function renderServerMedalsAchievements() {
@@ -2366,6 +2371,7 @@
     }
 
     function renderServerHeatmap(hm) {
+        $("#srv-map-year").text(state.serverData?.year || state.year);
         const maps = hm.maps || [];
         if (maps.length > 0) {
             let pillsHtml = "";
@@ -2820,12 +2826,11 @@
         const arch = d.archetype;
         const themeClass = `archetype-${arch.theme || "nt"}`;
         $("#plr-archetype-banner").attr("class", `archetype-banner ${themeClass}`);
-        const idParts = [];
-        if (d.ckey) idParts.push(`ckey: ${d.ckey}`);
-        if (d.characters && d.characters.length > 0) {
-            idParts.push(`Персонажи: ${d.characters.slice(0, 4).join(", ")}${d.characters.length > 4 ? "…" : ""}`);
-        }
-        $("#plr-identity-line").text(idParts.join(" · ") || "Личное дело");
+        const characters = d.characters || [];
+        $("#plr-identity-line").text(d.ckey || characters[0] || "Сотрудник станции");
+        const names = d.ckey ? characters : characters.slice(1);
+        $("#plr-character-names").text(names.slice(0, 4).join(" · ") + (names.length > 4 ? "…" : ""))
+            .toggleClass("d-none", names.length === 0);
         $("#plr-archetype-title").text(arch.title);
         $("#plr-archetype-sub").text(arch.subtitle);
         $("#plr-archetype-desc").text(arch.description);
@@ -2841,7 +2846,7 @@
         let badgesHtml = "";
         if (d.mmr) {
             const mmrLabel = state.year < state.newestYear ? `Текущий MMR: ${d.mmr}` : `MMR: ${d.mmr}`;
-            badgesHtml += `<span class="badge bg-dark border border-info">${mmrLabel}</span>`;
+            badgesHtml += `<span class="paper-label mmr-label"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i><b>${esc(mmrLabel)}</b></span>`;
         }
         $("#plr-badges-box").html(badgesHtml);
 
@@ -3069,17 +3074,17 @@
         let text = "";
         if (rank === 1) {
             medalCls = "rank-1";
-            text = isInline ? "🏆 #1" : `🏆 #1 из ${fmtNum(totalPeers)}`;
+            text = isInline ? "#1" : `№ 1 из ${fmtNum(totalPeers)}`;
         } else if (rank === 2) {
             medalCls = "rank-2";
-            text = isInline ? "🥈 #2" : `🥈 #2 из ${fmtNum(totalPeers)}`;
+            text = isInline ? "#2" : `№ 2 из ${fmtNum(totalPeers)}`;
         } else if (rank === 3) {
             medalCls = "rank-3";
-            text = isInline ? "🥉 #3" : `🥉 #3 из ${fmtNum(totalPeers)}`;
+            text = isInline ? "#3" : `№ 3 из ${fmtNum(totalPeers)}`;
         } else if (rank <= 10) {
-            text = isInline ? `#${rank}` : `#${rank} · Топ-${topPct}%`;
+            text = isInline ? `#${rank}` : `№ ${rank} из ${fmtNum(totalPeers)}`;
         } else {
-            text = isInline ? `Топ-${topPct}%` : `Топ-${topPct}% (#${rank} из ${fmtNum(totalPeers)})`;
+            text = isInline ? `Топ-${topPct}%` : `№ ${rank} из ${fmtNum(totalPeers)}`;
         }
         const baseCls = isInline ? "inline-rank-badge rank-medal" : "rank-medal";
         return `<span class="${baseCls} ${medalCls}" title="#${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%">${text}</span>`;
@@ -3111,9 +3116,9 @@
                             <div class="small fw-semibold text-light">
                                 <i class="fa-solid ${esc(r.icon)} me-1 opacity-75"></i>${esc(r.title)}
                             </div>
-                            ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false)}
                         </div>
                         <div class="fs-5 fw-bold text-white">${esc(r.value_label)}</div>
+                        ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false)}
                         <div class="progress wrapped-progress my-1" style="height:5px;">
                             <div class="progress-bar ${barColor}" style="width:${fillPct}%"></div>
                         </div>
@@ -3133,14 +3138,14 @@
             let bHtml = "";
             for (const b of benchmarks) {
                 const maxScale = Math.max(b.leader_val || 0, b.player_val || 0, b.avg_val || 0, 1);
-                const playerPct = Math.max(3, Math.min(100, Math.round((b.player_val / maxScale) * 100)));
-                const avgPct = Math.max(2, Math.min(98, Math.round((b.avg_val / maxScale) * 100)));
-                const diffCls = b.is_above_avg ? "text-success" : "text-warning";
+                const playerPct = Math.max(0, Math.min(100, (b.player_val / maxScale) * 100));
+                const avgPct = Math.max(0, Math.min(100, (b.avg_val / maxScale) * 100));
+                const diffCls = b.player_val === b.avg_val ? "delta-flat" : (b.is_above_avg ? "delta-up" : "delta-down");
                 const fillCls = b.is_above_avg ? "" : "below-avg";
                 bHtml += `<div class="benchmark-row">
                     <div class="d-flex justify-content-between align-items-baseline gap-2 small">
                         <span class="text-light fw-semibold">${esc(b.label)}</span>
-                        <span><b class="text-white">${esc(b.player_text)}</b> <span class="${diffCls} ms-1" style="font-size:0.76rem;">(${esc(b.diff_from_avg)})</span></span>
+                        <span><b class="text-white">${esc(b.player_text)}</b> <span class="delta-pill ${diffCls} ms-1">${esc(b.diff_from_avg)}</span></span>
                     </div>
                     <div class="benchmark-track">
                         <div class="benchmark-fill ${fillCls}" style="width:${playerPct}%"></div>
@@ -3302,7 +3307,7 @@
                 return {
                     isSyndie: true,
                     bg0: "#630404", bg1: "#250202",
-                    barColor: "#910101", cardBg: "rgba(20, 2, 2, 0.85)",
+                    barColor: "#910101",
                     border: "#ef4444", ink: "#fdf2f2", muted: "#d7a6a6",
                     accent: "#ff6b6b", sub: "#ffd166", stamp: "SYNDICATE"
                 };
@@ -3310,7 +3315,7 @@
                 return {
                     isSyndie: false,
                     bg0: "#eff6f5", bg1: "#deecea",
-                    barColor: "#0e8a84", cardBg: "#fbfefd",
+                    barColor: "#0e8a84",
                     border: "#5c8c89", ink: "#1d2732", muted: "#4c5d6a",
                     accent: "#0e8a84", sub: "#0a5f5b", stamp: "MEDBAY CLEAR"
                 };
@@ -3318,7 +3323,7 @@
                 return {
                     isSyndie: false,
                     bg0: "#fbf3df", bg1: "#f0e1be",
-                    barColor: "#b5820d", cardBg: "#fffaf0",
+                    barColor: "#b5820d",
                     border: "#a3833b", ink: "#1d2732", muted: "#5c5036",
                     accent: "#b5820d", sub: "#7a5000", stamp: "COMMENDED"
                 };
@@ -3326,7 +3331,7 @@
                 return {
                     isSyndie: false,
                     bg0: "#fbf3e5", bg1: "#eee1cc",
-                    barColor: "#4f687e", cardBg: "#fdf8ee",
+                    barColor: "#4f687e",
                     border: "#4f687e", ink: "#1d2732", muted: "#4c5d6a",
                     accent: "#1c71b1", sub: "#104f7b", stamp: "APPROVED"
                 };
@@ -3476,11 +3481,11 @@
             const topMode = (d.top_modes || [])[0];
             const topUplink = (d.antag_meta.top_uplink_items || [])[0];
             const topHero = (d.hall_of_fame.top_workaholics || [])[0];
-            ctx.fillStyle = pal.ink;
-            ctx.font = "18px Verdana, sans-serif";
-            ctx.fillText(`Главный режим: ${topMode ? `${topMode.name} (${topMode.count})` : "—"}`, contentX, 440, 720);
-            ctx.fillText(`Хит Аплинка: ${topUplink ? `${topUplink.name} (${topUplink.count}x)` : "—"}`, contentX, 478, 720);
-            ctx.fillText(`Главный работяга: ${topHero ? `${topHero.name} (${topHero.count} смен)` : "—"}`, contentX, 516, 720);
+            drawPosterNotes(ctx, [
+                `Главный режим: ${topMode ? `${topMode.name} (${topMode.count})` : "—"}`,
+                `Хит аплинка: ${topUplink ? `${topUplink.name} (${topUplink.count}×)` : "—"}`,
+                `Больше всего смен: ${topHero ? `${topHero.name} (${topHero.count})` : "—"}`,
+            ], contentX, pal);
 
             drawPosterSparkline(ctx, (d.monthly_activity || []).map(m => m.rounds), 835, 398, 315, 145, pal, "Смены по месяцам");
             drawPosterStamp(ctx, "APPROVED // ЦК", 1042, 98, "rgba(157, 43, 43, 0.72)");
@@ -3527,11 +3532,11 @@
                 : "";
             const buddy = (d.crew.combat_buddies || [])[0];
             const nemesis = (d.deaths.top_nemesis || [])[0];
-            ctx.fillStyle = pal.ink;
-            ctx.font = "18px Verdana, sans-serif";
-            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"}`, contentX, 440, 720);
-            ctx.fillText(`Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`, contentX, 478, 720);
-            ctx.fillText(`Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет"} · Причина: ${d.deaths.main_cause}`, contentX, 516, 720);
+            drawPosterNotes(ctx, [
+                `Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"}`,
+                `Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`,
+                `Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}×)` : "—"} · Причина: ${d.deaths.main_cause}`,
+            ], contentX, pal);
 
             drawPosterSparkline(ctx, (d.crew.monthly || []).map(m => Math.max(m.crew_shifts || 0, m.antag_rounds || 0)), 835, 398, 315, 145, pal, "Активность по месяцам");
             drawPosterStamp(ctx, pal.stamp, 1046, 98, pal.isSyndie ? "rgba(255, 92, 92, 0.82)" : "rgba(157, 43, 43, 0.72)");
@@ -3546,6 +3551,56 @@
         ctx.textAlign = "left";
     }
 
+    const posterPaperStyles = [
+        { paper: "#f6ead1", tape: "#bd9b6399", angle: -.023, tapeAngle: -.14, offset: 49, width: 75, height: 23, notch: .12 },
+        { paper: "#e1ecec", tape: "#829cae9c", angle: .018, tapeAngle: .21, offset: 119, width: 53, height: 19, notch: .22 },
+        { paper: "#efdfdc", tape: "#a67580a0", angle: -.016, tapeAngle: .07, offset: 62, width: 91, height: 22, notch: .09 },
+        { paper: "#e7ead7", tape: "#939c71a0", angle: .028, tapeAngle: -.18, offset: 134, width: 61, height: 24, notch: .17 },
+    ];
+
+    function drawPosterPaper(ctx, w, h, style, pal) {
+        ctx.beginPath();
+        ctx.moveTo(1, 1);
+        ctx.lineTo(w - 3, 0);
+        ctx.lineTo(w, h - 5);
+        ctx.lineTo(w - 23, h - 2);
+        ctx.lineTo(3, h);
+        ctx.closePath();
+        ctx.save();
+        ctx.shadowColor = "#14141966";
+        ctx.shadowBlur = 7;
+        ctx.shadowOffsetX = 2;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = pal.isSyndie ? "#382326" : style.paper;
+        ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = pal.isSyndie ? "#a56468" : "#7c70534f";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+
+    function drawPosterTape(ctx, style, pal, scale = 1, offset = style.offset) {
+        const w = style.width * scale;
+        const h = style.height * scale;
+        ctx.save();
+        ctx.translate(offset, 1);
+        ctx.rotate(style.tapeAngle);
+        ctx.beginPath();
+        ctx.moveTo(-w / 2, -h / 2 + 2);
+        ctx.lineTo(w / 2 - 2, -h / 2);
+        ctx.lineTo(w / 2 - w * style.notch, -h / 8);
+        ctx.lineTo(w / 2, h / 2 - 2);
+        ctx.lineTo(-w / 2 + 1, h / 2);
+        ctx.lineTo(-w / 2 + w * style.notch / 2, 0);
+        ctx.closePath();
+        ctx.fillStyle = pal.isSyndie ? "#b9686baf" : style.tape;
+        ctx.fill();
+        ctx.clip();
+        ctx.fillStyle = "#fff4d426";
+        for (let x = -w / 2; x < w / 2; x += 5) ctx.fillRect(x, -h / 2, 1, h);
+        ctx.restore();
+    }
+
     function drawPosterCards(ctx, cards, startX, y, pal) {
         const totalAvail = 1150 - startX;
         const gap = 18;
@@ -3553,38 +3608,57 @@
         const h = 172;
         cards.forEach((c, idx) => {
             const x = startX + idx * (w + gap);
-            ctx.fillStyle = pal.cardBg;
-            ctx.fillRect(x, y, w, h);
-            ctx.strokeStyle = pal.isSyndie ? "rgba(239, 68, 68, 0.55)" : "#9cabb2";
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(x, y, w, h);
-
-            // Top & left department accent stripe
-            ctx.fillStyle = pal.accent;
-            ctx.fillRect(x, y, w, 4);
-            ctx.fillRect(x, y, 4, h);
+            const style = posterPaperStyles[idx];
+            ctx.save();
+            ctx.translate(x + w / 2, y + h / 2 + [2, -3, 4, 0][idx]);
+            ctx.rotate(style.angle);
+            ctx.translate(-w / 2, -h / 2);
+            drawPosterPaper(ctx, w, h, style, pal);
+            drawPosterTape(ctx, style, pal);
 
             ctx.fillStyle = pal.muted;
             ctx.font = "bold 12px Consolas, monospace";
             ctx.textAlign = "left";
-            ctx.fillText(c.k, x + 16, y + 32, w - 28);
+            ctx.fillText(c.k, 16, 40, w - 32);
 
             ctx.fillStyle = pal.ink;
             ctx.font = "bold 34px 'Arial Narrow', Verdana, sans-serif";
-            ctx.fillText(c.v, x + 16, y + 92, w - 28);
+            ctx.fillText(c.v, 16, 94, w - 32);
 
             ctx.fillStyle = pal.sub;
             ctx.font = "14px Verdana, sans-serif";
-            ctx.fillText(c.s, x + 16, y + 140, w - 28);
+            ctx.fillText(c.s, 16, 140, w - 32);
+            ctx.restore();
+        });
+    }
+
+    function drawPosterNotes(ctx, lines, x, pal) {
+        lines.forEach((line, index) => {
+            const style = posterPaperStyles[index + 1];
+            ctx.save();
+            ctx.translate(x + index * 13, 409 + index * 43);
+            ctx.rotate(style.angle / 2);
+            ctx.font = "17px Verdana, sans-serif";
+            const w = Math.min(707 - index * 13, Math.ceil(ctx.measureText(line).width) + 60);
+            drawPosterPaper(ctx, w, 35, style, pal);
+            drawPosterTape(ctx, style, pal, .68, w - 30);
+            ctx.fillStyle = pal.ink;
+            ctx.textAlign = "left";
+            ctx.fillText(line, 14, 23, w - 28);
+            ctx.restore();
         });
     }
 
     function drawPosterSparkline(ctx, values, x, y, w, h, pal, label) {
-        ctx.fillStyle = pal.cardBg;
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeStyle = pal.isSyndie ? "rgba(239, 68, 68, 0.45)" : pal.border;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x, y, w, h);
+        ctx.save();
+        ctx.translate(x + w / 2, y + h / 2);
+        ctx.rotate(-.015);
+        ctx.translate(-x - w / 2, -y - h / 2);
+        ctx.save();
+        ctx.translate(x, y);
+        drawPosterPaper(ctx, w, h, posterPaperStyles[0], pal);
+        drawPosterTape(ctx, posterPaperStyles[1], pal, .9, w - 62);
+        ctx.restore();
 
         ctx.fillStyle = pal.muted;
         ctx.font = "bold 12px Consolas, monospace";
@@ -3609,41 +3683,54 @@
             ctx.textAlign = "center";
             ctx.fillText(MONTHS_RU[idx][0], bx + barW / 2, y + h - 8);
         });
-        ctx.textAlign = "left";
+        ctx.restore();
     }
 
-    function downloadPosterPNG() {
-        const canvas = document.getElementById("wrapped-poster-canvas");
-        if (!canvas) return;
-        const link = document.createElement("a");
+    function encodePosterPNG() {
+        return new Promise((resolve, reject) => {
+            const canvas = document.getElementById("wrapped-poster-canvas");
+            canvas.toBlob(blob => {
+                if (blob) resolve(blob);
+                else reject(new Error("PNG encoding failed"));
+            }, "image/png");
+        });
+    }
+
+    async function downloadPosterPNG() {
         const suffix = state.mode === "player" ? (state.ckey || state.chars[0] || "player") : "station";
-        link.download = `tauceti-wrapped-${state.year}-${suffix}.png`;
-        link.href = canvas.toDataURL("image/png");
-        link.click();
+        const filename = `tauceti-wrapped-${state.year}-${suffix}.png`;
+        try {
+            const url = URL.createObjectURL(await encodePosterPNG());
+            const link = document.createElement("a");
+            link.download = filename;
+            link.href = url;
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+            $("#poster-status").text("");
+        } catch {
+            $("#poster-status").text("Не удалось сохранить PNG.");
+        }
     }
 
-    function copyPosterToClipboard(btnSel) {
-        const canvas = document.getElementById("wrapped-poster-canvas");
+    async function copyPosterToClipboard(btnSel) {
         const btn = $(btnSel);
-        if (!canvas) return;
-        if (!navigator.clipboard || typeof ClipboardItem === "undefined" || !navigator.clipboard.write) {
-            const orig = btn.html();
-            btn.html('<i class="fa-solid fa-circle-info me-1"></i> Скачайте PNG рядом');
-            setTimeout(() => btn.html(orig), 2200);
-            return;
+        const original = btn.html();
+        btn.prop("disabled", true);
+        try {
+            if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+                throw new Error("Clipboard unavailable");
+            }
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": encodePosterPNG() })]);
+            btn.text("Скопировано");
+            $("#poster-status").text("PNG скопирован.");
+        } catch {
+            btn.text("Скачайте PNG");
+            $("#poster-status").text("Копирование недоступно. Можно скачать PNG.");
+        } finally {
+            setTimeout(() => btn.html(original).prop("disabled", false), 2200);
         }
-        canvas.toBlob(blob => {
-            if (!blob) return;
-            navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]).then(() => {
-                const orig = btn.html();
-                btn.html('<i class="fa-solid fa-check me-1"></i> Скопировано PNG!');
-                setTimeout(() => btn.html(orig), 2000);
-            }).catch(() => {
-                const orig = btn.html();
-                btn.html('<i class="fa-solid fa-circle-info me-1"></i> Скачайте PNG рядом');
-                setTimeout(() => btn.html(orig), 2200);
-            });
-        }, "image/png");
     }
 
     // ==================== TABLE & CHART HELPERS ====================
