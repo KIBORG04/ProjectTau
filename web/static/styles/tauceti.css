@@ -245,7 +245,10 @@ li {
 }
 
 img, a img {
-	border-style:none;
+	border-style: none;
+	max-width: 100%;
+	height: auto;
+	object-fit: contain;
 }
 
 h1, h2, h3, h4, h5, h6 {
