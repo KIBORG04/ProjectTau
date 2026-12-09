@@ -720,6 +720,7 @@
     function renderCharChips() {
         let html = "";
         state.discoveredChars.forEach((ch, idx) => {
+            if (state.ckey && ch.shifts === 0) return;
             const cls = ch.active ? "active" : "";
             const badge = ch.shifts !== null && ch.shifts !== undefined
                 ? `<span class="chip-count">${ch.shifts} смен</span>`
