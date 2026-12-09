@@ -15,7 +15,14 @@ import (
 	"ssstatistics/internal/utils"
 )
 
-var ckeyCleanRegex = regexp.MustCompile(`[^a-z0-9]`)
+var (
+	ckeyCleanRegex     = regexp.MustCompile(`[^a-z0-9]`)
+	styleScriptRegex   = regexp.MustCompile(`(?is)<(style|script)[^>]*>.*?</(style|script)>`)
+	blockBreakTagRegex = regexp.MustCompile(`(?i)<\s*(br|hr)\s*/?\s*>|<\s*/\s*(p|div|tr|li|h[1-6])\s*>`)
+	htmlTagRegex       = regexp.MustCompile(`<[^>]*>`)
+	horizSpaceRegex    = regexp.MustCompile(`[ \t]+`)
+	multiNewlineRegex  = regexp.MustCompile(`\n{3,}`)
+)
 
 // NormalizeCkey converts any BYOND key into canonical lowercase alphanumeric ckey.
 func NormalizeCkey(raw string) string {
@@ -32,6 +39,28 @@ func YearDateRange(year int) (string, string, string) {
 // CleanText unescapes HTML entities stored by BYOND/parser and trims whitespace.
 func CleanText(s string) string {
 	return strings.TrimSpace(html.UnescapeString(s))
+}
+
+// SanitizeMarkupText strips BYOND/HTML markup tags while preserving readable line breaks and text.
+func SanitizeMarkupText(s string) string {
+	txt := html.UnescapeString(s)
+	txt = styleScriptRegex.ReplaceAllString(txt, " ")
+	txt = blockBreakTagRegex.ReplaceAllString(txt, "\n")
+	txt = htmlTagRegex.ReplaceAllString(txt, "")
+	txt = html.UnescapeString(txt)
+	txt = strings.ReplaceAll(txt, "\u00a0", " ")
+	txt = strings.ReplaceAll(txt, "\r\n", "\n")
+	txt = strings.ReplaceAll(txt, "\r", "\n")
+
+	lines := strings.Split(txt, "\n")
+	cleaned := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = horizSpaceRegex.ReplaceAllString(line, " ")
+		cleaned = append(cleaned, strings.TrimSpace(line))
+	}
+	txt = strings.Join(cleaned, "\n")
+	txt = multiNewlineRegex.ReplaceAllString(txt, "\n\n")
+	return strings.TrimSpace(txt)
 }
 
 // CanonicalKey unescapes HTML entities, trims, and lowercases a character or entity name.

@@ -522,13 +522,6 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 
 	if resp.Ckey != "" {
 		fillPlayerAntag(resp, dateFrom, dateTo, monthlyAntag)
-		var crawlerMins int
-		r.Database.Raw(`
-			SELECT COALESCE(SUM(minutes), 0)::int
-			FROM crawler_stats
-			WHERE player_id = ? AND server_name ILIKE 'Tau Ceti%';
-		`, resp.Ckey).Scan(&crawlerMins)
-		resp.CrawlerHours = crawlerMins / 60
 	}
 
 	fillPlayerErroStats(year, resp)
@@ -683,49 +676,6 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 			  SELECT 1 FROM unnest(s.captain) cap WHERE lower(cap) IN ?
 		  );
 	`, dateFrom, dateTo, variants).Scan(&resp.Crew.CaptainFinishes)
-
-	// Favorite map (merge Snowy / variant map names before picking max)
-	var rawFavMaps []struct {
-		Name  string
-		Count int
-	}
-	if useStandardCrew {
-		r.Database.Raw(`
-			SELECT r.map AS name, COUNT(DISTINCT m.root_id)::int AS count
-			FROM manifest_entries m
-			JOIN roots r ON r.round_id = m.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND lower(m.name) IN ?
-			  AND m.assigned_role IN ?
-			GROUP BY r.map;
-		`, dateFrom, dateTo, variants, crewPos).Scan(&rawFavMaps)
-	} else {
-		r.Database.Raw(`
-			SELECT r.map AS name, COUNT(DISTINCT m.root_id)::int AS count
-			FROM manifest_entries m
-			JOIN roots r ON r.round_id = m.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND lower(m.name) IN ?
-			  AND m.assigned_role <> 'MODE'
-			GROUP BY r.map;
-		`, dateFrom, dateTo, variants).Scan(&rawFavMaps)
-	}
-	favMapCounts := make(map[string]int, len(rawFavMaps))
-	for _, rm := range rawFavMaps {
-		nm := NormalizeMapName(rm.Name)
-		if nm != "" {
-			favMapCounts[nm] += rm.Count
-		}
-	}
-	bestMapName := ""
-	bestMapCnt := 0
-	for nm, cnt := range favMapCounts {
-		if cnt > bestMapCnt || (cnt == bestMapCnt && nm < bestMapName) {
-			bestMapName = nm
-			bestMapCnt = cnt
-		}
-	}
-	resp.Crew.FavoriteMap = bestMapName
 
 	// Favorite species (exclude empty species: silicons & cryo'd characters)
 	var favSpecies struct {
@@ -887,17 +837,31 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		  AND lower(c.author) IN ?
 		  AND c.content <> ''
 		ORDER BY char_length(c.content) DESC, c.root_id DESC
-		LIMIT 4;
+		LIMIT 8;
 	`, dateFrom, dateTo, variants).Scan(&commSamples)
 	for _, cs := range commSamples {
+		cleanFull := SanitizeMarkupText(cs.Content)
+		if cleanFull == "" {
+			continue
+		}
+		singleLine := strings.Join(strings.Fields(cleanFull), " ")
+		preview := TruncateRunes(singleLine, 180)
+		fullText := ""
+		if cleanFull != preview {
+			fullText = cleanFull
+		}
 		resp.Crew.AnnounceSamples = append(resp.Crew.AnnounceSamples, QuoteItem{
 			RoundID:   cs.RoundID,
 			Date:      trimDate(cs.Date),
 			Author:    CleanText(cs.Author),
-			Role:      CleanText(cs.Title),
-			Text:      TruncateRunes(CleanText(cs.Content), 180),
+			Role:      SanitizeMarkupText(cs.Title),
+			Text:      preview,
+			FullText:  fullText,
 			ExtraInfo: cs.Type,
 		})
+		if len(resp.Crew.AnnounceSamples) >= 4 {
+			break
+		}
 	}
 
 	// Combat Buddies (co-occurring crewmates across rounds)
@@ -1042,7 +1006,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	r.Database.Raw(`
 		WITH dedup_deaths AS (
 			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
-				d.id, d.root_id, d.from_suicide
+				d.id, d.root_id, d.from_suicide, d.last_attacker_name
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
@@ -1052,7 +1016,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		SELECT
 			COUNT(dd.id)::int AS total_deaths,
 			COUNT(DISTINCT dd.root_id)::int AS rounds_died,
-			COALESCE(SUM(CASE WHEN dd.from_suicide > 0 THEN 1 ELSE 0 END), 0)::int AS suicides,
+			COALESCE(SUM(CASE WHEN dd.from_suicide > 0 OR lower(dd.last_attacker_name) IN ? THEN 1 ELSE 0 END), 0)::int AS suicides,
 			COALESCE(SUM(dm.brute), 0) AS brute,
 			COALESCE(SUM(dm.fire), 0) AS fire,
 			COALESCE(SUM(dm.toxin), 0) AS toxin,
@@ -1061,11 +1025,12 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			COALESCE(SUM(dm.brain), 0) AS brain
 		FROM dedup_deaths dd
 		LEFT JOIN damages dm ON dm.deaths_id = dd.id;
-	`, dateFrom, dateTo, variants).Scan(&dAgg)
+	`, dateFrom, dateTo, variants, variants).Scan(&dAgg)
 
 	resp.Deaths.TotalDeaths = dAgg.TotalDeaths
 	resp.Deaths.RoundsDied = dAgg.RoundsDied
 	resp.Deaths.Suicides = dAgg.Suicides
+	resp.Deaths.SelfKills = dAgg.Suicides
 	resp.Deaths.Damage = DamageBreakdown{
 		Brute: float64(int(dAgg.Brute)),
 		Fire:  float64(int(dAgg.Fire)),
@@ -1176,7 +1141,6 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	for _, kv := range killVictimRows {
 		ck := CanonicalKey(kv.MindName)
 		if _, isSelf := selfSet[ck]; isSelf {
-			resp.Deaths.SelfKills++
 			continue
 		}
 		resp.Deaths.KillsTotal++
@@ -2017,7 +1981,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 	if item := addIntRank("combat", "Боевой счёт (фраги)", "по фрагам", "fa-crosshairs", "syndicate", PluralRu(resp.Deaths.KillsTotal, "фраг", "фрага", "фрагов"), resp.Deaths.KillsTotal, 3, dists.Kills, ""); item != nil {
 		items = append(items, *item)
 	}
-	if resp.Crew.TotalShifts >= 10 {
+	if resp.Crew.TotalShifts > 10 {
 		if item := addFloatRank("combat", "Индекс выживаемости", "живучесть", "fa-heart-pulse", "medbay", fmt.Sprintf("%.1f%%", resp.Crew.SurvivalRate), resp.Crew.SurvivalRate, dists.SurvivalRate, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
 			items = append(items, *item)
 		}
@@ -2276,7 +2240,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		return PlayerArchetype{
 			Title:       "Призрак Станции",
 			Subtitle:    "Данных за этот год не обнаружено",
-			Description: "Либо смены прошли в тени, либо попробуйте добавить имя вашего мирного персонажа вручную.",
+			Description: "Либо смены прошли в тени, либо попробуйте открыть досье отдельно по имени вашего персонажа.",
 			Theme:       "nt",
 			Icon:        "fa-ghost",
 		}

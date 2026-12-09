@@ -768,3 +768,46 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		t.Errorf("unexpected WrappedGET context: %+v", data)
 	}
 }
+
+func TestSanitizeMarkupText(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "byond font tag and nested spans",
+			in:   `<font face="Verdana" color="black"><b>Приказ</b> <i>Центкома</i> №1</font>`,
+			want: "Приказ Центкома №1",
+		},
+		{
+			name: "escaped html tags and entities",
+			in:   `&lt;font face=&quot;Verdana&quot;&gt;Отчёт&amp;nbsp;готов&#39;&lt;/font&gt;`,
+			want: "Отчёт готов'",
+		},
+		{
+			name: "line breaks and paragraphs",
+			in:   "<p>Первая   строка</p><p>Вторая<br>Третья<br/>Четвёртая</p>",
+			want: "Первая строка\nВторая\nТретья\nЧетвёртая",
+		},
+		{
+			name: "style and script blocks removed",
+			in:   `<style>body { color: red; }</style><div>Текст документа</div><script>alert(1)</script>`,
+			want: "Текст документа",
+		},
+		{
+			name: "tag-only input becomes empty",
+			in:   `<font face="Verdana" color="black"><br>&nbsp;</font>`,
+			want: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := wrapped.SanitizeMarkupText(tc.in)
+			if got != tc.want {
+				t.Fatalf("SanitizeMarkupText(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

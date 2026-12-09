@@ -311,24 +311,6 @@
             }
         });
 
-        setupCharAutocomplete("#add-extra-char-input", "#extra-char-dropdown", function (name) {
-            $("#add-extra-char-input").val(name);
-            addExtraCharacter(name);
-        });
-
-        $("#btn-add-extra-char").on("click", function () {
-            const val = $("#add-extra-char-input").val().trim();
-            if (val) addExtraCharacter(val);
-        });
-
-        $("#add-extra-char-input").on("keypress", function (e) {
-            if (e.which === 13) {
-                e.preventDefault();
-                const val = $(this).val().trim();
-                if (val) addExtraCharacter(val);
-            }
-        });
-
         // Auto-recalc character chips with debounce
         $(document).on("click", ".char-chip", function () {
             const idx = parseInt($(this).data("idx"), 10);
@@ -366,6 +348,22 @@
             $("#player-search-input").val(ckey);
             window.scrollTo({ top: 0, behavior: "smooth" });
             await runPlayerLookup(ckey, []);
+        });
+
+        $(document).on("click", ".announce-toggle-btn", function () {
+            const $card = $(this).closest(".quote-card");
+            const $preview = $card.find(".announce-preview");
+            const $full = $card.find(".announce-full");
+            const isExpanded = !$full.hasClass("d-none");
+            if (isExpanded) {
+                $full.addClass("d-none");
+                $preview.removeClass("d-none");
+                $(this).text("Показать полностью");
+            } else {
+                $preview.addClass("d-none");
+                $full.removeClass("d-none");
+                $(this).text("Свернуть");
+            }
         });
 
         // Heatmap map, layer, sub-filter & style switches
@@ -614,43 +612,6 @@
         });
     }
 
-    function setupCharAutocomplete(inputSel, dropSel, onPick) {
-        let timer = null;
-        $(inputSel).on("input", function () {
-            const q = $(this).val().trim();
-            clearTimeout(timer);
-            if (q.length < 2) {
-                $(dropSel).addClass("d-none").empty();
-                return;
-            }
-            timer = setTimeout(async () => {
-                try {
-                    const items = await postJSON("/api/wrapped/search_character", { year: state.year, q });
-                    if (!Array.isArray(items) || items.length === 0) {
-                        $(dropSel).addClass("d-none").empty();
-                        return;
-                    }
-                    let html = "";
-                    for (const it of items) {
-                        html += `<div class="autocomplete-item" data-name="${esc(it.name)}">
-                            <span>${esc(it.name)} <small class="text-muted">(${esc(it.top_role)})</small></span>
-                            <span class="badge bg-primary">${it.shifts} смен</span>
-                        </div>`;
-                    }
-                    $(dropSel).html(html).removeClass("d-none");
-                } catch (e) {
-                    $(dropSel).addClass("d-none");
-                }
-            }, 220);
-        });
-
-        $(dropSel).on("click", ".autocomplete-item", function () {
-            const name = $(this).data("name");
-            $(dropSel).addClass("d-none").empty();
-            onPick(name);
-        });
-    }
-
     async function triggerSmartSearch(val) {
         if (!val) return;
         const looksLikeCharOnly = /[\s'"]/.test(val) || /[а-яА-ЯёЁ]/.test(val);
@@ -697,21 +658,6 @@
         $("#chars-bar-title").html(`Выбранный персонаж:`);
         $("#player-chars-bar").removeClass("d-none");
         await loadPlayerWrapped("", chars);
-    }
-
-    function addExtraCharacter(name) {
-        const clean = name.trim();
-        if (!clean) return;
-        const existing = state.discoveredChars.find(c => c.name.toLowerCase() === clean.toLowerCase());
-        if (existing) {
-            existing.active = true;
-        } else {
-            state.discoveredChars.unshift({ name: clean, shifts: null, active: true, custom: true });
-        }
-        $("#add-extra-char-input").val("");
-        $("#extra-char-dropdown").addClass("d-none");
-        renderCharChips();
-        applySelectedChars();
     }
 
     function scheduleCharsRecalc() {
@@ -781,7 +727,7 @@
             html += `<span class="char-chip ${cls}" data-idx="${idx}">${esc(ch.name)} ${badge}</span>`;
         });
         if (!html) {
-            html = `<span class="text-muted small">Связанных персонажей не найдено — добавьте мирного персонажа ниже.</span>`;
+            html = `<span class="text-muted small">Связанных персонажей не найдено — вы можете открыть досье отдельно по имени персонажа в поиске выше.</span>`;
         }
         $("#player-chars-chips").html(html);
     }
@@ -2896,9 +2842,6 @@
             const mmrLabel = state.year < state.newestYear ? `Текущий MMR: ${d.mmr}` : `MMR: ${d.mmr}`;
             badgesHtml += `<span class="badge bg-dark border border-info">${mmrLabel}</span>`;
         }
-        if (d.crawler_hours > 0) {
-            badgesHtml += `<span class="badge bg-dark border border-warning text-warning">Наиграно всего: ${fmtNum(d.crawler_hours)} ч.</span>`;
-        }
         $("#plr-badges-box").html(badgesHtml);
 
         // Character Bio Card
@@ -2955,10 +2898,9 @@
         const showSpeciesInHabits = !(bio && bio.name && bio.species);
         $("#plr-habits-box").html(`
             <div class="row g-2 mb-2">
-                <div class="col-6">Карта: <b class="text-info">${esc(d.crew.favorite_map || "—")}</b></div>
                 <div class="col-6">Прайм: <b class="text-info">${esc(d.crew.favorite_daytime || "—")}</b></div>
                 ${showSpeciesInHabits ? `<div class="col-6">Раса: <b class="text-info">${esc(d.crew.favorite_species || "—")}</b></div>` : ""}
-                <div class="${showSpeciesInHabits ? "col-6" : "col-12"}">Анонсы / факсы: <b class="text-info">${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}</b></div>
+                <div class="${showSpeciesInHabits ? "col-12" : "col-6"}">Анонсы / факсы: <b class="text-info">${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}</b></div>
             </div>
             <div class="border-top border-secondary pt-2 mt-2">
                 <div class="text-muted mb-1">Как заканчивались смены:</div>
@@ -2982,12 +2924,15 @@
         if (samples.length > 0) {
             $("#plr-announces-box").html(
                 `<div class="small text-muted border-top border-secondary pt-2 mb-1">Яркие указы и факсы:</div>` +
-                samples.slice(0, 2).map(s =>
-                    `<div class="quote-card py-1 px-2 mb-1">
+                samples.slice(0, 2).map(s => {
+                    const hasFull = Boolean(s.full_text && s.full_text !== s.text);
+                    return `<div class="quote-card py-1 px-2 mb-1">
                         <div class="small text-info fw-semibold">${esc(s.role || "Сообщение")} <a class="wrapped-link fw-normal" href="/round/${s.round_id}">#${s.round_id}</a></div>
-                        <div class="small text-light opacity-75">«${esc(s.text)}»</div>
-                    </div>`
-                ).join("")
+                        <div class="small text-light opacity-75 announce-preview">«${esc(s.text)}»</div>
+                        ${hasFull ? `<div class="small text-light opacity-75 announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(s.full_text)}»</div>
+                        <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
+                    </div>`;
+                }).join("")
             );
         } else {
             $("#plr-announces-box").empty();
@@ -3172,7 +3117,7 @@
                             <div class="progress-bar ${barColor}" style="width:${fillPct}%"></div>
                         </div>
                         <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;">
-                            <span>Обошёл ${r.beat_pct}% коллег</span>
+                            <span>Обошёл ${r.beat_pct}% игроков</span>
                         </div>
                         <div class="text-muted text-truncate" style="font-size:0.72rem;" title="${esc(r.leader_label)}">${esc(r.leader_label)}</div>
                     </div>
@@ -3583,7 +3528,7 @@
             const nemesis = (d.deaths.top_nemesis || [])[0];
             ctx.fillStyle = pal.ink;
             ctx.font = "18px Verdana, sans-serif";
-            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"} · Карта: ${d.crew.favorite_map || "—"}`, contentX, 440, 720);
+            ctx.fillText(`Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"}`, contentX, 440, 720);
             ctx.fillText(`Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`, contentX, 478, 720);
             ctx.fillText(`Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}x)` : "Нет"} · Причина: ${d.deaths.main_cause}`, contentX, 516, 720);
 

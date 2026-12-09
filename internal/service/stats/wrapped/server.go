@@ -2810,16 +2810,17 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		JOIN deaths d ON d.root_id = m.root_id
 		 AND replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"') = replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"')
 		WHERE r.date BETWEEN ? AND ?
+		  AND m.assigned_role IN ?
 		  AND m.name <> ''
 		GROUP BY norm_name;
-	`, dateFrom, dateTo).Scan(&manifestDiedRows)
+	`, dateFrom, dateTo, crewPos).Scan(&manifestDiedRows)
 	manifestDiedMap := make(map[string]int, len(manifestDiedRows))
 	for _, mr := range manifestDiedRows {
 		manifestDiedMap[mr.NormName] = mr.DiedRounds
 	}
 	survEntries := make([]peerFloatEntry, 0)
 	for norm, shifts := range shiftsByChar {
-		if shifts < 10 {
+		if shifts <= 10 {
 			continue
 		}
 		died := manifestDiedMap[norm]
@@ -3273,6 +3274,51 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 	}
 	dists.LingVictims = buildRankedIntDist(lingEntries, 1, 1, 1)
 
+	var activeCkeys []string
+	r.Database.Raw(`
+		SELECT DISTINCT ckey FROM (
+			SELECT rl.mind_ckey AS ckey
+			FROM roles rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey <> ''
+			UNION
+			SELECT regexp_replace(lower(a.key), '[^a-z0-9]', '', 'g') AS ckey
+			FROM achievements a
+			JOIN roots r ON r.round_id = a.root_id
+			WHERE r.date BETWEEN ? AND ? AND a.key <> ''
+			UNION
+			SELECT regexp_replace(lower(m.key), '[^a-z0-9]', '', 'g') AS ckey
+			FROM medals m
+			JOIN roots r ON r.round_id = m.root_id
+			WHERE r.date BETWEEN ? AND ? AND m.key <> ''
+			UNION
+			SELECT regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') AS ckey
+			FROM scores s
+			JOIN roots r ON r.round_id = s.root_id
+			WHERE r.date BETWEEN ? AND ? AND s.richestkey <> ''
+			UNION
+			SELECT regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') AS ckey
+			FROM scores s
+			JOIN roots r ON r.round_id = s.root_id
+			WHERE r.date BETWEEN ? AND ? AND s.dmgestkey <> ''
+		) t
+		WHERE ckey <> '';
+	`, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo).Scan(&activeCkeys)
+	activeSet := make(map[string]struct{}, len(activeCkeys))
+	for _, ck := range activeCkeys {
+		if norm := NormalizeCkey(ck); norm != "" {
+			activeSet[norm] = struct{}{}
+		}
+	}
+	if eb := GetErroYearBundle(year); eb != nil {
+		for ck := range eb.ArenaPlayers {
+			if norm := NormalizeCkey(ck); norm != "" {
+				activeSet[norm] = struct{}{}
+			}
+		}
+	}
+
 	var mmrRows []struct {
 		Ckey string
 		MMR  int
@@ -3284,6 +3330,9 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 	`).Scan(&mmrRows)
 	mmrEntries := make([]peerIntEntry, 0, len(mmrRows))
 	for _, mr := range mmrRows {
+		if _, ok := activeSet[NormalizeCkey(mr.Ckey)]; !ok {
+			continue
+		}
 		mmrEntries = append(mmrEntries, peerIntEntry{name: mr.Ckey, val: mr.MMR})
 	}
 	dists.MMRGlobal = buildRankedIntDist(mmrEntries, 1, 1, 1)

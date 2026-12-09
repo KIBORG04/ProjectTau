@@ -189,6 +189,7 @@ type QuoteItem struct {
 	Author    string `json:"author"`
 	Role      string `json:"role"`
 	Text      string `json:"text"`
+	FullText  string `json:"full_text,omitempty"`
 	ExtraInfo string `json:"extra_info,omitempty"`
 }
 
@@ -643,7 +644,6 @@ type LeaveProfile struct {
 type PlayerCrewDossier struct {
 	TotalShifts      int                 `json:"total_shifts"`
 	ActiveDays       int                 `json:"active_days"`
-	FavoriteMap      string              `json:"favorite_map"`
 	FavoriteDaytime  string              `json:"favorite_daytime"`
 	FavoriteSpecies  string              `json:"favorite_species"`
 	SurvivalRate     float64             `json:"survival_rate"`
@@ -751,7 +751,6 @@ type PlayerWrappedResponse struct {
 	Year         int                   `json:"year"`
 	Ckey         string                `json:"ckey"`
 	MMR          int32                 `json:"mmr"`
-	CrawlerHours int                   `json:"crawler_hours"`
 	Characters   []string              `json:"characters"`
 	HasCrewData  bool                  `json:"has_crew_data"`
 	HasAntagData bool                  `json:"has_antag_data"`
