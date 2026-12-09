@@ -262,6 +262,9 @@ ORDER BY id ASC;`
 			out.Rounds = append(out.Rounds, row)
 		}
 		rRows.Close()
+		if err := rRows.Err(); err != nil {
+			return fmt.Errorf("erro_round read failed: %w", err)
+		}
 
 		// 2. erro_feedback
 		fbQuery := `
@@ -295,6 +298,9 @@ ORDER BY id ASC;`
 			out.Feedback = append(out.Feedback, row)
 		}
 		fRows.Close()
+		if err := fRows.Err(); err != nil {
+			return fmt.Errorf("erro_feedback read failed: %w", err)
+		}
 
 		// 3. erro_death
 		deathQuery := `
@@ -334,6 +340,9 @@ ORDER BY id ASC;`
 			out.Deaths = append(out.Deaths, row)
 		}
 		dRows.Close()
+		if err := dRows.Err(); err != nil {
+			return fmt.Errorf("erro_death read failed: %w", err)
+		}
 
 		log.Printf("[errodb] Fetched year %d from MySQL: %d rounds, %d feedback, %d deaths\n",
 			year, len(out.Rounds), len(out.Feedback), len(out.Deaths))

@@ -15,8 +15,6 @@ import (
 	"ssstatistics/internal/errodb"
 )
 
-const erroCacheTTL = 30 * time.Minute
-
 const localDevErroCSVDir = `C:\Users\Alexey\Downloads\results`
 
 var (
@@ -64,7 +62,7 @@ type ErroYearBundle struct {
 
 type cachedErroBundle struct {
 	bundle    *ErroYearBundle
-	expiresAt time.Time
+	retryAfter time.Time
 }
 
 var (
@@ -87,9 +85,11 @@ func SetErroCSVDir(dir string) {
 
 // ClearErroCache clears the cached erro_* bundles and server/player wrapped caches.
 func ClearErroCache() {
+	erroFetchLock.Lock()
 	erroCacheMu.Lock()
 	erroCache = make(map[int]cachedErroBundle)
 	erroCacheMu.Unlock()
+	erroFetchLock.Unlock()
 
 	serverCacheMu.Lock()
 	serverCache = make(map[int]cachedServerWrapped)
@@ -153,11 +153,11 @@ func loadErroYearRaw(year int) (*errodb.YearRawData, error) {
 	return nil, nil
 }
 
-// GetErroYearBundle returns cached telemetry and lookup maps for the given calendar year.
+// GetErroYearBundle keeps nonempty telemetry and lookup maps in memory until cleared.
 // Returns nil on graceful degradation (no CSV/MySQL configured or transient error).
 func GetErroYearBundle(year int) *ErroYearBundle {
 	erroCacheMu.RLock()
-	if entry, ok := erroCache[year]; ok && time.Now().Before(entry.expiresAt) {
+	if entry := erroCache[year]; entry.bundle != nil || time.Now().Before(entry.retryAfter) {
 		erroCacheMu.RUnlock()
 		return entry.bundle
 	}
@@ -168,7 +168,7 @@ func GetErroYearBundle(year int) *ErroYearBundle {
 
 	// Re-check under fetch lock to prevent concurrent SSH stampede
 	erroCacheMu.RLock()
-	if entry, ok := erroCache[year]; ok && time.Now().Before(entry.expiresAt) {
+	if entry := erroCache[year]; entry.bundle != nil || time.Now().Before(entry.retryAfter) {
 		erroCacheMu.RUnlock()
 		return entry.bundle
 	}
@@ -179,23 +179,19 @@ func GetErroYearBundle(year int) *ErroYearBundle {
 		log.Printf("[wrapped] errodb load failed for year %d (degrading gracefully): %v\n", year, err)
 		erroCacheMu.Lock()
 		erroCache[year] = cachedErroBundle{
-			bundle:    nil,
-			expiresAt: time.Now().Add(5 * time.Minute),
+			retryAfter: time.Now().Add(5 * time.Minute),
 		}
 		erroCacheMu.Unlock()
 		return nil
 	}
 
-	var bundle *ErroYearBundle
-	if raw != nil {
-		bundle = buildErroYearBundle(raw)
+	if raw == nil || (len(raw.Rounds) == 0 && len(raw.Feedback) == 0 && len(raw.Deaths) == 0) {
+		return nil
 	}
 
+	bundle := buildErroYearBundle(raw)
 	erroCacheMu.Lock()
-	erroCache[year] = cachedErroBundle{
-		bundle:    bundle,
-		expiresAt: time.Now().Add(erroCacheTTL),
-	}
+	erroCache[year] = cachedErroBundle{bundle: bundle}
 	erroCacheMu.Unlock()
 
 	return bundle

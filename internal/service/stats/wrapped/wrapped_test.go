@@ -365,6 +365,38 @@ func TestStationMaskAndSafetyAnalysis(t *testing.T) {
 	}
 }
 
+func TestErroYearBundleRetriesEmptySourceAndKeepsLoadedData(t *testing.T) {
+	const year = 2026
+	dir := t.TempDir()
+	wrapped.SetErroCSVDir(dir)
+	t.Cleanup(func() { wrapped.SetErroCSVDir("") })
+
+	if bundle := wrapped.GetErroYearBundle(year); bundle != nil {
+		t.Fatal("empty source should not produce a cached bundle")
+	}
+
+	path := filepath.Join(dir, "erro_round.csv")
+	data := []byte("id;start_datetime;server_port\n1;2026-01-01 00:00:00;2506\n")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := wrapped.GetErroYearBundle(year)
+	if bundle == nil {
+		t.Fatal("expected the next request to load the new data")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := wrapped.GetErroYearBundle(year); got != bundle {
+		t.Fatal("expected the request to reuse the cached bundle")
+	}
+
+	wrapped.ClearErroCache()
+	if got := wrapped.GetErroYearBundle(year); got != nil {
+		t.Fatal("expected an empty source after clearing the cache")
+	}
+}
+
 func TestWrappedReadOnlyIntegration(t *testing.T) {
 	if !setupReadOnlyDB(t) {
 		return
