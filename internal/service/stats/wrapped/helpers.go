@@ -145,6 +145,23 @@ func PluralRu(n int, one, few, many string) string {
 	return fmt.Sprintf("%d %s", n, form)
 }
 
+// FormatDurationHoursMins formats a duration in minutes as Russian hours and minutes (e.g. "36 ч 24 мин").
+func FormatDurationHoursMins(totalMins int) string {
+	if totalMins <= 0 {
+		return ""
+	}
+	h := totalMins / 60
+	m := totalMins % 60
+	switch {
+	case h > 0 && m > 0:
+		return fmt.Sprintf("%d ч %d мин", h, m)
+	case h > 0:
+		return fmt.Sprintf("%d ч", h)
+	default:
+		return fmt.Sprintf("%d мин", m)
+	}
+}
+
 // StationMapImage maps normalized map names to heatmap layer key, title, and static nanomap path.
 func StationMapImage(normMap string) (key, title, imgURL string) {
 	switch normMap {

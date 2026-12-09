@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,18 @@ func TestWrappedHelpers(t *testing.T) {
 	}
 	if got := wrapped.PluralRu(21, "смена", "смены", "смен"); got != "21 смена" {
 		t.Fatalf("PluralRu(21) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(0); got != "" {
+		t.Fatalf("FormatDurationHoursMins(0) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(45); got != "45 мин" {
+		t.Fatalf("FormatDurationHoursMins(45) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(120); got != "2 ч" {
+		t.Fatalf("FormatDurationHoursMins(120) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(2184); got != "36 ч 24 мин" {
+		t.Fatalf("FormatDurationHoursMins(2184) = %q", got)
 	}
 	if !stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Ghosted, LeaveTime: "00:20"}) {
 		t.Fatalf("expected 00:20 Ghosted to be early leaver")
@@ -397,6 +410,24 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if srv.ChaosEconomy.FaxesSent <= 0 || srv.ChaosEconomy.BloodiestRound.RoundID <= 0 {
 		t.Errorf("expected FaxesSent > 0 and BloodiestRound > 0, got (%d, %d)", srv.ChaosEconomy.FaxesSent, srv.ChaosEconomy.BloodiestRound.RoundID)
+	}
+	if srv.ChaosEconomy.EMPsCount <= 0 {
+		t.Errorf("expected EMPsCount > 0, got %d", srv.ChaosEconomy.EMPsCount)
+	}
+	if srv.ChaosEconomy.ClownAbuseMax <= 0 {
+		t.Errorf("expected ClownAbuseMax > 0, got %d", srv.ChaosEconomy.ClownAbuseMax)
+	}
+	if !strings.Contains(srv.Overview.LongestRound.Label, "ч") && !strings.Contains(srv.Overview.LongestRound.Label, "мин") {
+		t.Errorf("expected LongestRound.Label to contain units (ч/мин), got %q", srv.Overview.LongestRound.Label)
+	}
+	if srv.ChaosEconomy.BloodiestRound.Value >= 120 {
+		t.Errorf("expected BloodiestRound to exclude zombie respawns (<120), got %.0f (round #%d)", srv.ChaosEconomy.BloodiestRound.Value, srv.ChaosEconomy.BloodiestRound.RoundID)
+	}
+	if len(srv.HallOfFame.Medals) != srv.ChaosEconomy.MedalsAwarded {
+		t.Errorf("expected all year medals returned (%d), got %d", srv.ChaosEconomy.MedalsAwarded, len(srv.HallOfFame.Medals))
+	}
+	if len(srv.HallOfFame.Achievements) != srv.ChaosEconomy.AchievementsGot {
+		t.Errorf("expected all year achievements returned (%d), got %d", srv.ChaosEconomy.AchievementsGot, len(srv.HallOfFame.Achievements))
 	}
 	if len(srv.AntagMeta.TopStealTargets) == 0 || srv.AntagMeta.IanMeatCount <= 0 {
 		t.Errorf("expected TopStealTargets non-empty and IanMeatCount > 0, got (%d, %d)", len(srv.AntagMeta.TopStealTargets), srv.AntagMeta.IanMeatCount)

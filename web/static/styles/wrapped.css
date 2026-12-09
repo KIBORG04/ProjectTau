@@ -951,6 +951,62 @@
     border-left-color: var(--wrapped-medbay);
 }
 
+.wrapped-quotes-list {
+    max-height: 520px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.wrapped-awards-list {
+    max-height: 465px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.wrapped-quotes-list .quote-card:last-child,
+.wrapped-awards-list .quote-card:last-child {
+    margin-bottom: 0;
+}
+
+.awards-filter-btn {
+    border: 1px solid #b59449 !important;
+    border-radius: 2px !important;
+    background: rgba(255, 252, 245, 0.82) !important;
+    color: var(--wrapped-gold-ink) !important;
+    font-family: var(--archive-mono);
+    font-size: 0.74rem !important;
+    font-weight: 700;
+    padding: 0.16rem 0.5rem !important;
+}
+
+.awards-filter-btn:hover {
+    background: #f3dfb0 !important;
+    color: #4a3000 !important;
+}
+
+.awards-filter-btn.active {
+    background: var(--wrapped-gold-ink) !important;
+    border-color: #5c3b00 !important;
+    color: #fffaf0 !important;
+}
+
+.awards-search-input {
+    background: #fffcf6 !important;
+    color: var(--ink) !important;
+    border: 1px solid #b59449 !important;
+    border-radius: 2px !important;
+    font-size: 0.82rem;
+}
+
+.awards-search-input::placeholder {
+    color: #7c6f55;
+}
+
+.awards-search-input:focus {
+    border-color: var(--wrapped-gold-ink) !important;
+    box-shadow: 0 0 0 0.14rem rgba(165, 119, 18, 0.22) !important;
+}
+
 /* ==================== DARK TACTICAL NANOMAP RADAR CONSOLE ==================== */
 .heatmap-console {
     background: linear-gradient(180deg, #102030 0%, #09131f 100%);
@@ -1313,12 +1369,21 @@
 
 /* ==================== CENTCOM SURVIVAL BRIEFING ==================== */
 .safety-recipe-banner {
-    background: linear-gradient(90deg, rgba(35, 98, 72, 0.14) 0%, rgba(255, 252, 245, 0.85) 100%);
-    border: 1px solid rgba(56, 122, 92, 0.55);
+    background: var(--paper-grain), linear-gradient(90deg, #dfefe6 0%, #f7f1e3 100%);
+    border: 1px solid #5c9178;
     border-left: 4px solid #2b7a57;
     border-radius: 2px;
-    padding: 0.72rem 0.95rem;
+    padding: 0.78rem 1rem;
     color: var(--ink);
+    box-shadow: var(--paper-shadow);
+}
+
+.safety-recipe-banner .text-success {
+    color: #1b5e3e !important;
+}
+
+.safety-recipe-banner .text-muted {
+    color: var(--muted-ink) !important;
 }
 
 .safety-recipe-text {

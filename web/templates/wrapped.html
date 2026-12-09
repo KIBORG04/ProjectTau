@@ -162,12 +162,12 @@
                         <div class="kpi-value" id="srv-total-rounds">0</div>
                         <span id="srv-rounds-delta" class="delta-pill d-none"></span>
                     </div>
-                    <div class="kpi-sub" id="srv-total-hours">0 часов в космосе</div>
+                    <div class="kpi-sub" id="srv-total-hours">Всего 0 дней раундов</div>
                 </div>
             </div>
             <div class="col-6 col-lg-3">
                 <div class="nt-card kpi-slip">
-                    <div class="kpi-label"><i class="fa-solid fa-users me-1"></i>Выходов экипажа</div>
+                    <div class="kpi-label" title="Суммарное число сотрудников по всем сменам года"><i class="fa-solid fa-users me-1"></i>Человеко-смен</div>
                     <div class="d-flex align-items-baseline gap-2 flex-wrap">
                         <div class="kpi-value" id="srv-total-crew">0</div>
                         <span id="srv-crew-delta" class="delta-pill d-none"></span>
@@ -391,14 +391,10 @@
                 <div class="col-lg-4">
                     <div class="nt-card h-100">
                         <h6 class="text-info mb-2">
-                            <i class="fa-solid fa-person-shelter me-1"></i>Спец-бункеры и мирные роли
+                            <i class="fa-solid fa-person-shelter me-1"></i>Спец-бункеры сектора
                         </h6>
                         <div id="srv-safety-specialists" class="safety-spec-list mb-2"></div>
-                        <hr class="my-2">
-                        <div class="small text-muted mb-1">
-                            <i class="fa-solid fa-user-shield me-1"></i>Самые безопасные профессии года:
-                        </div>
-                        <div id="srv-safety-jobs" class="small"></div>
+                        <div id="srv-safety-map-summary" class="small mt-2 pt-2 border-top border-secondary"></div>
                     </div>
                 </div>
                 <div class="col-lg-4">
@@ -453,7 +449,8 @@
             <div class="row g-3 mt-1">
                 <div class="col-lg-4">
                     <div class="medbay-card h-100">
-                        <h6 class="text-info mb-2"><i class="fa-solid fa-flask-vial me-1"></i>Химия, Чай и Рамен</h6>
+                        <h6 class="text-info mb-1"><i class="fa-solid fa-flask-vial me-1"></i>Химия, Чай и Рамен</h6>
+                        <div class="small text-muted mb-2">Синтезировано и заварено через хим. реакции (в юнитах <code>u</code>, не употребление)</div>
                         <div id="srv-tel-chem-callout" class="small mb-2"></div>
                         <div id="srv-tel-chem-bars"></div>
                     </div>
@@ -461,10 +458,10 @@
                 <div class="col-lg-4">
                     <div class="nt-card h-100">
                         <h6 class="text-info mb-2"><i class="fa-solid fa-list-check me-1"></i>Лобби: кем хотят играть</h6>
-                        <div class="small text-muted mb-1">Топ профессий с приоритетом HIGH в лобби:</div>
+                        <div class="small text-muted mb-1">Топ профессий с высоким приоритетом (HIGH) в лобби:</div>
                         <div id="srv-tel-lobby-demand" class="mb-3"></div>
                         <hr class="my-2">
-                        <div class="small text-muted mb-1">Чаще всего заджоббанены у готовых игроков:</div>
+                        <div class="small text-muted mb-1">Чаще всего под джоббаном у игроков в лобби (сумма по стартам смен):</div>
                         <div id="srv-tel-lobby-banned" class="small"></div>
                     </div>
                 </div>
@@ -596,9 +593,12 @@
             </div>
             <div class="col-lg-4">
                 <div class="medbay-card">
-                    <h6 class="text-info mb-2"><i class="fa-solid fa-skull me-1"></i>Самые опасные профессии</h6>
-                    <div class="small text-muted mb-2">Доля смертей относительно выходов в манифесте</div>
-                    <table class="wrapped-table" id="srv-hof-deadliest-jobs"></table>
+                    <h6 class="text-info mb-1"><i class="fa-solid fa-scale-balanced me-1"></i>Профессии: риск и безопасность</h6>
+                    <div class="small text-muted mb-2">В скобках указано число смен за год</div>
+                    <div class="small fw-semibold text-danger mb-1"><i class="fa-solid fa-skull me-1"></i>Самые опасные (доля смертей)</div>
+                    <table class="wrapped-table mb-3" id="srv-hof-deadliest-jobs"></table>
+                    <div class="small fw-semibold text-success mb-1"><i class="fa-solid fa-user-shield me-1"></i>Самые безопасные (выживаемость)</div>
+                    <table class="wrapped-table" id="srv-hof-safest-jobs"></table>
                 </div>
             </div>
             <div class="col-lg-4">
@@ -615,24 +615,33 @@
         <div class="row g-3 mt-1">
             <div class="col-lg-6">
                 <div class="nt-card">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
                         <h6 class="text-info mb-0 border-0 pb-0"><i class="fa-solid fa-comment-dots me-1"></i>Последние слова года</h6>
-                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать другие фразы">
-                            <i class="fa-solid fa-shuffle me-1"></i>Ещё
-                        </button>
+                        <div class="d-flex align-items-center gap-2">
+                            <span id="srv-phrases-counter" class="small text-muted"></span>
+                            <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать другие фразы">
+                                <i class="fa-solid fa-shuffle me-1"></i>Ещё
+                            </button>
+                        </div>
                     </div>
-                    <div id="srv-last-phrases"></div>
+                    <div id="srv-last-phrases" class="wrapped-quotes-list"></div>
                 </div>
             </div>
             <div class="col-lg-6">
                 <div class="gold-card">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                         <h6 class="text-warning mb-0 border-0 pb-0"><i class="fa-solid fa-medal me-1"></i>Медали и Ачивки года</h6>
-                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-ach" title="Показать другие ачивки">
-                            <i class="fa-solid fa-shuffle me-1"></i>Ещё
-                        </button>
+                        <div class="btn-group btn-group-sm" role="group" id="srv-awards-tabs" aria-label="Фильтр наград">
+                            <button type="button" class="btn awards-filter-btn srv-awards-tab active" data-filter="all">Все</button>
+                            <button type="button" class="btn awards-filter-btn srv-awards-tab" data-filter="medals">Медали</button>
+                            <button type="button" class="btn awards-filter-btn srv-awards-tab" data-filter="achievements">Ачивки</button>
+                        </div>
                     </div>
-                    <div id="srv-medals-achievements"></div>
+                    <div class="d-flex align-items-center gap-2 mb-2" id="srv-awards-toolbar">
+                        <input type="search" class="form-control form-control-sm awards-search-input" id="srv-awards-search" placeholder="Поиск по названию, игроку, причине или #раунду..." autocomplete="off">
+                        <span class="small text-muted text-nowrap" id="srv-awards-count"></span>
+                    </div>
+                    <div id="srv-medals-achievements" class="wrapped-awards-list"></div>
                 </div>
             </div>
         </div>

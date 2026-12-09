@@ -23,8 +23,8 @@
         charts: {},
         nanomapCache: {},
         srvPhraseOffset: 0,
-        srvAchOffset: 0,
-        srvMedalOffset: 0,
+        srvAwardsFilter: "all",
+        srvAwardsQuery: "",
         plrPhraseOffset: 0,
         recalcTimer: null,
     };
@@ -54,6 +54,27 @@
 
     function fmtNum(n) {
         return Number(n || 0).toLocaleString("ru-RU");
+    }
+
+    function pluralRu(n, one, few, many) {
+        const abs = Math.abs(Math.trunc(Number(n) || 0));
+        const mod100 = abs % 100;
+        const mod10 = abs % 10;
+        let form = many;
+        if (mod10 === 1 && mod100 !== 11) {
+            form = one;
+        } else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+            form = few;
+        }
+        return `${fmtNum(n)} ${form}`;
+    }
+
+    function formatTotalDaysFromHours(hours) {
+        const h = Number(hours || 0);
+        if (h >= 24) {
+            return pluralRu(Math.round(h / 24), "день", "дня", "дней");
+        }
+        return `${fmtNum(h)} ч.`;
     }
 
     function postJSON(url, payload) {
@@ -192,8 +213,9 @@
             if (!yr || yr === state.year) return;
             state.year = yr;
             state.srvPhraseOffset = 0;
-            state.srvAchOffset = 0;
-            state.srvMedalOffset = 0;
+            state.srvAwardsFilter = "all";
+            state.srvAwardsQuery = "";
+            $("#srv-awards-search").val("");
             state.plrPhraseOffset = 0;
             $(".wrapped-year-pill").removeClass("active");
             $(this).addClass("active");
@@ -474,26 +496,24 @@
             };
         });
 
-        // Shuffle quotes / achievements
+        // Shuffle quotes & filter/search awards
         $("#btn-shuffle-srv-phrases").on("click", () => {
             if (!state.serverData) return;
             const list = state.serverData.hall_of_fame.last_phrases || [];
-            if (list.length <= 6) return;
-            state.srvPhraseOffset = (state.srvPhraseOffset + 6) % list.length;
+            if (list.length <= 8) return;
+            state.srvPhraseOffset = (state.srvPhraseOffset + 8) % list.length;
             renderServerQuotes();
         });
 
-        $("#btn-shuffle-srv-ach").on("click", () => {
-            if (!state.serverData) return;
-            const achs = state.serverData.hall_of_fame.achievements || [];
-            const medals = state.serverData.hall_of_fame.medals || [];
-            if (achs.length <= 4 && medals.length <= 4) return;
-            if (achs.length > 4) {
-                state.srvAchOffset = (state.srvAchOffset + 4) % achs.length;
-            }
-            if (medals.length > 4) {
-                state.srvMedalOffset = (state.srvMedalOffset + 4) % medals.length;
-            }
+        $(document).on("click", ".srv-awards-tab", function () {
+            const flt = $(this).data("filter") || "all";
+            if (flt === state.srvAwardsFilter) return;
+            state.srvAwardsFilter = flt;
+            renderServerMedalsAchievements();
+        });
+
+        $("#srv-awards-search").on("input", function () {
+            state.srvAwardsQuery = $(this).val().trim();
             renderServerMedalsAchievements();
         });
 
@@ -828,14 +848,16 @@
         const ov = d.overview;
         $("#srv-total-rounds").text(fmtNum(ov.total_rounds));
         setDeltaPill("#srv-rounds-delta", ov.rounds_delta_pct, ov.has_prev_year ? ov.prev_year : 0);
-        $("#srv-total-hours").text(`${fmtNum(ov.total_hours)} ч. в космосе · ср. ${ov.avg_duration_min} мин.`);
+        $("#srv-total-hours")
+            .text(`Всего ${formatTotalDaysFromHours(ov.total_hours)} раундов · ср. ${ov.avg_duration_min} мин.`)
+            .attr("title", `Суммарная длительность всех раундов года: ${fmtNum(ov.total_hours)} ч.`);
 
         $("#srv-total-crew").text(fmtNum(ov.total_crew_entries));
         setDeltaPill("#srv-crew-delta", ov.avg_crew_delta_pct, ov.has_prev_year ? ov.prev_year : 0);
         const peakLink = ov.peak_crew_round.round_id
             ? `<a class="wrapped-link" href="/round/${ov.peak_crew_round.round_id}">#${ov.peak_crew_round.round_id}</a>`
             : "";
-        $("#srv-peak-crew").html(`Ср. ${ov.avg_crew_per_round} · Пик: ${ov.peak_crew} чел. ${peakLink}`);
+        $("#srv-peak-crew").html(`Ср. ${ov.avg_crew_per_round} чел./смену · Пик: ${ov.peak_crew} ${peakLink}`);
 
         $("#srv-survival-rate").text(`${ov.survival_rate}%`);
         $("#srv-escape-rate").text(`На шаттле эвакуировалось: ${ov.escape_rate}%`);
@@ -936,24 +958,23 @@
         // Chaos, Economy & Bureaucracy (12 cards)
         const ce = d.chaos_and_economy;
         const faxRate = ce.faxes_sent > 0 ? Math.round(ce.faxes_answered * 100 / ce.faxes_sent) : 0;
-        const bloodLink = ce.bloodiest_round && ce.bloodiest_round.round_id
-            ? `<a class="wrapped-link" href="/round/${ce.bloodiest_round.round_id}">#${ce.bloodiest_round.round_id}</a>` : "";
-        const bigExpLink = ce.biggest_explosion && ce.biggest_explosion.round_id
-            ? `<a class="wrapped-link" href="/round/${ce.biggest_explosion.round_id}">#${ce.biggest_explosion.round_id}</a>` : "";
+        const avgClown = ov.total_rounds > 0 ? (ce.clown_abuse / ov.total_rounds).toFixed(1) : "0";
+        const avgMess = ov.total_rounds > 0 ? Math.round(ce.mess_uncleaned / ov.total_rounds) : 0;
+        const avgEmp = ov.total_rounds > 0 ? (ce.emps_count / ov.total_rounds).toFixed(1) : "0";
 
         const chaosCards = [
-            { icon: "fa-radiation text-danger", val: fmtNum(ce.nuked_count), lbl: "Ядерных взрывов", sub: `Убито оперов: ${fmtNum(ce.ops_killed)}` },
+            { icon: "fa-radiation text-danger", val: fmtNum(ce.nuked_count), lbl: "Ядерных взрывов", sub: `Убито нюкеров: ${fmtNum(ce.ops_killed)}` },
             { icon: "fa-eye text-danger", val: fmtNum(ce.narsie_count), lbl: "Призывов Нар-Си", sub: `Раундов культа: ${fmtNum(d.antag_meta?.cult?.rounds || 0)}` },
             { icon: "fa-skull text-light", val: fmtNum(ce.total_deaths), lbl: "Всего смертей", sub: `Суицидов: ${fmtNum(ce.suicides_count)}` },
-            { icon: "fa-bomb text-warning", val: fmtNum(ce.explosions_count), lbl: "Взрывов", sub: `Мощных (≥3): ${fmtNum(ce.big_explosions_count)} · ЭМИ: ${fmtNum(ce.emps_count)}` },
+            { icon: "fa-bomb text-warning", val: fmtNum(ce.explosions_count), lbl: "Взрывов", sub: `Мощных (≥3): ${fmtNum(ce.big_explosions_count)}` },
+            { icon: "fa-bolt text-info", val: fmtNum(ce.emps_count), lbl: "ЭМИ-взрывов", sub: `В ср. ${avgEmp} за смену` },
             { icon: "fa-crown text-warning", val: `${ce.captainless_pct}%`, lbl: "Смен без Капитана", sub: `С Капитаном: ${fmtNum(ce.rounds_with_captain)} смен` },
-            { icon: "fa-fax text-info", val: fmtNum(ce.faxes_sent), lbl: "Факсов в Центком", sub: `Ответов ЦК: ${fmtNum(ce.faxes_answered)} (${faxRate}%) · Анонсов: ${fmtNum(ce.station_announces)}` },
-            { icon: "fa-gem text-info", val: fmtNum(ce.ore_mined), lbl: "Добыто руды", sub: `Ящиков Карго: ${fmtNum(ce.stuff_shipped)} · Урожая: ${fmtNum(ce.stuff_harvested)}` },
-            { icon: "fa-utensils text-success", val: fmtNum(ce.food_eaten), lbl: "Съедено еды", sub: `Блюд: ${fmtNum(ce.meals_cooked)}` },
-            { icon: "fa-masks-theater text-danger", val: fmtNum(ce.clown_abuse), lbl: "Индекс буллинга клоуна", sub: `Неубранной грязи: ${fmtNum(ce.mess_uncleaned)}` },
-            { icon: "fa-droplet text-danger", val: ce.bloodiest_round?.label || "—", lbl: "Кровавая баня года", subHtml: `${bloodLink} ${esc(ce.bloodiest_round?.sub_text || "")}` },
-            { icon: "fa-explosion text-warning", val: ce.biggest_explosion?.label || "—", lbl: "Макс. взрыв года", subHtml: `${bigExpLink} ${esc(ce.biggest_explosion?.sub_text || ce.biggest_explosion?.date || "")}` },
+            { icon: "fa-fax text-info", val: fmtNum(ce.faxes_sent), lbl: "Факсов в Центком", sub: `Ответов ЦК: ${fmtNum(ce.faxes_answered)} (${faxRate}%) · Анонсов глав/ИИ: ${fmtNum(ce.station_announces)}` },
             { icon: "fa-medal text-warning", val: fmtNum((ce.medals_awarded || 0) + (ce.achievements_got || 0)), lbl: "Наград экипажу", sub: `Медалей: ${fmtNum(ce.medals_awarded)} · Ачивок: ${fmtNum(ce.achievements_got)}` },
+            { icon: "fa-gem text-info", val: fmtNum(ce.ore_mined), lbl: "Добыто руды", sub: `Ящиков Карго: ${fmtNum(ce.stuff_shipped)} · Урожая: ${fmtNum(ce.stuff_harvested)}` },
+            { icon: "fa-utensils text-success", val: fmtNum(ce.food_eaten), lbl: "Съедено порций еды", sub: `Приготовлено блюд на кухне: ${fmtNum(ce.meals_cooked)}` },
+            { icon: "fa-masks-theater text-danger", val: fmtNum(ce.clown_abuse), lbl: "Ударов по клоуну", sub: `В ср. ${avgClown} за смену${ce.clown_abuse_max > 0 ? ` · макс. ${fmtNum(ce.clown_abuse_max)}` : ""}` },
+            { icon: "fa-broom text-warning", val: `~${fmtNum(avgMess)} / смену`, lbl: "Пятен грязи к финишу", sub: `Кровь, лужи, мусор · всего ${fmtNum(ce.mess_uncleaned)}` },
         ];
         let chaosHtml = "";
         for (const c of chaosCards) {
@@ -1037,28 +1058,34 @@
         renderSimpleRankTable("#srv-hof-killers", ["Убийца", "Жертв"], hof.top_killers || [], "char");
         renderAntagTable("#srv-hof-best-antags", "Ckey", hof.best_winrate_ckeys || [], "ckey");
 
-        const rShift = hof.richest_shift;
-        const dShift = hof.most_damaged;
-        $("#srv-rich-dmg-records").html(`
-            <h6 class="text-warning mb-2"><i class="fa-solid fa-crown me-1"></i>Рекорды смены</h6>
-            <div class="mb-2 wrapped-inset">
-                <div class="small text-muted">Самый богатый сотрудник</div>
-                <div class="fs-5 fw-bold text-success">${esc(rShift.label || "—")}
-                    ${rShift.round_id ? `<a class="small wrapped-link ms-2" href="/round/${rShift.round_id}">#${rShift.round_id}</a>` : ""}
-                </div>
-                <div class="small">${esc(rShift.sub_text || "Нет данных")}</div>
-            </div>
-            <div class="wrapped-inset">
-                <div class="small text-muted">Главная «губка для урона»</div>
-                <div class="fs-5 fw-bold text-danger">${esc(dShift.label || "—")}
-                    ${dShift.round_id ? `<a class="small wrapped-link ms-2" href="/round/${dShift.round_id}">#${dShift.round_id}</a>` : ""}
-                </div>
-                <div class="small">${esc(dShift.sub_text || "Нет данных")}</div>
-            </div>
-        `);
+        const rShift = hof.richest_shift || {};
+        const dShift = hof.most_damaged || {};
+        const bShift = ce.bloodiest_round || {};
+        const eShift = ce.biggest_explosion || {};
+        const recordItems = [
+            { title: "Самый богатый сотрудник", icon: "fa-sack-dollar text-success", cls: "text-success", rec: rShift },
+            { title: "Главная «губка для урона»", icon: "fa-kit-medical text-danger", cls: "text-danger", rec: dShift },
+            { title: "Кровавая баня года", icon: "fa-droplet text-danger", cls: "text-danger", rec: bShift },
+            { title: "Макс. взрыв года", icon: "fa-explosion text-warning", cls: "text-warning", rec: eShift },
+        ];
+        $("#srv-rich-dmg-records").html(
+            `<h6 class="text-warning mb-2"><i class="fa-solid fa-crown me-1"></i>Рекорды смены</h6>` +
+            recordItems.map((item, idx) => {
+                const rec = item.rec || {};
+                const mb = idx < recordItems.length - 1 ? "mb-2" : "";
+                return `<div class="${mb} wrapped-inset">
+                    <div class="small text-muted"><i class="fa-solid ${item.icon} me-1"></i>${esc(item.title)}</div>
+                    <div class="fs-5 fw-bold ${item.cls}">${esc(rec.label || "—")}
+                        ${rec.round_id ? `<a class="small wrapped-link ms-2" href="/round/${rec.round_id}">#${rec.round_id}</a>` : ""}
+                    </div>
+                    <div class="small">${esc(rec.sub_text || rec.date || "Нет данных")}</div>
+                </div>`;
+            }).join("")
+        );
 
-        // Deadliest Jobs table
-        renderDeadliestJobsTable("#srv-hof-deadliest-jobs", hof.deadliest_jobs || []);
+        // Combined Deadliest & Safest Jobs tables
+        renderJobRiskTable("#srv-hof-deadliest-jobs", hof.deadliest_jobs || [], false);
+        renderJobRiskTable("#srv-hof-safest-jobs", hof.safest_jobs || [], true);
 
         // Species & Departments progress bars (replaces cramped small doughnuts)
         renderProgressList("#srv-species-bars", hof.species || [], "bg-info");
@@ -1155,7 +1182,7 @@
         } else {
             $("#srv-tel-chem-callout").empty();
         }
-        renderProgressList("#srv-tel-chem-bars", (chem.top_chemicals || []).slice(0, 8), "bg-success");
+        renderProgressList("#srv-tel-chem-bars", (chem.top_chemicals || []).slice(0, 8), "bg-success", "u");
 
         // 5. Lobby Demand vs Jobbans
         const lobby = tel.lobby || {};
@@ -1304,16 +1331,22 @@
 
     function renderServerQuotes() {
         const list = state.serverData?.hall_of_fame?.last_phrases || [];
-        $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length <= 6);
+        const pageSize = 8;
+        $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length <= pageSize);
         if (list.length === 0) {
+            $("#srv-phrases-counter").text("");
             $("#srv-last-phrases").html('<div class="text-muted small">Нет данных</div>');
             return;
         }
         const slice = [];
-        const take = Math.min(6, list.length);
+        const take = Math.min(pageSize, list.length);
+        const startIdx = state.srvPhraseOffset % list.length;
         for (let i = 0; i < take; i++) {
-            slice.push(list[(state.srvPhraseOffset + i) % list.length]);
+            slice.push(list[(startIdx + i) % list.length]);
         }
+        const startNum = startIdx + 1;
+        const endNum = Math.min(startIdx + take, list.length);
+        $("#srv-phrases-counter").text(list.length > pageSize ? `${startNum}–${endNum} из ${list.length}` : `${list.length}`);
         $("#srv-last-phrases").html(slice.map(q =>
             `<div class="quote-card">
                 <div class="fst-italic">«${esc(q.text)}»</div>
@@ -1327,40 +1360,101 @@
     function renderServerMedalsAchievements() {
         const medals = state.serverData?.hall_of_fame?.medals || [];
         const achs = state.serverData?.hall_of_fame?.achievements || [];
-        $("#btn-shuffle-srv-ach").toggleClass("d-none", achs.length <= 4 && medals.length <= 4);
-        let maHtml = "";
-        if (medals.length > 0) {
-            const takeM = Math.min(4, medals.length);
-            for (let i = 0; i < takeM; i++) {
-                const m = medals[(state.srvMedalOffset + i) % medals.length];
-                const targetHtml = m.target_name
-                    ? `<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(m.target_name)}">${esc(m.target_name)}</span>`
-                    : esc(m.recipient);
-                maHtml += `<div class="quote-card" style="border-left-color:#fbd814;">
-                    <div><span class="badge bg-warning text-dark me-1">Медаль</span> <b>${esc(m.title)}</b> → ${targetHtml}</div>
-                    <div class="small text-light opacity-75 mt-1">${esc(m.reason)}</div>
-                    <div class="small text-muted">От: ${esc(m.parent_name || "ЦК")} · <a class="wrapped-link" href="/round/${m.round_id}">#${m.round_id}</a></div>
-                </div>`;
+        const totalAll = medals.length + achs.length;
+
+        $(`.srv-awards-tab[data-filter="all"]`).text(`Все (${totalAll})`);
+        $(`.srv-awards-tab[data-filter="medals"]`).text(`Медали (${medals.length})`);
+        $(`.srv-awards-tab[data-filter="achievements"]`).text(`Ачивки (${achs.length})`);
+        $(".srv-awards-tab").each(function () {
+            $(this).toggleClass("active", $(this).data("filter") === state.srvAwardsFilter);
+        });
+        $("#srv-awards-toolbar").toggleClass("d-none", totalAll === 0);
+
+        if (totalAll === 0) {
+            $("#srv-awards-count").text("");
+            $("#srv-medals-achievements").html('<div class="text-muted small">Нет данных</div>');
+            return;
+        }
+
+        let items = [];
+        if (state.srvAwardsFilter === "all" || state.srvAwardsFilter === "medals") {
+            for (const m of medals) {
+                items.push({ kind: "medal", data: m });
             }
         }
-        if (achs.length > 0) {
-            const take = Math.min(4, achs.length);
-            for (let i = 0; i < take; i++) {
-                const a = achs[(state.srvAchOffset + i) % achs.length];
-                const recHtml = a.recipient
-                    ? `(<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(a.recipient)}">${esc(a.recipient)}</span>)`
+        if (state.srvAwardsFilter === "all" || state.srvAwardsFilter === "achievements") {
+            for (const a of achs) {
+                items.push({ kind: "achievement", data: a });
+            }
+        }
+        if (state.srvAwardsFilter === "all") {
+            items.sort((a, b) => (b.data.round_id || 0) - (a.data.round_id || 0));
+        }
+
+        const totalInTab = items.length;
+        const q = (state.srvAwardsQuery || "").toLowerCase();
+        if (q) {
+            const qNoHash = q.replace(/^#/, "");
+            items = items.filter(({ data: it }) => {
+                const hay = [
+                    it.title,
+                    it.target_name,
+                    it.recipient,
+                    it.parent_name,
+                    it.reason,
+                    it.date,
+                    it.round_id ? String(it.round_id) : "",
+                ].join(" ").toLowerCase();
+                return hay.includes(q) || (qNoHash && hay.includes(qNoHash));
+            });
+        }
+
+        $("#srv-awards-count").text(
+            q ? `Найдено: ${items.length} из ${totalInTab}` : `Всего: ${totalInTab}`
+        );
+
+        if (items.length === 0) {
+            $("#srv-medals-achievements").html('<div class="text-muted small">По запросу ничего не найдено.</div>');
+            return;
+        }
+
+        let maHtml = "";
+        for (const { kind, data: it } of items) {
+            if (kind === "medal") {
+                const targetHtml = it.target_name
+                    ? `<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(it.target_name)}">${esc(it.target_name)}</span>`
+                    : (it.recipient
+                        ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(it.recipient)}">${esc(it.recipient)}</span>`
+                        : "—");
+                const reasonHtml = it.reason
+                    ? `<div class="small text-light opacity-75 mt-1">${esc(it.reason)}</div>`
                     : "";
-                const rndHtml = a.round_id
-                    ? `<div class="small text-muted"><a class="wrapped-link" href="/round/${a.round_id}">#${a.round_id}</a>${a.date ? ` (${esc(a.date)})` : ""}</div>`
+                const rndMeta = it.round_id
+                    ? ` · <a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}`
+                    : (it.date ? ` · ${esc(it.date)}` : "");
+                maHtml += `<div class="quote-card" style="border-left-color:#fbd814;">
+                    <div><span class="badge bg-warning text-dark me-1">Медаль</span> <b>${esc(it.title || "Медаль")}</b> → ${targetHtml}</div>
+                    ${reasonHtml}
+                    <div class="small text-muted">От: ${esc(it.parent_name || "ЦК")}${rndMeta}</div>
+                </div>`;
+            } else {
+                const recHtml = it.recipient
+                    ? `(<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(it.recipient)}">${esc(it.recipient)}</span>)`
+                    : (it.target_name ? `(<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(it.target_name)}">${esc(it.target_name)}</span>)` : "");
+                const reasonHtml = it.reason
+                    ? `<div class="small text-light opacity-75 mt-1">${esc(it.reason)}</div>`
+                    : "";
+                const rndHtml = it.round_id
+                    ? `<div class="small text-muted"><a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}</div>`
                     : "";
                 maHtml += `<div class="quote-card" style="border-left-color:#38bdf8;">
-                    <div><span class="badge bg-info text-dark me-1">Ачивка</span> <b>${esc(a.title)}</b> ${recHtml}</div>
-                    <div class="small text-light opacity-75 mt-1">${esc(a.reason)}</div>
+                    <div><span class="badge bg-info text-dark me-1">Ачивка</span> <b>${esc(it.title || "Ачивка")}</b> ${recHtml}</div>
+                    ${reasonHtml}
                     ${rndHtml}
                 </div>`;
             }
         }
-        $("#srv-medals-achievements").html(maHtml || '<div class="text-muted small">Нет данных</div>');
+        $("#srv-medals-achievements").html(maHtml);
     }
 
     // ==================== TACTICAL HEATMAP ENGINE & CAMERA ====================
@@ -2485,16 +2579,13 @@
             $("#srv-safety-specialists").html('<div class="text-muted small">Нет данных</div>');
         }
 
-        if (safestJobs.length > 0) {
-            $("#srv-safety-jobs").html(safestJobs.slice(0, 5).map(j =>
-                `<div class="safety-job-row">
-                    <span class="text-truncate">${esc(j.job)} <span class="text-muted">(${fmtNum(j.shifts)} см.)</span></span>
-                    <span class="fw-bold text-success text-nowrap">${j.survival_rate}%</span>
-                </div>`
-            ).join(""));
-        } else {
-            $("#srv-safety-jobs").html('<div class="text-muted">Нет данных</div>');
+        const summaryFacts = [];
+        if (safety.total_rounds > 0) {
+            summaryFacts.push(`<div class="d-flex justify-content-between py-1 border-bottom border-secondary border-opacity-25"><span class="text-muted">Смен на карте</span><b>${fmtNum(safety.total_rounds)}</b></div>`);
+            summaryFacts.push(`<div class="d-flex justify-content-between py-1 border-bottom border-secondary border-opacity-25"><span class="text-muted">Тихих тайлов (0 ЧП)</span><b class="text-success">${safety.safe_tile_ratio_pct || 0}%</b></div>`);
+            summaryFacts.push(`<div class="d-flex justify-content-between py-1"><span class="text-muted">Ядерных подрывов</span><b class="text-danger">${fmtNum(safety.nuked_rounds || 0)} (${safety.nuke_pct || 0}%)</b></div>`);
         }
+        $("#srv-safety-map-summary").html(summaryFacts.join("") || '<div class="text-muted">Нет данных</div>');
 
         // 4. Shift Danger Timeline
         if (timeline.available) {
@@ -3425,11 +3516,14 @@
             ctx.font = "15px Verdana, sans-serif";
             ctx.fillText("CENTCOM EMPLOYEE BUREAU · NSS EXODUS", titleX, headerY + 100, titleMaxW);
 
+            const posterAvgClown = d.overview.total_rounds > 0
+                ? (d.chaos_and_economy.clown_abuse / d.overview.total_rounds).toFixed(1)
+                : "0";
             const cards = [
-                { k: "СМЕН ЗА ГОД", v: fmtNum(d.overview.total_rounds), s: `${fmtNum(d.overview.total_hours)} ч. в космосе` },
-                { k: "ВЫХОДОВ ЭКИПАЖА", v: fmtNum(d.overview.total_crew_entries), s: `Пик: ${d.overview.peak_crew} чел.` },
+                { k: "СМЕН ЗА ГОД", v: fmtNum(d.overview.total_rounds), s: `Всего ${formatTotalDaysFromHours(d.overview.total_hours)} раундов` },
+                { k: "ЧЕЛОВЕКО-СМЕН", v: fmtNum(d.overview.total_crew_entries), s: `Ср. ${d.overview.avg_crew_per_round} · Пик: ${d.overview.peak_crew} чел.` },
                 { k: "СМЕРТЕЙ / ЯДЕРОК", v: `${fmtNum(d.chaos_and_economy.total_deaths)} / ${d.chaos_and_economy.nuked_count}`, s: `Без Капитана: ${d.chaos_and_economy.captainless_pct}%` },
-                { k: "БУЛЛИНГ КЛОУНА", v: fmtNum(d.chaos_and_economy.clown_abuse), s: `Яна на мясо: ${d.antag_meta.ian_meat_count}x` },
+                { k: "УДАРОВ ПО КЛОУНУ", v: fmtNum(d.chaos_and_economy.clown_abuse), s: `~${posterAvgClown}/смену · Яна: ${d.antag_meta.ian_meat_count}x` },
             ];
             drawPosterCards(ctx, cards, contentX, 198, pal);
 
@@ -3607,11 +3701,12 @@
     }
 
     // ==================== TABLE & CHART HELPERS ====================
-    function renderProgressList(sel, rows, barColorClass) {
+    function renderProgressList(sel, rows, barColorClass, unitSuffix) {
         if (!rows || rows.length === 0) {
             $(sel).html('<div class="text-muted small">Нет данных</div>');
             return;
         }
+        const unit = unitSuffix || "";
         const total = rows.reduce((acc, r) => acc + (r.count || 0), 0) || 1;
         const top = rows.slice(0, 6);
         const maxCnt = Math.max(...top.map(r => r.count || 0), 1);
@@ -3623,7 +3718,7 @@
             html += `<div class="mb-2">
                 <div class="d-flex justify-content-between small">
                     <span class="text-truncate me-2">${esc(r.name)}${rankBadge}</span>
-                    <span class="text-nowrap"><b>${fmtNum(r.count)}</b> <span class="text-muted">(${sharePct}%)</span></span>
+                    <span class="text-nowrap"><b>${fmtNum(r.count)}${esc(unit)}</b> <span class="text-muted">(${sharePct}%)</span></span>
                 </div>
                 <div class="progress wrapped-progress" style="height:7px;">
                     <div class="progress-bar ${barColorClass || "bg-info"}" style="width:${barPct}%"></div>
@@ -3703,17 +3798,21 @@
         $(sel).html(html);
     }
 
-    function renderDeadliestJobsTable(sel, rows) {
+    function renderJobRiskTable(sel, rows, isSafe) {
         if (!rows || rows.length === 0) {
             $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
             return;
         }
-        let html = `<thead><tr><th>Должность</th><th class="text-end">Смертей/Смен</th><th class="text-end">%</th></tr></thead><tbody>`;
-        for (const r of rows) {
-            html += `<tr>
-                <td>${esc(r.job)}</td>
-                <td class="text-end text-muted">${fmtNum(r.deaths)} / ${fmtNum(r.shifts)}</td>
-                <td class="text-end fw-bold text-danger">${r.death_rate}%</td>
+        const limit = isSafe ? 5 : 6;
+        const rateHeader = isSafe ? "Выжив." : "Смертн.";
+        const rateCls = isSafe ? "text-success" : "text-danger";
+        let html = `<thead><tr><th>Должность</th><th class="text-end">${rateHeader}</th></tr></thead><tbody>`;
+        for (const r of rows.slice(0, limit)) {
+            const rateVal = isSafe ? r.survival_rate : r.death_rate;
+            const tip = `${fmtNum(r.deaths)} смертей из ${fmtNum(r.shifts)} смен`;
+            html += `<tr title="${esc(tip)}">
+                <td>${esc(r.job)} <span class="text-muted">(${fmtNum(r.shifts)})</span></td>
+                <td class="text-end fw-bold ${rateCls}">${rateVal}%</td>
             </tr>`;
         }
         html += "</tbody>";

@@ -244,6 +244,7 @@ type ServerChaosEconomy struct {
 	PowerLossEvents    int64       `json:"power_loss_events"`
 	EventsEndured      int64       `json:"events_endured"`
 	ClownAbuse         int64       `json:"clown_abuse"`
+	ClownAbuseMax      int64       `json:"clown_abuse_max"`
 	MedalsAwarded      int         `json:"medals_awarded"`
 	AchievementsGot    int         `json:"achievements_got"`
 	AnomaliesDestroyed int64       `json:"anomalies_destroyed"`

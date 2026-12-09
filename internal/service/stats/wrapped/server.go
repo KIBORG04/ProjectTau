@@ -305,6 +305,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		PowerLossEvents    int64
 		EventsEndured      int64
 		ClownAbuse         int64
+		ClownAbuseMax      int64
 		AnomaliesDestroyed int64
 		OpsKilled          int64
 		DeadCommand        int64
@@ -337,6 +338,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			COALESCE(SUM(s.powerloss), 0)::bigint AS power_loss_events,
 			COALESCE(SUM(s.eventsendured), 0)::bigint AS events_endured,
 			COALESCE(SUM(s.clownabuse), 0)::bigint AS clown_abuse,
+			COALESCE(MAX(s.clownabuse), 0)::bigint AS clown_abuse_max,
 			COALESCE(SUM(s.destranomaly), 0)::bigint AS anomalies_destroyed,
 			COALESCE(SUM(s.opkilled) FILTER (WHERE r.mode ILIKE '%nuke%' OR r.mode ILIKE '%nuclear%' OR EXISTS (SELECT 1 FROM factions f WHERE f.root_id = r.round_id AND f.faction_name = 'Syndicate Operatives')), 0)::bigint AS ops_killed,
 			COALESCE(SUM(s.deadcommand), 0)::bigint AS dead_command,
@@ -373,6 +375,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 	resp.ChaosEconomy.PowerLossEvents = agg.PowerLossEvents
 	resp.ChaosEconomy.EventsEndured = agg.EventsEndured
 	resp.ChaosEconomy.ClownAbuse = agg.ClownAbuse
+	resp.ChaosEconomy.ClownAbuseMax = agg.ClownAbuseMax
 	resp.ChaosEconomy.AnomaliesDestroyed = agg.AnomaliesDestroyed
 	resp.ChaosEconomy.OpsKilled = agg.OpsKilled
 	resp.ChaosEconomy.DeadCommand = agg.DeadCommand
@@ -449,12 +452,14 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		ORDER BY mins DESC
 		LIMIT 1;
 	`, dateFrom, dateTo).Scan(&longest)
-	resp.Overview.LongestRound = RecordRound{
-		RoundID: longest.RoundID,
-		Date:    trimDate(longest.Date),
-		Value:   float64(longest.Mins),
-		Label:   longest.Duration,
-		SubText: fmt.Sprintf("%s · %s", NormalizeMapName(longest.Map), longest.Mode),
+	if longest.RoundID > 0 {
+		resp.Overview.LongestRound = RecordRound{
+			RoundID: longest.RoundID,
+			Date:    trimDate(longest.Date),
+			Value:   float64(longest.Mins),
+			Label:   FormatDurationHoursMins(longest.Mins),
+			SubText: fmt.Sprintf("%s · %s", NormalizeMapName(longest.Map), longest.Mode),
+		}
 	}
 
 	// Peak crew round
@@ -492,7 +497,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		SuicidesCount      int
 		ExplosionsCount    int
 		BigExplosionsCount int
-		EMPsCount          int
+		EMPsCount          int `gorm:"column:emps_count"`
 		MedalsAwarded      int
 		AchievementsGot    int
 		FaxesSent          int
@@ -510,7 +515,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			(SELECT COUNT(*) FROM achievements a JOIN roots r ON r.round_id = a.root_id WHERE r.date BETWEEN ? AND ?)::int AS achievements_got,
 			(SELECT COUNT(*) FROM communication_logs c JOIN roots r ON r.round_id = c.root_id WHERE r.date BETWEEN ? AND ? AND c.type = 'fax-station')::int AS faxes_sent,
 			(SELECT COUNT(*) FROM communication_logs c JOIN roots r ON r.round_id = c.root_id WHERE r.date BETWEEN ? AND ? AND c.type = 'fax-centcomm')::int AS faxes_answered,
-			(SELECT COUNT(*) FROM communication_logs c JOIN roots r ON r.round_id = c.root_id WHERE r.date BETWEEN ? AND ? AND c.type = 'station')::int AS station_announces;
+			(SELECT COUNT(*) FROM communication_logs c JOIN roots r ON r.round_id = c.root_id WHERE r.date BETWEEN ? AND ? AND c.type = 'station' AND c.author <> '')::int AS station_announces;
 	`, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo).Scan(&eventCounts)
 
 	resp.ChaosEconomy.TotalDeaths = eventCounts.TotalDeaths
@@ -524,7 +529,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 	resp.ChaosEconomy.FaxesAnswered = eventCounts.FaxesAnswered
 	resp.ChaosEconomy.StationAnnounces = eventCounts.StationAnnounces
 
-	// Bloodiest round (most deaths)
+	// Bloodiest round (unique fallen victims, excluding zombie respawns and station drones)
 	var bloodRow struct {
 		RoundID int32
 		Date    string
@@ -533,12 +538,21 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		Deaths  int
 	}
 	r.Database.Raw(`
-		SELECT r.round_id, r.date::text AS date, r.map, r.mode, COUNT(d.id)::int AS deaths
+		SELECT r.round_id, r.date::text AS date, r.map, r.mode,
+		       COUNT(DISTINCT replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'))::int AS deaths
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND d.mind_name <> ''
+		  AND lower(d.mind_name) <> 'unknown'
+		  AND d.special_role NOT ILIKE '%zombie%'
+		  AND d.mob_type NOT ILIKE '%zombie%'
+		  AND d.name NOT ILIKE '%zombie%'
+		  AND d.mob_type NOT ILIKE '%/drone/%'
+		  AND d.mind_name NOT LIKE 'maintenance drone%'
+		  AND d.mind_name NOT LIKE 'syndicate drone%'
 		GROUP BY r.round_id, r.date, r.map, r.mode
-		ORDER BY deaths DESC
+		ORDER BY deaths DESC, r.round_id DESC
 		LIMIT 1;
 	`, dateFrom, dateTo).Scan(&bloodRow)
 	if bloodRow.RoundID > 0 {
@@ -546,8 +560,8 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			RoundID: bloodRow.RoundID,
 			Date:    trimDate(bloodRow.Date),
 			Value:   float64(bloodRow.Deaths),
-			Label:   fmt.Sprintf("%d смертей", bloodRow.Deaths),
-			SubText: fmt.Sprintf("%s · %s", NormalizeMapName(bloodRow.Map), bloodRow.Mode),
+			Label:   fmt.Sprintf("%d погибших", bloodRow.Deaths),
+			SubText: fmt.Sprintf("уник. жертв (без зомби) · %s · %s", NormalizeMapName(bloodRow.Map), bloodRow.Mode),
 		}
 	}
 
@@ -2409,9 +2423,8 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		       m.key AS recipient, m.target_name, m.parent_name, m.reason
 		FROM medals m
 		JOIN roots r ON r.round_id = m.root_id
-		WHERE r.date BETWEEN ? AND ? AND m.reason <> ''
-		ORDER BY char_length(m.reason) DESC, m.root_id DESC
-		LIMIT 6;
+		WHERE r.date BETWEEN ? AND ?
+		ORDER BY m.root_id DESC, m.id DESC;
 	`, dateFrom, dateTo).Scan(&medalRows)
 	for _, md := range medalRows {
 		resp.HallOfFame.Medals = append(resp.HallOfFame.Medals, MedalShowcaseItem{
@@ -2438,9 +2451,8 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		SELECT a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 		FROM achievements a
 		JOIN roots r ON r.round_id = a.root_id
-		WHERE r.date BETWEEN ? AND ? AND a.title <> ''
-		ORDER BY md5(a.root_id::text || a.title || a.key)
-		LIMIT 16;
+		WHERE r.date BETWEEN ? AND ?
+		ORDER BY a.root_id DESC, a.id DESC;
 	`, dateFrom, dateTo).Scan(&achRows)
 	for _, ac := range achRows {
 		resp.HallOfFame.Achievements = append(resp.HallOfFame.Achievements, MedalShowcaseItem{
@@ -2479,7 +2491,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			ORDER BY d.root_id DESC, lower(d.last_phrase)
 		) t
 		ORDER BY md5(round_id::text || last_phrase)
-		LIMIT 24;
+		LIMIT 48;
 	`, dateFrom, dateTo).Scan(&phraseRows)
 	for _, p := range phraseRows {
 		resp.HallOfFame.LastPhrases = append(resp.HallOfFame.LastPhrases, QuoteItem{
