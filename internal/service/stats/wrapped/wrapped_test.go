@@ -1,0 +1,845 @@
+package wrapped_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gopkg.in/yaml.v3"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+	"ssstatistics/internal/controller"
+	"ssstatistics/internal/domain"
+	r "ssstatistics/internal/repository"
+	"ssstatistics/internal/service/stats"
+	"ssstatistics/internal/service/stats/wrapped"
+)
+
+type testConfig struct {
+	DatabaseConfig struct {
+		User     string `yaml:"user"`
+		Password string `yaml:"password"`
+		Host     string `yaml:"host"`
+		Port     string `yaml:"port"`
+		Dbname   string `yaml:"dbname"`
+	} `yaml:"db"`
+}
+
+func setupReadOnlyDB(t *testing.T) bool {
+	t.Helper()
+	var dsn string
+	if host, exists := os.LookupEnv("POSTGRES_HOST"); exists && host != "" {
+		getEnv := func(k, def string) string {
+			if v, ok := os.LookupEnv(k); ok && v != "" {
+				return v
+			}
+			return def
+		}
+		dsn = fmt.Sprintf(
+			"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable connect_timeout=10",
+			host,
+			getEnv("POSTGRES_USER", "postgres"),
+			getEnv("POSTGRES_PASSWORD", "postgres"),
+			getEnv("POSTGRES_DB", "ssstatistics"),
+			getEnv("POSTGRES_PORT", "5432"),
+		)
+	} else {
+		cfgPath := filepath.Join("..", "..", "..", "..", "config", "config.yaml")
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Skipf("config.yaml not found (%v), skipping live DB integration tests", err)
+			return false
+		}
+
+		var cfg testConfig
+		if err := yaml.Unmarshal(raw, &cfg); err != nil {
+			t.Fatalf("failed to parse config.yaml: %v", err)
+		}
+
+		dsn = fmt.Sprintf(
+			"host=%s user=%s password=%s dbname=%s port=%s sslmode=disable connect_timeout=10",
+			cfg.DatabaseConfig.Host,
+			cfg.DatabaseConfig.User,
+			cfg.DatabaseConfig.Password,
+			cfg.DatabaseConfig.Dbname,
+			cfg.DatabaseConfig.Port,
+		)
+	}
+
+	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Skipf("database unreachable (%v), skipping live DB integration tests", err)
+		return false
+	}
+
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("failed to get sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(2)
+
+	if err := db.Exec("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY").Error; err != nil {
+		t.Fatalf("failed to set read-only session: %v", err)
+	}
+
+	if len(stats.StationPositions) == 0 {
+		stats.PopulatePositions()
+	}
+	r.Database = db
+	return true
+}
+
+func TestWrappedHelpers(t *testing.T) {
+	if m, ok := wrapped.ParseShiftMinute("12:45:10"); !ok || m != 45 {
+		t.Fatalf("expected 45 min for 12:45:10, got (%d, %v)", m, ok)
+	}
+	if _, ok := wrapped.ParseShiftMinute("08:30"); ok {
+		t.Fatalf("expected out-of-range for 08:30")
+	}
+	if m, ok := wrapped.ParseShiftMinute("14:15"); !ok || m != 135 {
+		t.Fatalf("expected 135 min for 14:15, got (%d, %v)", m, ok)
+	}
+	if got := wrapped.TranslateStealTarget("Steal a piece of Ian's meat."); got != "Кусок мяса корги Яна" {
+		t.Fatalf("unexpected steal label: %q", got)
+	}
+	if got := wrapped.CanonicalKey("Ra&#39;arsh Jar&#39;shir"); got != "ra'arsh jar'shir" {
+		t.Fatalf("unexpected canonical key: %q", got)
+	}
+	if got := wrapped.TranslateRadioChannel("SEC"); got != "Служба Безопасности" {
+		t.Fatalf("unexpected radio channel translation: %q", got)
+	}
+	if got := wrapped.TranslateChemicalName("hot_hell_ramen"); got != "Адский рамен" {
+		t.Fatalf("unexpected chemical translation: %q", got)
+	}
+	if got := wrapped.TranslateAreaName("Central Primary Hallway"); got != "Центральный коридор" {
+		t.Fatalf("unexpected area translation: %q", got)
+	}
+	if got := wrapped.NormalizeFactionDisplayName("Zobmies"); got != "Zombies" {
+		t.Fatalf("expected Zombies, got %q", got)
+	}
+	for _, sr := range wrapped.ScoredSoloRoles() {
+		if sr == "Thrall" || sr == "Shadowling" {
+			t.Fatalf("unexpected shadowling role %q in ScoredSoloRoles", sr)
+		}
+	}
+	if got := wrapped.PluralRu(1, "смена", "смены", "смен"); got != "1 смена" {
+		t.Fatalf("PluralRu(1) = %q", got)
+	}
+	if got := wrapped.PluralRu(2, "смена", "смены", "смен"); got != "2 смены" {
+		t.Fatalf("PluralRu(2) = %q", got)
+	}
+	if got := wrapped.PluralRu(5, "смена", "смены", "смен"); got != "5 смен" {
+		t.Fatalf("PluralRu(5) = %q", got)
+	}
+	if got := wrapped.PluralRu(11, "смена", "смены", "смен"); got != "11 смен" {
+		t.Fatalf("PluralRu(11) = %q", got)
+	}
+	if got := wrapped.PluralRu(21, "смена", "смены", "смен"); got != "21 смена" {
+		t.Fatalf("PluralRu(21) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(0); got != "" {
+		t.Fatalf("FormatDurationHoursMins(0) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(45); got != "45 мин" {
+		t.Fatalf("FormatDurationHoursMins(45) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(120); got != "2 ч" {
+		t.Fatalf("FormatDurationHoursMins(120) = %q", got)
+	}
+	if got := wrapped.FormatDurationHoursMins(2184); got != "36 ч 24 мин" {
+		t.Fatalf("FormatDurationHoursMins(2184) = %q", got)
+	}
+	if !stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Ghosted, LeaveTime: "00:20"}) {
+		t.Fatalf("expected 00:20 Ghosted to be early leaver")
+	}
+	if stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Ghosted, LeaveTime: "01:20"}) {
+		t.Fatalf("expected 01:20 Ghosted NOT to be early leaver")
+	}
+	if stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Cryo, LeaveTime: "01:35"}) {
+		t.Fatalf("expected 01:35 Cryo NOT to be early leaver")
+	}
+	if !stats.IsRoundStartLeaver(domain.LeaveStats{LeaveType: stats.Cryo, LeaveTime: "00:25"}) {
+		t.Fatalf("expected 00:25 Cryo to be early leaver")
+	}
+
+	dist := &wrapped.RankedDist{
+		ValuesDesc: []int{100, 50, 50, 20, 10},
+		Mean:       46,
+		LeaderName: "Ace",
+		LeaderVal:  100,
+	}
+	if r, tot, top, beat := dist.EvalInt(100); r != 1 || tot != 5 || top != 20 || beat != 100 {
+		t.Fatalf("EvalInt(100) = (%d,%d,%d,%d), want (1,5,20,100)", r, tot, top, beat)
+	}
+	if r, tot, top, beat := dist.EvalInt(50); r != 2 || tot != 5 || top != 40 || beat != 50 {
+		t.Fatalf("EvalInt(50) = (%d,%d,%d,%d), want (2,5,40,50)", r, tot, top, beat)
+	}
+	if r, tot, top, beat := dist.EvalInt(10); r != 5 || tot != 5 || top != 100 || beat != 0 {
+		t.Fatalf("EvalInt(10) = (%d,%d,%d,%d), want (5,5,100,0)", r, tot, top, beat)
+	}
+
+	// Spatial hotspot NMS clustering test
+	pts := []wrapped.HeatPoint{
+		{X: 144, Y: 104, Count: 25, TopRole: "Security Officer"},
+		{X: 146, Y: 105, Count: 10, TopRole: "Medical Doctor"},
+		{X: 149, Y: 106, Count: 5, TopRole: "Assistant"},
+		{X: 100, Y: 140, Count: 18, TopRole: "Assistant"},
+		{X: 101, Y: 141, Count: 12, TopRole: "Assistant"},
+	}
+	antags := []wrapped.HeatPoint{
+		{X: 144, Y: 104, Count: 10},
+		{X: 100, Y: 140, Count: 6},
+	}
+	phrases := []wrapped.HeatmapPhraseSample{
+		{X: 145, Y: 104, RoundID: 69000, Author: "Test Crew", Phrase: "Помогите в медбее!"},
+	}
+	zones := wrapped.BuildHotspotZones(pts, 70, antags, phrases)
+	if len(zones) != 2 {
+		t.Fatalf("expected 2 separated hotspot zones, got %d: %+v", len(zones), zones)
+	}
+	if zones[0].X != 144 || zones[0].Y != 104 || zones[0].ZoneCount != 40 || zones[0].PeakCount != 25 {
+		t.Fatalf("unexpected zone[0]: %+v", zones[0])
+	}
+	if zones[0].TopRole != "Security Officer" || zones[0].AntagPct != 25 || zones[0].SampleRound != 69000 {
+		t.Fatalf("unexpected zone[0] metadata: %+v", zones[0])
+	}
+	if zones[1].X != 100 || zones[1].Y != 140 || zones[1].ZoneCount != 30 || zones[1].PeakCount != 18 {
+		t.Fatalf("unexpected zone[1]: %+v", zones[1])
+	}
+	dx := zones[0].X - zones[1].X
+	dy := zones[0].Y - zones[1].Y
+	if dx*dx+dy*dy < 16*16 {
+		t.Fatalf("expected >= 16 tile separation between zones, got dx=%d dy=%d", dx, dy)
+	}
+}
+
+func TestStationMaskAndSafetyAnalysis(t *testing.T) {
+	// 1. Station hull masks for all 4 nanomaps
+	for _, mk := range []string{"box", "gamma", "falcon", "prometheus"} {
+		mask := wrapped.LoadStationMask(mk)
+		if mask == nil {
+			t.Fatalf("LoadStationMask(%q) returned nil", mk)
+		}
+		if mask.HullCount < 5000 || mask.HullCount > 40000 {
+			t.Fatalf("LoadStationMask(%q) unexpected HullCount=%d (want 5000..40000)", mk, mask.HullCount)
+		}
+		t.Logf("mask[%s]: hullTiles=%d bbox=(%d..%d, %d..%d)", mk, mask.HullCount, mask.MinX, mask.MaxX, mask.MinY, mask.MaxY)
+	}
+
+	// 2. Room normalization & habitability filters
+	if got := wrapped.NormalizeStationRoomKey("Holodeck - Wildlife Simulation"); got != "Holodeck" {
+		t.Fatalf("expected Holodeck, got %q", got)
+	}
+	if got := wrapped.NormalizeStationRoomKey("Second Dorm Room"); got != "Dormitories" {
+		t.Fatalf("expected Dormitories, got %q", got)
+	}
+	if wrapped.IsHabitableStationRoom("Engineering Maintenance") {
+		t.Fatalf("Maintenance should not be habitable")
+	}
+	if wrapped.IsHabitableStationRoom("Space") || wrapped.IsHabitableStationRoom("Deathmatch Arena") {
+		t.Fatalf("Space/Arena should not be habitable")
+	}
+	if !wrapped.IsHabitableStationRoom("Psych Room") || !wrapped.IsHabitableStationRoom("Barbershop") {
+		t.Fatalf("Psych Room and Barbershop should be habitable")
+	}
+
+	// 3. Zone label resolution (curated Box fallback + telemetry override)
+	boxMask := wrapped.LoadStationMask("box")
+	if lbl := wrapped.ResolveZoneLabel("box", 102, 119, nil, boxMask); lbl != "Парикмахерская" {
+		t.Fatalf("expected Парикмахерская near (102,119), got %q", lbl)
+	}
+	customCoords := []wrapped.ErroCoordLabel{{X: 161, Y: 96, Room: "Psych Room"}}
+	if lbl := wrapped.ResolveZoneLabel("box", 161, 96, customCoords, boxMask); lbl != "Кабинет психиатра" {
+		t.Fatalf("expected Кабинет психиатра from erro coords, got %q", lbl)
+	}
+
+	// 4. MapSafetyProfile on Box Station with synthetic concentrated hazards
+	deaths := make([]wrapped.RoundTileEvent, 0, 200)
+	for rid := int32(1); rid <= 100; rid++ {
+		// Heavy bloodbath around Central Hallway (119, 129)
+		deaths = append(deaths, wrapped.RoundTileEvent{RoundID: rid, X: 119, Y: 129, Radius: 0})
+		deaths = append(deaths, wrapped.RoundTileEvent{RoundID: rid, X: 120, Y: 129, Radius: 0})
+	}
+	exps := []wrapped.RoundTileEvent{
+		{RoundID: 1, X: 150, Y: 110, Radius: 4},
+		{RoundID: 2, X: 150, Y: 110, Radius: 4},
+	}
+	emps := []wrapped.RoundTileEvent{
+		{RoundID: 3, X: 154, Y: 135, Radius: 3},
+	}
+	deadliest := &wrapped.HotspotZone{Rank: 1, X: 119, Y: 129, ZoneCount: 200}
+	prof := wrapped.BuildMapSafetyProfile("box", boxMask, 1000, 12, deaths, exps, emps, deadliest, nil, nil, nil)
+	if prof.TotalRounds != 1000 || prof.NukedRounds != 12 {
+		t.Fatalf("unexpected rounds/nuked: %+v", prof)
+	}
+	if len(prof.SafeZones) != 5 {
+		t.Fatalf("expected 5 safe zones, got %d", len(prof.SafeZones))
+	}
+	for i := 0; i < len(prof.SafeZones); i++ {
+		if prof.SafeZones[i].SurvivalPct < 99.0 {
+			t.Errorf("expected calm safe zone[%d] >= 99%%, got %+v", i, prof.SafeZones[i])
+		}
+		if prof.SafeZones[i].HazardFreePct < 99.0 {
+			t.Errorf("expected calm safe zone[%d] HazardFreePct >= 99%%, got %+v", i, prof.SafeZones[i])
+		}
+		if prof.SafeZones[i].AreaName == "" {
+			t.Errorf("expected non-empty AreaName on safe zone[%d]", i)
+		}
+		for j := i + 1; j < len(prof.SafeZones); j++ {
+			dx := prof.SafeZones[i].X - prof.SafeZones[j].X
+			dy := prof.SafeZones[i].Y - prof.SafeZones[j].Y
+			if dx*dx+dy*dy < 18*18 {
+				t.Errorf("safe zones %d and %d too close: (%d,%d) vs (%d,%d)", i, j, prof.SafeZones[i].X, prof.SafeZones[i].Y, prof.SafeZones[j].X, prof.SafeZones[j].Y)
+			}
+		}
+	}
+	if len(prof.SafestRooms) < 5 {
+		t.Fatalf("expected >= 5 spatial fallback SafestRooms on box, got %d", len(prof.SafestRooms))
+	}
+	// Verify 0-death Box landmarks are merged even when erroRooms only reports rooms with deaths
+	erroRoomsOnlyDeaths := []wrapped.ErroRoomAgg{
+		{RawName: "Central Primary Hallway", MapName: "Box Station", TotalDeaths: 150, DeathRounds: 100, RoundIDs: []int32{1, 2, 3}, CentroidX: 119, CentroidY: 129},
+	}
+	profWithErro := wrapped.BuildMapSafetyProfile("box", boxMask, 1000, 12, deaths, exps, emps, deadliest, erroRoomsOnlyDeaths, nil, nil)
+	hasZeroDeathRoom := false
+	for _, rm := range profWithErro.SafestRooms {
+		if rm.TotalDeaths == 0 {
+			hasZeroDeathRoom = true
+			break
+		}
+	}
+	if !hasZeroDeathRoom {
+		t.Fatalf("expected 0-death Box landmarks to be merged into SafestRooms alongside erroRooms, got %+v", profWithErro.SafestRooms)
+	}
+	if prof.DeadliestRoom == nil || prof.DeadliestRoom.DeathRounds != 100 {
+		t.Fatalf("expected DeadliestRoom with 100 death rounds, got %+v", prof.DeadliestRoom)
+	}
+
+	// 5. Elapsed shift minute parsing & ShiftHazardProfile
+	if m, ok := wrapped.ParseElapsedShiftMinute("00:20"); !ok || m != 20 {
+		t.Fatalf("expected 20 for '00:20', got (%d, %v)", m, ok)
+	}
+	if m, ok := wrapped.ParseElapsedShiftMinute("01:44"); !ok || m != 104 {
+		t.Fatalf("expected 104 for '01:44', got (%d, %v)", m, ok)
+	}
+	if _, ok := wrapped.ParseElapsedShiftMinute("32:41"); ok {
+		t.Fatalf("expected out-of-range for '32:41'")
+	}
+
+	dMins := map[int32][]int{
+		1: {10, 48, 52},
+		2: {20, 50},
+		3: {30, 55},
+		4: {46, 58},
+	}
+	eMins := map[int32][]int{
+		1: {32},
+		2: {48},
+	}
+	tl := wrapped.BuildShiftHazardProfile(10, dMins, eMins, []int{40, 50})
+	if !tl.Available {
+		t.Fatalf("expected ShiftHazardProfile.Available=true")
+	}
+	if tl.AvgFirstBloodMin != 25 { // median of [10,20,30,46] = 25
+		t.Fatalf("expected AvgFirstBloodMin=25, got %d", tl.AvgFirstBloodMin)
+	}
+	if tl.AvgFirstExplosionMin != 40 { // median of [32,48] = 40
+		t.Fatalf("expected AvgFirstExplosionMin=40, got %d", tl.AvgFirstExplosionMin)
+	}
+	if tl.QuietOpeningPct != 90.0 { // 1 out of 10 rounds had death < 15m -> 90%
+		t.Fatalf("expected QuietOpeningPct=90.0, got %.1f", tl.QuietOpeningPct)
+	}
+	if tl.PeakWindowLabel != "45–60 мин." {
+		t.Fatalf("expected PeakWindowLabel='45–60 мин.', got %q", tl.PeakWindowLabel)
+	}
+}
+
+func TestErroYearBundleRetriesEmptySourceAndKeepsLoadedData(t *testing.T) {
+	const year = 2026
+	dir := t.TempDir()
+	wrapped.SetErroCSVDir(dir)
+	t.Cleanup(func() { wrapped.SetErroCSVDir("") })
+
+	if bundle := wrapped.GetErroYearBundle(year); bundle != nil {
+		t.Fatal("empty source should not produce a cached bundle")
+	}
+
+	path := filepath.Join(dir, "erro_round.csv")
+	data := []byte("id;start_datetime;server_port\n1;2026-01-01 00:00:00;2506\n")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	bundle := wrapped.GetErroYearBundle(year)
+	if bundle == nil {
+		t.Fatal("expected the next request to load the new data")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := wrapped.GetErroYearBundle(year); got != bundle {
+		t.Fatal("expected the request to reuse the cached bundle")
+	}
+
+	wrapped.ClearErroCache()
+	if got := wrapped.GetErroYearBundle(year); got != nil {
+		t.Fatal("expected an empty source after clearing the cache")
+	}
+}
+
+func TestWrappedReadOnlyIntegration(t *testing.T) {
+	if !setupReadOnlyDB(t) {
+		return
+	}
+
+	hasSampleCSV := false
+	sampleDir := `C:\Users\Alexey\Downloads\results`
+	if info, err := os.Stat(sampleDir); err == nil && info.IsDir() {
+		wrapped.SetErroCSVDir(sampleDir)
+		t.Cleanup(func() { wrapped.SetErroCSVDir("") })
+		hasSampleCSV = true
+	}
+
+	years, err := wrapped.GetAvailableYears()
+	if err != nil {
+		t.Fatalf("GetAvailableYears failed: %v", err)
+	}
+	if len(years) < 3 {
+		t.Fatalf("expected >= 3 years, got %d", len(years))
+	}
+	defYear := wrapped.DefaultYear()
+	if defYear != years[0].Year {
+		t.Fatalf("expected DefaultYear=%d, got %d", years[0].Year, defYear)
+	}
+	t.Logf("Available years: %d..%d (default %d)", years[len(years)-1].Year, years[0].Year, defYear)
+
+	// Server Wrapped 2026
+	t0 := time.Now()
+	srv, err := wrapped.GetServerWrapped(2026)
+	if err != nil {
+		t.Fatalf("GetServerWrapped(2026) failed: %v", err)
+	}
+	t.Logf("GetServerWrapped(2026) computed in %v", time.Since(t0))
+
+	if srv.Overview.TotalRounds <= 1000 {
+		t.Errorf("expected TotalRounds > 1000, got %d", srv.Overview.TotalRounds)
+	}
+	if !srv.Overview.HasPrevYear || srv.Overview.PrevYear != 2025 {
+		t.Errorf("expected HasPrevYear=true PrevYear=2025, got (%v, %d)", srv.Overview.HasPrevYear, srv.Overview.PrevYear)
+	}
+	if srv.Overview.UniqueCharacters <= 1000 {
+		t.Errorf("expected UniqueCharacters > 1000, got %d", srv.Overview.UniqueCharacters)
+	}
+	if srv.ChaosEconomy.FaxesSent <= 0 || srv.ChaosEconomy.BloodiestRound.RoundID <= 0 {
+		t.Errorf("expected FaxesSent > 0 and BloodiestRound > 0, got (%d, %d)", srv.ChaosEconomy.FaxesSent, srv.ChaosEconomy.BloodiestRound.RoundID)
+	}
+	if srv.ChaosEconomy.EMPsCount <= 0 {
+		t.Errorf("expected EMPsCount > 0, got %d", srv.ChaosEconomy.EMPsCount)
+	}
+	if srv.ChaosEconomy.ClownAbuseMax <= 0 {
+		t.Errorf("expected ClownAbuseMax > 0, got %d", srv.ChaosEconomy.ClownAbuseMax)
+	}
+	if !strings.Contains(srv.Overview.LongestRound.Label, "ч") && !strings.Contains(srv.Overview.LongestRound.Label, "мин") {
+		t.Errorf("expected LongestRound.Label to contain units (ч/мин), got %q", srv.Overview.LongestRound.Label)
+	}
+	if srv.ChaosEconomy.BloodiestRound.Value >= 120 {
+		t.Errorf("expected BloodiestRound to exclude zombie respawns (<120), got %.0f (round #%d)", srv.ChaosEconomy.BloodiestRound.Value, srv.ChaosEconomy.BloodiestRound.RoundID)
+	}
+	if len(srv.HallOfFame.Medals) != srv.ChaosEconomy.MedalsAwarded {
+		t.Errorf("expected all year medals returned (%d), got %d", srv.ChaosEconomy.MedalsAwarded, len(srv.HallOfFame.Medals))
+	}
+	if len(srv.HallOfFame.Achievements) != srv.ChaosEconomy.AchievementsGot {
+		t.Errorf("expected all year achievements returned (%d), got %d", srv.ChaosEconomy.AchievementsGot, len(srv.HallOfFame.Achievements))
+	}
+	if len(srv.AntagMeta.TopStealTargets) == 0 || srv.AntagMeta.IanMeatCount <= 0 {
+		t.Errorf("expected TopStealTargets non-empty and IanMeatCount > 0, got (%d, %d)", len(srv.AntagMeta.TopStealTargets), srv.AntagMeta.IanMeatCount)
+	}
+	if srv.Democracy.TransferTotal <= 0 || len(srv.Democracy.Ratings) == 0 || len(srv.Democracy.CustomPolls) == 0 {
+		t.Errorf("expected Democracy data populated, got transfer=%d ratings=%d polls=%d", srv.Democracy.TransferTotal, len(srv.Democracy.Ratings), len(srv.Democracy.CustomPolls))
+	}
+	if len(srv.HallOfFame.CentcommVerdicts) == 0 || len(srv.HallOfFame.TopCaptains) == 0 || len(srv.HallOfFame.DeadliestJobs) == 0 {
+		t.Errorf("expected verdicts=%d captains=%d deadliest=%d", len(srv.HallOfFame.CentcommVerdicts), len(srv.HallOfFame.TopCaptains), len(srv.HallOfFame.DeadliestJobs))
+	}
+	if hasSampleCSV {
+		if !srv.Telemetry.Available {
+			t.Errorf("expected srv.Telemetry.Available=true with sample CSV dir")
+		}
+		if srv.Telemetry.Radio.TotalRadioMsgs <= 100000 || srv.Telemetry.Radio.PDAMessages <= 10000 {
+			t.Errorf("unexpected radio totals: %+v", srv.Telemetry.Radio)
+		}
+		if srv.Telemetry.Chemicals.TeaUnits <= 100000 || len(srv.Telemetry.Chemicals.TopChemicals) < 5 {
+			t.Errorf("unexpected chemical totals: %+v", srv.Telemetry.Chemicals)
+		}
+		if len(srv.Telemetry.DeadliestRooms) < 5 {
+			t.Errorf("expected >= 5 DeadliestRooms, got %d", len(srv.Telemetry.DeadliestRooms))
+		}
+		for _, rm := range srv.Telemetry.DeadliestRooms {
+			if rm.Name == "Deathmatch Arena" {
+				t.Errorf("Deathmatch Arena leaked into station DeadliestRooms")
+			}
+		}
+		if srv.Telemetry.Arena.TotalDeaths <= 1000 || len(srv.Telemetry.Arena.TopKillers) == 0 {
+			t.Errorf("unexpected Arena stats: %+v", srv.Telemetry.Arena)
+		} else if srv.Telemetry.Arena.TopKillers[0].Name != "anzerg86" || srv.Telemetry.Arena.TopKillers[0].Count != 83 {
+			t.Errorf("expected TopKillers[0]={anzerg86, 83}, got %+v", srv.Telemetry.Arena.TopKillers[0])
+		}
+	}
+	hasHuman := false
+	for _, sp := range srv.HallOfFame.Species {
+		if sp.Name == "Human (не указано)" {
+			t.Errorf("unexpected unmerged species label: %q", sp.Name)
+		}
+		if sp.Name == "Human" {
+			hasHuman = true
+		}
+	}
+	if !hasHuman {
+		t.Errorf("expected Human in Species")
+	}
+	if len(srv.Heatmap.Maps) == 0 || srv.Heatmap.Maps[0].Title != "Box Station" {
+		t.Errorf("expected Heatmap.Maps non-empty with Box Station first, got %+v", srv.Heatmap.Maps)
+	} else {
+		box := srv.Heatmap.Maps[0]
+		if len(box.DeathHotspots) < 2 {
+			t.Errorf("expected >= 2 Box Station DeathHotspots, got %d", len(box.DeathHotspots))
+		} else {
+			for i := 0; i < len(box.DeathHotspots); i++ {
+				for j := i + 1; j < len(box.DeathHotspots); j++ {
+					dx := box.DeathHotspots[i].X - box.DeathHotspots[j].X
+					dy := box.DeathHotspots[i].Y - box.DeathHotspots[j].Y
+					if dx*dx+dy*dy < 16*16 {
+						t.Errorf("hotspots %d and %d too close: (%d,%d) vs (%d,%d)", i, j, box.DeathHotspots[i].X, box.DeathHotspots[i].Y, box.DeathHotspots[j].X, box.DeathHotspots[j].Y)
+					}
+				}
+			}
+		}
+		if box.TotalAntagDeaths <= 0 || len(box.AntagDeathPoints) == 0 {
+			t.Errorf("expected TotalAntagDeaths > 0 and AntagDeathPoints non-empty, got (%d, %d)", box.TotalAntagDeaths, len(box.AntagDeathPoints))
+		}
+		if box.TotalHeavyExplodes <= 0 || len(box.HeavyExplosionPoints) == 0 {
+			t.Errorf("expected TotalHeavyExplodes > 0 and HeavyExplosionPoints non-empty, got (%d, %d)", box.TotalHeavyExplodes, len(box.HeavyExplosionPoints))
+		}
+		if box.Safety.TotalRounds <= 500 {
+			t.Errorf("expected Box Safety.TotalRounds > 500, got %d", box.Safety.TotalRounds)
+		}
+		if len(box.Safety.SafeZones) < 3 {
+			t.Errorf("expected >= 3 Box SafeZones, got %d", len(box.Safety.SafeZones))
+		} else {
+			for i := 0; i < len(box.Safety.SafeZones); i++ {
+				if box.Safety.SafeZones[i].SurvivalPct < 90.0 {
+					t.Errorf("unexpected low SurvivalPct on Box SafeZone[%d]: %+v", i, box.Safety.SafeZones[i])
+				}
+				for j := i + 1; j < len(box.Safety.SafeZones); j++ {
+					dx := box.Safety.SafeZones[i].X - box.Safety.SafeZones[j].X
+					dy := box.Safety.SafeZones[i].Y - box.Safety.SafeZones[j].Y
+					if dx*dx+dy*dy < 18*18 {
+						t.Errorf("safe zones %d and %d too close: (%d,%d) vs (%d,%d)", i, j, box.Safety.SafeZones[i].X, box.Safety.SafeZones[i].Y, box.Safety.SafeZones[j].X, box.Safety.SafeZones[j].Y)
+					}
+				}
+			}
+			t.Logf("Box #1 SafeZone: %s (%d,%d) — %.1f%% calm (%d deaths, %d exps, %d emps over %d rounds)",
+				box.Safety.SafeZones[0].AreaName, box.Safety.SafeZones[0].X, box.Safety.SafeZones[0].Y,
+				box.Safety.SafeZones[0].SurvivalPct, box.Safety.SafeZones[0].Deaths,
+				box.Safety.SafeZones[0].Explosions, box.Safety.SafeZones[0].EMPs, box.Safety.TotalRounds)
+		}
+		if len(box.Safety.SafestRooms) < 5 {
+			t.Errorf("expected >= 5 Box SafestRooms, got %d", len(box.Safety.SafestRooms))
+		} else {
+			t.Logf("Box #1 SafestRoom (%s): %s — %.1f%% calm (%d deaths, %d exps, %d emps)",
+				box.Safety.SafestRooms[0].Source, box.Safety.SafestRooms[0].Name,
+				box.Safety.SafestRooms[0].SurvivalPct, box.Safety.SafestRooms[0].TotalDeaths,
+				box.Safety.SafestRooms[0].NearbyExplosions, box.Safety.SafestRooms[0].NearbyEMPs)
+		}
+		if !srv.Heatmap.ShiftTimeline.Available {
+			t.Errorf("expected Heatmap.ShiftTimeline.Available=true on 2026 data")
+		} else {
+			tl := srv.Heatmap.ShiftTimeline
+			t.Logf("ShiftTimeline: firstBlood=%dm firstExp=%dm quietOpening=%.1f%% peak=%s (%.1f%%)",
+				tl.AvgFirstBloodMin, tl.AvgFirstExplosionMin,
+				tl.QuietOpeningPct, tl.PeakWindowLabel, tl.PeakWindowSharePct)
+			if tl.AvgFirstBloodMin < 10 || tl.AvgFirstBloodMin > 90 {
+				t.Errorf("unexpected AvgFirstBloodMin=%d (want 10..90)", tl.AvgFirstBloodMin)
+			}
+			if tl.AvgFirstExplosionMin < 5 || tl.AvgFirstExplosionMin > 90 {
+				t.Errorf("unexpected AvgFirstExplosionMin=%d (want 5..90)", tl.AvgFirstExplosionMin)
+			}
+			if tl.QuietOpeningPct < 50 || tl.QuietOpeningPct > 98 {
+				t.Errorf("unexpected QuietOpeningPct=%.1f (want 50..98)", tl.QuietOpeningPct)
+			}
+			if tl.PeakWindowLabel == "" {
+				t.Errorf("expected non-empty PeakWindowLabel")
+			}
+		}
+		if len(srv.HallOfFame.SafestJobs) < 3 {
+			t.Errorf("expected >= 3 SafestJobs, got %d", len(srv.HallOfFame.SafestJobs))
+		}
+		for _, sj := range srv.HallOfFame.SafestJobs {
+			if sj.Job == "AI" || sj.Job == "pAI" {
+				t.Errorf("AI/pAI should be excluded from SafestJobs, got %+v", sj)
+			}
+		}
+		for _, dj := range srv.HallOfFame.DeadliestJobs {
+			if dj.Job == "Cyborg" && dj.DeathRate >= 50.0 {
+				t.Errorf("expected Cyborg death rate < 50%% after excluding maintenance drones, got %.1f%%", dj.DeathRate)
+			}
+		}
+		for _, tf := range srv.AntagMeta.TeamFactions {
+			if tf.Name == "Zobmies" {
+				t.Errorf("expected Zobmies normalized to Zombies in TeamFactions")
+			}
+		}
+		for _, sr := range srv.AntagMeta.SoloRoles {
+			if sr.Name == "Thrall" || sr.Name == "Shadowling" {
+				t.Errorf("unexpected %q in SoloRoles", sr.Name)
+			}
+		}
+	}
+
+	// Omnibox
+	omni, err := wrapped.SearchOmnibox(2026, "carl")
+	if err != nil {
+		t.Fatalf("SearchOmnibox failed: %v", err)
+	}
+	if len(omni.Characters) == 0 && len(omni.Ckeys) == 0 {
+		t.Errorf("expected SearchOmnibox('carl') to return matches")
+	}
+
+	// Character-based Player Wrapped: Carl Reid
+	plr, err := wrapped.GetPlayerWrapped(2026, "", []string{"Carl Reid"})
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(Carl Reid) failed: %v", err)
+	}
+	if plr.Crew.TotalShifts <= 0 || len(plr.Crew.CombatBuddies) == 0 {
+		t.Errorf("expected TotalShifts > 0 and CombatBuddies non-empty, got (%d, %d)", plr.Crew.TotalShifts, len(plr.Crew.CombatBuddies))
+	}
+	for _, j := range plr.Crew.TopJobs {
+		if j.Name == "MODE" {
+			t.Errorf("synthetic MODE role leaked into TopJobs")
+		}
+	}
+	for _, nem := range plr.Deaths.TopNemesis {
+		if wrapped.CanonicalKey(nem.Name) == "carl reid" {
+			t.Errorf("self-kill leaked into TopNemesis: %+v", nem)
+		}
+	}
+	if plr.Deaths.KillsTotal <= 0 {
+		t.Errorf("expected KillsTotal > 0 for Carl Reid, got %d", plr.Deaths.KillsTotal)
+	}
+	if plr.Deaths.AvgDeathMin <= 0 || plr.Deaths.FastestDeath.RoundID <= 0 {
+		t.Errorf("expected AvgDeathMin > 0 and FastestDeath.RoundID > 0 for Carl Reid, got avg=%d fastest=%+v", plr.Deaths.AvgDeathMin, plr.Deaths.FastestDeath)
+	}
+	if len(plr.Deaths.DeathMaps) == 0 || len(plr.Deaths.DeathMaps[0].Points) == 0 {
+		t.Errorf("expected DeathMaps populated for Carl Reid, got %+v", plr.Deaths.DeathMaps)
+	} else {
+		hasMeta := false
+		for _, pt := range plr.Deaths.DeathMaps[0].Points {
+			if pt.RoundID > 0 {
+				hasMeta = true
+				break
+			}
+		}
+		if !hasMeta {
+			t.Errorf("expected RoundID > 0 on Carl Reid death points")
+		}
+	}
+	if len(plr.Percentiles) == 0 {
+		t.Errorf("expected Percentiles non-empty for Carl Reid")
+	}
+	if len(plr.Rankings) < 4 || len(plr.Benchmarks) < 4 {
+		t.Errorf("expected >=4 Rankings and >=4 Benchmarks for Carl Reid, got (%d, %d)", len(plr.Rankings), len(plr.Benchmarks))
+	}
+	foundKillRank1 := false
+	for _, rnk := range plr.Rankings {
+		if rnk.Title == "Боевой счёт (фраги)" && rnk.Rank == 1 {
+			foundKillRank1 = true
+		}
+	}
+	if !foundKillRank1 {
+		t.Errorf("expected Carl Reid to hold Rank #1 on Боевой счёт (фраги), got rankings: %+v", plr.Rankings)
+	}
+	if hasSampleCSV && len(plr.Deaths.TopDeathRooms) == 0 {
+		t.Errorf("expected Carl Reid to have non-empty TopDeathRooms from erro_death")
+	}
+	if hasSampleCSV {
+		topGladiator := srv.Telemetry.Arena.TopKillers[0].Name
+		arenaPlr, err := wrapped.GetPlayerWrapped(2026, topGladiator, nil)
+		if err != nil {
+			t.Fatalf("GetPlayerWrapped(%s) failed: %v", topGladiator, err)
+		}
+		if !arenaPlr.HasArenaData || arenaPlr.Arena.Kills != 83 || arenaPlr.Arena.KillsRank != 1 {
+			t.Errorf("expected %s Arena kills=83 rank=1, got %+v (has=%v)", topGladiator, arenaPlr.Arena, arenaPlr.HasArenaData)
+		}
+		foundArenaRank1 := false
+		for _, rnk := range arenaPlr.Rankings {
+			if rnk.Title == "Гладиатор Арены (EORG)" && rnk.Rank == 1 {
+				foundArenaRank1 = true
+			}
+		}
+		if !foundArenaRank1 {
+			t.Errorf("expected %s to hold Rank #1 on Гладиатор Арены (EORG), got rankings: %+v", topGladiator, arenaPlr.Rankings)
+		}
+	}
+
+	// Top Captain from Hall of Fame should hold Rank #1 on Captain or Captain Finishes
+	if len(srv.HallOfFame.TopCaptains) > 0 {
+		topCap := srv.HallOfFame.TopCaptains[0].Name
+		capPlr, err := wrapped.GetPlayerWrapped(2026, "", []string{topCap})
+		if err != nil {
+			t.Fatalf("GetPlayerWrapped(%s) failed: %v", topCap, err)
+		}
+		foundCapRank1 := false
+		for _, rnk := range capPlr.Rankings {
+			if (rnk.Title == "Финишей на Капитане" || rnk.Title == "Должность: Капитан") && rnk.Rank == 1 {
+				foundCapRank1 = true
+			}
+		}
+		if !foundCapRank1 {
+			t.Errorf("expected top captain %q to hold Rank #1 on Captain/CaptainFinishes, got rankings: %+v", topCap, capPlr.Rankings)
+		}
+	}
+
+	// Antagonist ckey lookup & cache timing
+	if len(srv.HallOfFame.MostActiveAntag) == 0 {
+		t.Fatalf("expected MostActiveAntag non-empty")
+	}
+	topAntag := srv.HallOfFame.MostActiveAntag[0].Name
+	disc, err := wrapped.DiscoverPlayerCharacters(2026, topAntag)
+	if err != nil {
+		t.Fatalf("DiscoverPlayerCharacters(%s) failed: %v", topAntag, err)
+	}
+	if disc.ResolvedCkey == "" {
+		t.Errorf("expected resolved ckey for %s", topAntag)
+	}
+
+	antagPlr, err := wrapped.GetPlayerWrapped(2026, topAntag, nil)
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(%s) failed: %v", topAntag, err)
+	}
+	if !antagPlr.HasAntagData {
+		t.Errorf("expected HasAntagData=true for %s", topAntag)
+	}
+	if len(antagPlr.Antag.TopRoles) == 0 || antagPlr.Antag.TopRoles[0].Rank <= 0 {
+		t.Errorf("expected inline Rank > 0 on TopRoles[0] for %s, got %+v", topAntag, antagPlr.Antag.TopRoles)
+	}
+	foundAntagRank1 := false
+	for _, rnk := range antagPlr.Rankings {
+		if rnk.Title == "Активность на рольках" && rnk.Rank == 1 {
+			foundAntagRank1 = true
+		}
+	}
+	if !foundAntagRank1 {
+		t.Errorf("expected MostActiveAntag[0] %q to hold Rank #1 on Активность на рольках, got rankings: %+v", topAntag, antagPlr.Rankings)
+	}
+
+	cachedStart := time.Now()
+	_, err = wrapped.GetPlayerWrapped(2026, topAntag, nil)
+	cachedElapsed := time.Since(cachedStart)
+	if err != nil {
+		t.Fatalf("cached GetPlayerWrapped failed: %v", err)
+	}
+	if cachedElapsed >= 5*time.Millisecond {
+		t.Errorf("expected cached GetPlayerWrapped < 5ms, took %v", cachedElapsed)
+	}
+
+	// HTTP routes via httptest
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	api := router.Group("/api/wrapped")
+	api.GET("/years", controller.WrappedYearsAPIGET)
+	api.POST("/server", controller.WrappedServerAPIPOST)
+	api.POST("/omnibox", controller.WrappedOmniboxAPIPOST)
+	api.POST("/player", controller.WrappedPlayerAPIPOST)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/wrapped/years", ""},
+		{http.MethodPost, "/api/wrapped/server", `{"year": 2026}`},
+		{http.MethodPost, "/api/wrapped/omnibox", `{"year": 2026, "q": "carl"}`},
+		{http.MethodPost, "/api/wrapped/player", `{"year": 2026, "chars": ["Carl Reid"]}`},
+	} {
+		var req *http.Request
+		if tc.method == http.MethodPost {
+			req = httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+		} else {
+			req = httptest.NewRequest(tc.method, tc.path, nil)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s %s returned status %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+			continue
+		}
+		if !json.Valid(rec.Body.Bytes()) {
+			t.Errorf("%s %s returned invalid JSON", tc.method, tc.path)
+		}
+	}
+
+	// Verify WrappedGET neutral noindex context
+	ctxRec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(ctxRec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/wrapped?ckey=thelone", nil)
+	code, tpl, data := controller.WrappedGET(c)
+	if code != http.StatusOK || tpl != "wrapped.html" {
+		t.Errorf("WrappedGET returned (%d, %s)", code, tpl)
+	}
+	if data["ogTitle"] == nil || data["ogDescription"] == nil || data["noindex"] != true || data["initialCkey"] != nil {
+		t.Errorf("unexpected WrappedGET context: %+v", data)
+	}
+}
+
+func TestSanitizeMarkupText(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "byond font tag and nested spans",
+			in:   `<font face="Verdana" color="black"><b>Приказ</b> <i>Центкома</i> №1</font>`,
+			want: "Приказ Центкома №1",
+		},
+		{
+			name: "escaped html tags and entities",
+			in:   `&lt;font face=&quot;Verdana&quot;&gt;Отчёт&amp;nbsp;готов&#39;&lt;/font&gt;`,
+			want: "Отчёт готов'",
+		},
+		{
+			name: "line breaks and paragraphs",
+			in:   "<p>Первая   строка</p><p>Вторая<br>Третья<br/>Четвёртая</p>",
+			want: "Первая строка\nВторая\nТретья\nЧетвёртая",
+		},
+		{
+			name: "style and script blocks removed",
+			in:   `<style>body { color: red; }</style><div>Текст документа</div><script>alert(1)</script>`,
+			want: "Текст документа",
+		},
+		{
+			name: "tag-only input becomes empty",
+			in:   `<font face="Verdana" color="black"><br>&nbsp;</font>`,
+			want: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := wrapped.SanitizeMarkupText(tc.in)
+			if got != tc.want {
+				t.Fatalf("SanitizeMarkupText(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}

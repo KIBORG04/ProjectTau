@@ -1,0 +1,185 @@
+package controller
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	c "ssstatistics/internal/config"
+)
+
+func setupWrappedTestRouter(t *testing.T) *gin.Engine {
+	t.Helper()
+
+	prevAdmin := c.Config.AdminConfig
+	prevRouter := router
+	t.Cleanup(func() {
+		c.Config.AdminConfig = prevAdmin
+		router = prevRouter
+	})
+
+	c.Config.AdminConfig.Login = "testadmin"
+	c.Config.AdminConfig.Password = "testpass"
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.LoadHTMLGlob("../../web/templates/*")
+	router = r
+	initializeRoutes()
+	return r
+}
+
+func TestWrappedPageNoIndexAndNoParamLeak(t *testing.T) {
+	r := setupWrappedTestRouter(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/wrapped?year=2025&ckey=secretckey&chars=SecretChar", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if got := rec.Header().Get("X-Robots-Tag"); got != "noindex, nofollow" {
+		t.Errorf("expected X-Robots-Tag 'noindex, nofollow', got %q", got)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Errorf("expected Cache-Control 'private, no-store', got %q", got)
+	}
+
+	body := rec.Body.String()
+	if !strings.Contains(body, `<meta name="robots" content="noindex, nofollow">`) {
+		t.Errorf("expected robots noindex meta tag in HTML")
+	}
+	if !strings.Contains(body, `content="https:///wrapped"`) && !strings.Contains(body, `/wrapped"`) {
+		t.Errorf("expected neutral og:url ending with /wrapped")
+	}
+	if strings.Contains(body, "secretckey") {
+		t.Errorf("response HTML leaked ckey query param")
+	}
+	if strings.Contains(body, "SecretChar") {
+		t.Errorf("response HTML leaked chars query param")
+	}
+}
+
+func TestWrappedOldRoutesRemoved(t *testing.T) {
+	r := setupWrappedTestRouter(t)
+
+	removedPaths := []string{
+		"/wrapped/2025",
+		"/wrapped/2025/secretckey",
+		"/api/wrapped/2026/server",
+		"/api/wrapped/2026/player?ckey=foo",
+		"/api/wrapped/2026/player/characters?ckey=foo",
+		"/api/wrapped/2026/omnibox?q=ab",
+		"/api/wrapped/2026/search_character?q=ab",
+	}
+
+	for _, path := range removedPaths {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s: expected 404, got %d", path, rec.Code)
+		}
+	}
+}
+
+func TestWrappedPostAPIsHeadersAndValidation(t *testing.T) {
+	r := setupWrappedTestRouter(t)
+
+	cases := []struct {
+		name     string
+		path     string
+		body     string
+		wantCode int
+	}{
+		{
+			name:     "server invalid year",
+			path:     "/api/wrapped/server",
+			body:     `{"year": 1999}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "server invalid json",
+			path:     "/api/wrapped/server",
+			body:     `{bad`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "player invalid year",
+			path:     "/api/wrapped/player",
+			body:     `{"year": 1999, "ckey": "foo"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "player missing ckey and chars",
+			path:     "/api/wrapped/player",
+			body:     `{"year": 2026}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "player invalid json",
+			path:     "/api/wrapped/player",
+			body:     `{bad`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "player characters missing ckey",
+			path:     "/api/wrapped/player/characters",
+			body:     `{"year": 2026, "ckey": "   "}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "player characters invalid year",
+			path:     "/api/wrapped/player/characters",
+			body:     `{"year": 1999, "ckey": "foo"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "omnibox short query returns empty without db",
+			path:     "/api/wrapped/omnibox",
+			body:     `{"year": 2026, "q": "a"}`,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "omnibox invalid year",
+			path:     "/api/wrapped/omnibox",
+			body:     `{"year": 1999, "q": "ab"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "search_character short query returns empty without db",
+			path:     "/api/wrapped/search_character",
+			body:     `{"year": 2026, "q": "a"}`,
+			wantCode: http.StatusOK,
+		},
+		{
+			name:     "search_character invalid year",
+			path:     "/api/wrapped/search_character",
+			body:     `{"year": 1999, "q": "ab"}`,
+			wantCode: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Errorf("POST %s (%s): expected %d, got %d (body: %s)", tc.path, tc.body, tc.wantCode, rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("X-Robots-Tag"); got != "noindex, nofollow" {
+				t.Errorf("POST %s: expected X-Robots-Tag 'noindex, nofollow', got %q", tc.path, got)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("POST %s: expected Cache-Control 'private, no-store', got %q", tc.path, got)
+			}
+		})
+	}
+}

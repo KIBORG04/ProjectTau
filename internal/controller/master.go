@@ -75,6 +75,8 @@ func initializeRoutes() {
 		base.GET("/player", GET(NotAPlayerGET))
 
 		base.GET("/player/:name", GET(PlayerStatisticGET))
+
+		base.GET("/wrapped", GET(WrappedGET))
 	}
 
 	apiRoute := base.Group("/api")
@@ -150,6 +152,16 @@ func initializeRoutes() {
 	ss14 := apiRoute.Group("/ss14")
 	{
 		ss14.GET("/sponsors/:userid", SponsorsGET)
+	}
+
+	wrappedRoute := apiRoute.Group("/wrapped", wrappedNoIndexMiddleware)
+	{
+		wrappedRoute.GET("/years", WrappedYearsAPIGET)
+		wrappedRoute.POST("/server", WrappedServerAPIPOST)
+		wrappedRoute.POST("/player/characters", WrappedPlayerCharactersAPIPOST)
+		wrappedRoute.POST("/search_character", WrappedSearchCharacterAPIPOST)
+		wrappedRoute.POST("/omnibox", WrappedOmniboxAPIPOST)
+		wrappedRoute.POST("/player", WrappedPlayerAPIPOST)
 	}
 
 	// Group using gin.BasicAuth() middleware

@@ -8,7 +8,8 @@
             <p class="case-description">Статистика онлайна, раунды и личные дела игроков Space Station 13.</p>
         </div>
         <div class="case-links">
-            <a class="btn btn-primary" href="/rounds">Журнал раундов <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+            <a class="btn btn-primary" href="/wrapped"><i class="fa-solid fa-folder-open" aria-hidden="true"></i> Итоги года <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+            <a class="btn btn-outline-primary" href="/rounds">Журнал раундов</a>
             <a class="case-search" href="/finder">Найти игрока <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a>
         </div>
         <figure class="evidence-photo">
@@ -86,6 +87,8 @@
                     <label class="btn btn-outline-primary" for="monthConcurrent">Игроки онлайн</label>
                 </div>
             </div>
+            <p id="online-stat-month-status" class="alert alert-warning mt-3 mb-0 d-none" role="status"></p>
+            <button id="online-stat-month-archive" class="btn btn-outline-primary btn-sm mt-2 d-none" type="button" aria-controls="online-stat-month" aria-expanded="false">Показать последний доступный период</button>
             <div class="chart-plot">
                 <canvas id="online-stat-month" role="img" aria-labelledby="month-title"></canvas>
             </div>
@@ -138,5 +141,5 @@
 <div id="chronicle-tooltip" class="chronicle-tooltip d-none"></div>
 <script src="/web/static/scripts/hammer.min.js"></script>
 <script src="/web/static/scripts/chartjs-plugin-zoom.min.js"></script>
-<script src="/web/static/scripts/main.js?v=20261207" defer></script>
+<script src="/web/static/scripts/main.js?v=20261209.3" defer></script>
 {{ template "footer.html" . }}
