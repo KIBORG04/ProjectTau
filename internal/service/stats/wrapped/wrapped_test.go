@@ -188,6 +188,48 @@ func TestWrappedHelpers(t *testing.T) {
 	if r, tot, top, beat := dist.EvalInt(10); r != 5 || tot != 5 || top != 100 || beat != 0 {
 		t.Fatalf("EvalInt(10) = (%d,%d,%d,%d), want (5,5,100,0)", r, tot, top, beat)
 	}
+	if !dist.IsSoleLeaderInt(100) {
+		t.Fatalf("expected IsSoleLeaderInt(100)=true")
+	}
+	if dist.IsSoleLeaderInt(120) || dist.IsSoleLeaderInt(50) {
+		t.Fatalf("expected IsSoleLeaderInt(120/50)=false")
+	}
+	tiedDist := &wrapped.RankedDist{
+		ValuesDesc: []int{100, 100, 50},
+		LeaderName: "A",
+		LeaderVal:  100,
+	}
+	if tiedDist.IsSoleLeaderInt(100) {
+		t.Fatalf("expected IsSoleLeaderInt=false for tied #1")
+	}
+
+	fdist := &wrapped.RankedFloatDist{
+		ValuesDesc:  []float64{100.0, 100.0, 100.0, 80.0},
+		TieValsDesc: []int{20, 10, 10, 15},
+		LeaderName:  "Ace",
+		LeaderVal:   100.0,
+	}
+	if r, tot, _, beat := fdist.EvalFloatWithTie(100.0, 20); r != 1 || tot != 4 || beat != 100 {
+		t.Fatalf("EvalFloatWithTie(100, 20) = (%d,%d,_,%d), want (1,4,_,100)", r, tot, beat)
+	}
+	if r, tot, _, _ := fdist.EvalFloatWithTie(100.0, 10); r != 2 || tot != 4 {
+		t.Fatalf("EvalFloatWithTie(100, 10) = (%d,%d), want (2,4)", r, tot)
+	}
+	if !fdist.IsSoleLeaderFloat(100.0, 20) {
+		t.Fatalf("expected IsSoleLeaderFloat(100, 20)=true")
+	}
+	if fdist.IsSoleLeaderFloat(100.0, 10) || fdist.IsSoleLeaderFloat(100.0, 25) {
+		t.Fatalf("expected IsSoleLeaderFloat(100, 10/25)=false")
+	}
+	tiedFloatDist := &wrapped.RankedFloatDist{
+		ValuesDesc:  []float64{100.0, 100.0, 80.0},
+		TieValsDesc: []int{10, 10, 15},
+		LeaderName:  "A",
+		LeaderVal:   100.0,
+	}
+	if tiedFloatDist.IsSoleLeaderFloat(100.0, 10) {
+		t.Fatalf("expected IsSoleLeaderFloat=false for tied #1")
+	}
 
 	// Spatial hotspot NMS clustering test
 	pts := []wrapped.HeatPoint{
@@ -858,6 +900,89 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	}
 	if ch, found := hasChar(s2023.Characters, "Lim Al-Kuds"); !found || !ch.SelectedByDefault {
 		t.Errorf("expected steklianniiork to own & select Lim Al-Kuds in 2023, got found=%v ch=%+v", found, ch)
+	}
+
+	// Regression checks for unique top-1 archetypes & player-level crew distributions (2026)
+	alphaPlr, err := wrapped.GetPlayerWrapped(2026, "alphastrike9", nil)
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(2026, alphastrike9) failed: %v", err)
+	}
+	pendPlr, err := wrapped.GetPlayerWrapped(2026, "pendalf1", nil)
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(2026, pendalf1) failed: %v", err)
+	}
+	simbPlr, err := wrapped.GetPlayerWrapped(2026, "simbaka", nil)
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(2026, simbaka) failed: %v", err)
+	}
+	if alphaPlr.Crew.TotalShifts <= pendPlr.Crew.TotalShifts {
+		t.Errorf("expected alphastrike9 shifts (%d) > pendalf1 shifts (%d)", alphaPlr.Crew.TotalShifts, pendPlr.Crew.TotalShifts)
+	}
+	findRanking := func(rankings []wrapped.PlayerRankingItem, title string) *wrapped.PlayerRankingItem {
+		for i := range rankings {
+			if rankings[i].Title == title {
+				return &rankings[i]
+			}
+		}
+		return nil
+	}
+	alphaWork := findRanking(alphaPlr.Rankings, "Работяга года (смены)")
+	if alphaWork == nil || alphaWork.Rank != 1 || !strings.Contains(alphaWork.LeaderLabel, "alphastrike9") {
+		t.Errorf("expected alphastrike9 Rank #1 on Работяга года (смены) with alphastrike9 as leader, got %+v", alphaWork)
+	}
+	if alphaPlr.Archetype.Title != "Главный Трудоголик Сектора (#1)" {
+		t.Errorf("expected alphastrike9 to hold Главный Трудоголик Сектора (#1), got %+v", alphaPlr.Archetype)
+	}
+	for _, other := range []struct {
+		name string
+		plr  *wrapped.PlayerWrappedResponse
+	}{
+		{"pendalf1", pendPlr},
+		{"simbaka", simbPlr},
+	} {
+		work := findRanking(other.plr.Rankings, "Работяга года (смены)")
+		if work == nil || work.Rank <= 1 {
+			t.Errorf("expected %s Rank > 1 on Работяга года (смены), got %+v", other.name, work)
+		} else if !strings.Contains(work.LeaderLabel, "alphastrike9") || strings.Contains(work.LeaderLabel, "Wally Tudor") {
+			t.Errorf("expected %s LeaderLabel to show alphastrike9 (not Wally Tudor), got %q", other.name, work.LeaderLabel)
+		}
+		if other.plr.Archetype.Title == "Главный Трудоголик Сектора (#1)" {
+			t.Errorf("%s should NOT hold Главный Трудоголик Сектора (#1), got %+v", other.name, other.plr.Archetype)
+		}
+	}
+
+	// Custom multi-character selection without ckey must not claim #1 crown archetype
+	customPlr, err := wrapped.GetPlayerWrapped(2026, "", []string{"Wally Tudor", "Carl Reid"})
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(2026, custom multi-char) failed: %v", err)
+	}
+	if customPlr.Archetype.Title == "Главный Трудоголик Сектора (#1)" {
+		t.Errorf("custom multi-char selection should NOT receive Главный Трудоголик Сектора (#1), got %+v", customPlr.Archetype)
+	}
+
+	// Antag winrate leader & non-duplicate #1 archetype
+	if len(srv.HallOfFame.BestWinrateCkey) >= 2 {
+		wr1Name := srv.HallOfFame.BestWinrateCkey[0].Name
+		wr2Name := srv.HallOfFame.BestWinrateCkey[1].Name
+		wr1Plr, err := wrapped.GetPlayerWrapped(2026, wr1Name, nil)
+		if err != nil {
+			t.Fatalf("GetPlayerWrapped(2026, %s) failed: %v", wr1Name, err)
+		}
+		wr2Plr, err := wrapped.GetPlayerWrapped(2026, wr2Name, nil)
+		if err != nil {
+			t.Fatalf("GetPlayerWrapped(2026, %s) failed: %v", wr2Name, err)
+		}
+		wr1 := findRanking(wr1Plr.Rankings, "Винрейт антагониста")
+		wr2 := findRanking(wr2Plr.Rankings, "Винрейт антагониста")
+		if wr1 == nil || wr1.Rank != 1 {
+			t.Errorf("expected BestWinrateCkey[0] %q Rank #1 on Винрейт антагониста, got %+v", wr1Name, wr1)
+		}
+		if wr2 == nil || wr2.Rank <= 1 {
+			t.Errorf("expected BestWinrateCkey[1] %q Rank > 1 on Винрейт антагониста, got %+v", wr2Name, wr2)
+		}
+		if wr2Plr.Archetype.Title == "Непобедимый Агент Синдиката (#1 по винрейту)" {
+			t.Errorf("BestWinrateCkey[1] %q should NOT hold #1 winrate archetype, got %+v", wr2Name, wr2Plr.Archetype)
+		}
 	}
 }
 

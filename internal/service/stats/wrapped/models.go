@@ -594,10 +594,11 @@ type PlayerRankingItem struct {
 	TopPct      int     `json:"top_pct"`      // 1..100 ("Топ-X%")
 	BeatPct     int     `json:"beat_pct"`     // 0..100 ("Обошёл X% игроков")
 	LeaderLabel string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Лидер: 50 (Vladimir Lazarev)"
-	Score       float64 `json:"-"`            // internal sorting priority
-	ShortTitle  string  `json:"-"`            // concise label for badges & archetypes
-	RawValue    int     `json:"-"`            // numeric value for threshold checks
-	SubKey      string  `json:"-"`            // raw job/role key if applicable
+	Score        float64 `json:"-"`            // internal sorting priority
+	ShortTitle   string  `json:"-"`            // concise label for badges & archetypes
+	RawValue     int     `json:"-"`            // numeric value for threshold checks
+	SubKey       string  `json:"-"`            // raw job/role key if applicable
+	IsSoleLeader bool    `json:"-"`            // true iff uniquely #1 in the underlying distribution
 }
 
 // PeerBenchmark compares the player's metric against the station average and #1 record.

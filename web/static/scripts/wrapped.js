@@ -3099,10 +3099,14 @@
         }
         $("#plr-rankings-section").removeClass("d-none");
         const charCount = (d.characters || []).length;
+        const isSingleCharOnly = !d.ckey && charCount === 1;
+        const peerWord = isSingleCharOnly ? "персонажей" : "игроков";
         $("#plr-rankings-scope-note").text(
-            charCount > 1
-                ? `Суммарно по ${charCount} выбранным персонажам vs игроки года`
-                : "Сравнение со всеми активными игроками года"
+            isSingleCharOnly
+                ? "Сравнение со всеми активными персонажами года"
+                : (charCount > 1
+                    ? `Суммарно по ${charCount} выбранным персонажам vs игроки года`
+                    : "Сравнение со всеми активными игроками года")
         );
 
         if (rankings.length > 0) {
@@ -3123,7 +3127,7 @@
                             <div class="progress-bar ${barColor}" style="width:${fillPct}%"></div>
                         </div>
                         <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;">
-                            <span>Обошёл ${r.beat_pct}% игроков</span>
+                            <span>Обошёл ${r.beat_pct}% ${peerWord}</span>
                         </div>
                         <div class="text-muted text-truncate" style="font-size:0.72rem;" title="${esc(r.leader_label)}">${esc(r.leader_label)}</div>
                     </div>

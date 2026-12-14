@@ -723,6 +723,7 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		}
 	}
 
+	isCustomCharSelection := false
 	if strings.TrimSpace(rawCkey) != "" {
 		disc, err := DiscoverPlayerCharacters(year, rawCkey)
 		if err != nil {
@@ -734,8 +735,21 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		}
 		resp.MMR = disc.MMR
 
+		defaultCharSet := make(map[string]struct{}, len(disc.Characters))
+		for _, ch := range disc.Characters {
+			if ch.SelectedByDefault {
+				defaultCharSet[CanonicalKey(ch.Name)] = struct{}{}
+			}
+		}
+
 		if len(cleanExplicit) > 0 {
 			resp.Characters = cleanExplicit
+			for _, ch := range cleanExplicit {
+				if _, ok := defaultCharSet[CanonicalKey(ch)]; !ok {
+					isCustomCharSelection = true
+					break
+				}
+			}
 		} else {
 			for _, ch := range disc.Characters {
 				if ch.SelectedByDefault {
@@ -756,6 +770,9 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		}
 	} else {
 		resp.Characters = cleanExplicit
+		if len(resp.Characters) > 1 {
+			isCustomCharSelection = true
+		}
 	}
 
 	nameVariants := BuildNameVariants(resp.Characters)
@@ -786,7 +803,7 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		})
 	}
 
-	fillPlayerRankingsAndBenchmarks(year, resp)
+	fillPlayerRankingsAndBenchmarks(year, resp, isCustomCharSelection)
 	resp.Archetype = computeArchetype(resp)
 
 	playerCacheMu.Lock()
@@ -2070,30 +2087,43 @@ func prestigeScore(rank, total, topPct int) float64 {
 	return score
 }
 
-func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
+func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool) {
 	dists := GetYearDistributions(year)
 	if dists == nil {
 		return
 	}
 
+	isSingleCharMode := resp.Ckey == "" && len(resp.Characters) == 1
+	crewDists := dists.PlayerCrew
+	if isSingleCharMode {
+		crewDists = dists.CharCrew
+	}
+	allowCrewCrown := !isCustomCharSelection
+	minWrGames := dists.AntagWinrateMinGames
+	if minWrGames <= 0 {
+		minWrGames = 5
+	}
+
 	// 1. Annotate inline ranks on TopJobs, Departments, and Antag TopRoles
-	for i := range resp.Crew.TopJobs {
-		if d := dists.JobShifts[resp.Crew.TopJobs[i].Name]; d != nil {
-			rank, total, topPct, _ := d.EvalInt(resp.Crew.TopJobs[i].Count)
-			if rank > 0 {
-				resp.Crew.TopJobs[i].Rank = rank
-				resp.Crew.TopJobs[i].TopPct = topPct
-				resp.Crew.TopJobs[i].Peers = total
+	if crewDists != nil {
+		for i := range resp.Crew.TopJobs {
+			if d := crewDists.JobShifts[resp.Crew.TopJobs[i].Name]; d != nil {
+				rank, total, topPct, _ := d.EvalInt(resp.Crew.TopJobs[i].Count)
+				if rank > 0 {
+					resp.Crew.TopJobs[i].Rank = rank
+					resp.Crew.TopJobs[i].TopPct = topPct
+					resp.Crew.TopJobs[i].Peers = total
+				}
 			}
 		}
-	}
-	for i := range resp.Crew.Departments {
-		if d := dists.DeptShifts[resp.Crew.Departments[i].Name]; d != nil {
-			rank, total, topPct, _ := d.EvalInt(resp.Crew.Departments[i].Count)
-			if rank > 0 {
-				resp.Crew.Departments[i].Rank = rank
-				resp.Crew.Departments[i].TopPct = topPct
-				resp.Crew.Departments[i].Peers = total
+		for i := range resp.Crew.Departments {
+			if d := crewDists.DeptShifts[resp.Crew.Departments[i].Name]; d != nil {
+				rank, total, topPct, _ := d.EvalInt(resp.Crew.Departments[i].Count)
+				if rank > 0 {
+					resp.Crew.Departments[i].Rank = rank
+					resp.Crew.Departments[i].TopPct = topPct
+					resp.Crew.Departments[i].Peers = total
+				}
 			}
 		}
 	}
@@ -2110,7 +2140,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 
 	// 2. Build comparative ranking items across jobs, departments, crew, combat, social, and antag
 	items := make([]PlayerRankingItem, 0, 20)
-	addIntRank := func(cat, title, shortTitle, icon, theme, valLabel string, val, minVal int, d *RankedDist, subKey string) *PlayerRankingItem {
+	addIntRank := func(cat, title, shortTitle, icon, theme, valLabel string, val, minVal int, d *RankedDist, subKey string, allowCrown bool) *PlayerRankingItem {
 		if d == nil || val < minVal {
 			return nil
 		}
@@ -2122,27 +2152,28 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			return nil
 		}
 		return &PlayerRankingItem{
-			Category:    cat,
-			Title:       title,
-			ShortTitle:  shortTitle,
-			Icon:        icon,
-			Theme:       theme,
-			ValueLabel:  valLabel,
-			Rank:        rank,
-			TotalPeers:  total,
-			TopPct:      topPct,
-			BeatPct:     beatPct,
-			LeaderLabel: fmt.Sprintf("Среднее: %.1f · Лидер: %d (%s)", d.Mean, d.LeaderVal, TruncateRunes(d.LeaderName, 18)),
-			Score:       prestigeScore(rank, total, topPct),
-			RawValue:    val,
-			SubKey:      subKey,
+			Category:     cat,
+			Title:        title,
+			ShortTitle:   shortTitle,
+			Icon:         icon,
+			Theme:        theme,
+			ValueLabel:   valLabel,
+			Rank:         rank,
+			TotalPeers:   total,
+			TopPct:       topPct,
+			BeatPct:      beatPct,
+			LeaderLabel:  fmt.Sprintf("Среднее: %.1f · Лидер: %d (%s)", d.Mean, d.LeaderVal, TruncateRunes(d.LeaderName, 18)),
+			Score:        prestigeScore(rank, total, topPct),
+			RawValue:     val,
+			SubKey:       subKey,
+			IsSoleLeader: allowCrown && d.IsSoleLeaderInt(val),
 		}
 	}
-	addFloatRank := func(cat, title, shortTitle, icon, theme, valLabel string, val float64, d *RankedFloatDist, fmtLeader func(float64) string) *PlayerRankingItem {
+	addFloatRank := func(cat, title, shortTitle, icon, theme, valLabel string, val float64, tieVal int, d *RankedFloatDist, allowCrown bool, fmtLeader func(float64) string) *PlayerRankingItem {
 		if d == nil || val <= 0 {
 			return nil
 		}
-		rank, total, topPct, beatPct := d.EvalFloat(val)
+		rank, total, topPct, beatPct := d.EvalFloatWithTie(val, tieVal)
 		if rank == 0 || total < 2 {
 			return nil
 		}
@@ -2150,100 +2181,103 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			return nil
 		}
 		return &PlayerRankingItem{
-			Category:    cat,
-			Title:       title,
-			ShortTitle:  shortTitle,
-			Icon:        icon,
-			Theme:       theme,
-			ValueLabel:  valLabel,
-			Rank:        rank,
-			TotalPeers:  total,
-			TopPct:      topPct,
-			BeatPct:     beatPct,
-			LeaderLabel: fmt.Sprintf("Среднее: %s · Лидер: %s (%s)", fmtLeader(d.Mean), fmtLeader(d.LeaderVal), TruncateRunes(d.LeaderName, 18)),
-			Score:       prestigeScore(rank, total, topPct),
-			RawValue:    int(math.Round(val)),
+			Category:     cat,
+			Title:        title,
+			ShortTitle:   shortTitle,
+			Icon:         icon,
+			Theme:        theme,
+			ValueLabel:   valLabel,
+			Rank:         rank,
+			TotalPeers:   total,
+			TopPct:       topPct,
+			BeatPct:      beatPct,
+			LeaderLabel:  fmt.Sprintf("Среднее: %s · Лидер: %s (%s)", fmtLeader(d.Mean), fmtLeader(d.LeaderVal), TruncateRunes(d.LeaderName, 18)),
+			Score:        prestigeScore(rank, total, topPct),
+			RawValue:     int(math.Round(val)),
+			IsSoleLeader: allowCrown && d.IsSoleLeaderFloat(val, tieVal),
 		}
 	}
 
-	// Top 3 Job Mastery cards (evaluated across all jobs played by this player)
-	jobCards := make([]PlayerRankingItem, 0)
-	for _, jr := range resp.Crew.AllJobs {
-		d := dists.JobShifts[jr.Name]
-		if d == nil {
-			continue
-		}
-		minReq := 3
-		if len(d.ValuesDesc) < 25 {
-			minReq = 2
-		}
-		ruTitle, icon, theme := TranslateJobMeta(jr.Name)
-		valLbl := PluralRu(jr.Count, "смена", "смены", "смен")
-		if item := addIntRank("job", fmt.Sprintf("Должность: %s", ruTitle), ruTitle, icon, theme, valLbl, jr.Count, minReq, d, jr.Name); item != nil {
-			jobCards = append(jobCards, *item)
-		}
-	}
-	sort.Slice(jobCards, func(i, j int) bool { return jobCards[i].Score > jobCards[j].Score })
-	if len(jobCards) > 3 {
-		jobCards = jobCards[:3]
-	}
-	items = append(items, jobCards...)
-
-	// Best 1 Department card
-	var bestDept *PlayerRankingItem
-	for _, dp := range resp.Crew.Departments {
-		if dp.Count < 4 {
-			continue
-		}
-		icon, theme := TranslateDepartmentMeta(dp.Name)
-		valLbl := PluralRu(dp.Count, "смена", "смены", "смен")
-		if item := addIntRank("dept", fmt.Sprintf("Отдел: %s", dp.Name), dp.Name, icon, theme, valLbl, dp.Count, 4, dists.DeptShifts[dp.Name], dp.Name); item != nil {
-			if bestDept == nil || item.Score > bestDept.Score {
-				bestDept = item
+	if crewDists != nil {
+		// Top 3 Job Mastery cards (evaluated across all jobs played by this player)
+		jobCards := make([]PlayerRankingItem, 0)
+		for _, jr := range resp.Crew.AllJobs {
+			d := crewDists.JobShifts[jr.Name]
+			if d == nil {
+				continue
+			}
+			minReq := 3
+			if len(d.ValuesDesc) < 25 {
+				minReq = 2
+			}
+			ruTitle, icon, theme := TranslateJobMeta(jr.Name)
+			valLbl := PluralRu(jr.Count, "смена", "смены", "смен")
+			if item := addIntRank("job", fmt.Sprintf("Должность: %s", ruTitle), ruTitle, icon, theme, valLbl, jr.Count, minReq, d, jr.Name, allowCrewCrown); item != nil {
+				jobCards = append(jobCards, *item)
 			}
 		}
-	}
-	if bestDept != nil {
-		items = append(items, *bestDept)
-	}
+		sort.Slice(jobCards, func(i, j int) bool { return jobCards[i].Score > jobCards[j].Score })
+		if len(jobCards) > 3 {
+			jobCards = jobCards[:3]
+		}
+		items = append(items, jobCards...)
 
-	// Crew Activity & Stamina
-	if item := addIntRank("crew", "Работяга года (смены)", "по сменам", "fa-clock-rotate-left", "nt", PluralRu(resp.Crew.TotalShifts, "смена", "смены", "смен"), resp.Crew.TotalShifts, 3, dists.CrewShifts, ""); item != nil {
-		items = append(items, *item)
-	}
-	if item := addIntRank("crew", "Посещаемость (дни)", "по дням", "fa-calendar-check", "nt", PluralRu(resp.Crew.ActiveDays, "день", "дня", "дней"), resp.Crew.ActiveDays, 3, dists.ActiveDays, ""); item != nil {
-		items = append(items, *item)
-	}
-	if item := addIntRank("crew", "Универсал профессий", "по профессиям", "fa-compass", "gold", PluralRu(resp.Crew.UniqueJobsCount, "профа", "профы", "проф"), resp.Crew.UniqueJobsCount, 5, dists.UniqueJobs, ""); item != nil {
-		items = append(items, *item)
-	}
-	if resp.Crew.TotalShifts >= 10 {
-		stayedPct := roundPct(resp.Crew.LeaveProfile.StayedUntilEnd, resp.Crew.TotalShifts)
-		if item := addFloatRank("crew", "До конца смены (без ливов)", "без ливов", "fa-door-open", "nt", fmt.Sprintf("%.1f%%", stayedPct), stayedPct, dists.StayedUntilEndRate, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
-			items = append(items, *item)
+		// Best 1 Department card
+		var bestDept *PlayerRankingItem
+		for _, dp := range resp.Crew.Departments {
+			if dp.Count < 4 {
+				continue
+			}
+			icon, theme := TranslateDepartmentMeta(dp.Name)
+			valLbl := PluralRu(dp.Count, "смена", "смены", "смен")
+			if item := addIntRank("dept", fmt.Sprintf("Отдел: %s", dp.Name), dp.Name, icon, theme, valLbl, dp.Count, 4, crewDists.DeptShifts[dp.Name], dp.Name, allowCrewCrown); item != nil {
+				if bestDept == nil || item.Score > bestDept.Score {
+					bestDept = item
+				}
+			}
 		}
-	}
-	cryoTotal := resp.Crew.LeaveProfile.Cryopod + resp.Crew.LeaveProfile.GhostedInCryo
-	if item := addIntRank("crew", "Мастер криосна", "в криоподе", "fa-snowflake", "nt", fmt.Sprintf("%d раз", cryoTotal), cryoTotal, 5, dists.CryoCount, ""); item != nil {
-		items = append(items, *item)
-	}
+		if bestDept != nil {
+			items = append(items, *bestDept)
+		}
 
-	// Combat, Survival & Medbay
-	if item := addIntRank("combat", "Боевой счёт (фраги)", "по фрагам", "fa-crosshairs", "syndicate", PluralRu(resp.Deaths.KillsTotal, "фраг", "фрага", "фрагов"), resp.Deaths.KillsTotal, 3, dists.Kills, ""); item != nil {
-		items = append(items, *item)
-	}
-	if resp.Crew.TotalShifts > 10 {
-		if item := addFloatRank("combat", "Индекс выживаемости", "живучесть", "fa-heart-pulse", "medbay", fmt.Sprintf("%.1f%%", resp.Crew.SurvivalRate), resp.Crew.SurvivalRate, dists.SurvivalRate, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
+		// Crew Activity & Stamina
+		if item := addIntRank("crew", "Работяга года (смены)", "по сменам", "fa-clock-rotate-left", "nt", PluralRu(resp.Crew.TotalShifts, "смена", "смены", "смен"), resp.Crew.TotalShifts, 3, crewDists.CrewShifts, "", allowCrewCrown); item != nil {
 			items = append(items, *item)
 		}
-	}
-	if resp.Deaths.TotalDeaths >= 8 {
-		if item := addIntRank("combat", "Постоянный клиент Морга", "по смертям", "fa-skull", "medbay", PluralRu(resp.Deaths.TotalDeaths, "смерть", "смерти", "смертей"), resp.Deaths.TotalDeaths, 8, dists.Deaths, ""); item != nil && item.TopPct <= 25 {
+		if item := addIntRank("crew", "Посещаемость (дни)", "по дням", "fa-calendar-check", "nt", PluralRu(resp.Crew.ActiveDays, "день", "дня", "дней"), resp.Crew.ActiveDays, 3, crewDists.ActiveDays, "", allowCrewCrown); item != nil {
 			items = append(items, *item)
 		}
-	}
-	if item := addIntRank("combat", "Контракты на твою голову", "цель Синдиката", "fa-bullseye", "gold", fmt.Sprintf("%d раз", resp.Targeted.TimesTargeted), resp.Targeted.TimesTargeted, 3, dists.TargetedCount, ""); item != nil {
-		items = append(items, *item)
+		if item := addIntRank("crew", "Универсал профессий", "по профессиям", "fa-compass", "gold", PluralRu(resp.Crew.UniqueJobsCount, "профа", "профы", "проф"), resp.Crew.UniqueJobsCount, 5, crewDists.UniqueJobs, "", allowCrewCrown); item != nil {
+			items = append(items, *item)
+		}
+		if resp.Crew.TotalShifts >= 10 {
+			stayedPct := roundPct(resp.Crew.LeaveProfile.StayedUntilEnd, resp.Crew.TotalShifts)
+			if item := addFloatRank("crew", "До конца смены (без ливов)", "без ливов", "fa-door-open", "nt", fmt.Sprintf("%.1f%%", stayedPct), stayedPct, resp.Crew.TotalShifts, crewDists.StayedUntilEndRate, allowCrewCrown, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
+				items = append(items, *item)
+			}
+		}
+		cryoTotal := resp.Crew.LeaveProfile.Cryopod + resp.Crew.LeaveProfile.GhostedInCryo
+		if item := addIntRank("crew", "Мастер криосна", "в криоподе", "fa-snowflake", "nt", fmt.Sprintf("%d раз", cryoTotal), cryoTotal, 5, crewDists.CryoCount, "", allowCrewCrown); item != nil {
+			items = append(items, *item)
+		}
+
+		// Combat, Survival & Medbay
+		if item := addIntRank("combat", "Боевой счёт (фраги)", "по фрагам", "fa-crosshairs", "syndicate", PluralRu(resp.Deaths.KillsTotal, "фраг", "фрага", "фрагов"), resp.Deaths.KillsTotal, 3, crewDists.Kills, "", allowCrewCrown); item != nil {
+			items = append(items, *item)
+		}
+		if resp.Crew.TotalShifts > 10 {
+			if item := addFloatRank("combat", "Индекс выживаемости", "живучесть", "fa-heart-pulse", "medbay", fmt.Sprintf("%.1f%%", resp.Crew.SurvivalRate), resp.Crew.SurvivalRate, resp.Crew.TotalShifts, crewDists.SurvivalRate, allowCrewCrown, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
+				items = append(items, *item)
+			}
+		}
+		if resp.Deaths.TotalDeaths >= 8 {
+			if item := addIntRank("combat", "Постоянный клиент Морга", "по смертям", "fa-skull", "medbay", PluralRu(resp.Deaths.TotalDeaths, "смерть", "смерти", "смертей"), resp.Deaths.TotalDeaths, 8, crewDists.Deaths, "", allowCrewCrown); item != nil && item.TopPct <= 25 {
+				items = append(items, *item)
+			}
+		}
+		if item := addIntRank("combat", "Контракты на твою голову", "цель Синдиката", "fa-bullseye", "gold", fmt.Sprintf("%d раз", resp.Targeted.TimesTargeted), resp.Targeted.TimesTargeted, 3, crewDists.TargetedCount, "", allowCrewCrown); item != nil {
+			items = append(items, *item)
+		}
 	}
 	if resp.HasArenaData && resp.Arena.Kills > 0 && dists.ArenaKills != nil {
 		rank, total, topPct, _ := dists.ArenaKills.EvalInt(resp.Arena.Kills)
@@ -2252,39 +2286,41 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			resp.Arena.KillsTopPct = topPct
 			resp.Arena.KillsPeers = total
 		}
-		if item := addIntRank("combat", "Гладиатор Арены (EORG)", "Арена EORG", "fa-burst", "syndicate", PluralRu(resp.Arena.Kills, "фраг", "фрага", "фрагов"), resp.Arena.Kills, 3, dists.ArenaKills, "ArenaKills"); item != nil {
+		if item := addIntRank("combat", "Гладиатор Арены (EORG)", "Арена EORG", "fa-burst", "syndicate", PluralRu(resp.Arena.Kills, "фраг", "фрага", "фрагов"), resp.Arena.Kills, 3, dists.ArenaKills, "ArenaKills", true); item != nil {
 			items = append(items, *item)
 		}
 	}
 
 	// Social, Wealth & Awards
-	commsTotal := resp.Crew.AnnouncesCount + resp.Crew.FaxesCount
-	if item := addIntRank("social", "Голос интеркома и факсов", "по анонсам", "fa-bullhorn", "gold", fmt.Sprintf("%d сообщ.", commsTotal), commsTotal, 3, dists.CommsTotal, ""); item != nil {
-		items = append(items, *item)
-	}
-	if item := addIntRank("social", "Корреспондент Центкома", "по факсам", "fa-fax", "nt", PluralRu(resp.Crew.FaxesCount, "факс", "факса", "факсов"), resp.Crew.FaxesCount, 2, dists.FaxesSent, ""); item != nil {
-		items = append(items, *item)
-	}
-	if resp.Crew.BestCash > 0 {
-		if item := addFloatRank("social", "Богатейший чек смены", "богатство", "fa-sack-dollar", "gold", fmt.Sprintf("%.0f$", resp.Crew.BestCash), resp.Crew.BestCash, dists.BestCash, func(v float64) string { return fmt.Sprintf("%.0f$", v) }); item != nil {
+	if crewDists != nil {
+		commsTotal := resp.Crew.AnnouncesCount + resp.Crew.FaxesCount
+		if item := addIntRank("social", "Голос интеркома и факсов", "по анонсам", "fa-bullhorn", "gold", fmt.Sprintf("%d сообщ.", commsTotal), commsTotal, 3, crewDists.CommsTotal, "", allowCrewCrown); item != nil {
+			items = append(items, *item)
+		}
+		if item := addIntRank("social", "Корреспондент Центкома", "по факсам", "fa-fax", "nt", PluralRu(resp.Crew.FaxesCount, "факс", "факса", "факсов"), resp.Crew.FaxesCount, 2, crewDists.FaxesSent, "", allowCrewCrown); item != nil {
 			items = append(items, *item)
 		}
 	}
-	if item := addIntRank("social", "Губка для урона (рекорд)", "по урону", "fa-burst", "medbay", fmt.Sprintf("%d урона", resp.Crew.WorstDamage), resp.Crew.WorstDamage, 100, dists.WorstDamage, ""); item != nil {
+	if resp.Crew.BestCash > 0 {
+		if item := addFloatRank("social", "Богатейший чек смены", "богатство", "fa-sack-dollar", "gold", fmt.Sprintf("%.0f$", resp.Crew.BestCash), resp.Crew.BestCash, 0, dists.BestCash, true, func(v float64) string { return fmt.Sprintf("%.0f$", v) }); item != nil {
+			items = append(items, *item)
+		}
+	}
+	if item := addIntRank("social", "Губка для урона (рекорд)", "по урону", "fa-burst", "medbay", fmt.Sprintf("%d урона", resp.Crew.WorstDamage), resp.Crew.WorstDamage, 100, dists.WorstDamage, "", true); item != nil {
 		items = append(items, *item)
 	}
 	awardsTotal := len(resp.Targeted.Medals) + len(resp.Targeted.Achievements)
-	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, dists.AwardsTotal, ""); item != nil {
+	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, dists.AwardsTotal, "", true); item != nil {
 		items = append(items, *item)
 	}
 
 	// Antagonist Mastery
 	if resp.HasAntagData {
-		if item := addIntRank("antag", "Активность на рольках", "на рольках", "fa-user-secret", "syndicate", PluralRu(resp.Antag.AntagRounds, "раунд", "раунда", "раундов"), resp.Antag.AntagRounds, 3, dists.AntagRounds, ""); item != nil {
+		if item := addIntRank("antag", "Активность на рольках", "на рольках", "fa-user-secret", "syndicate", PluralRu(resp.Antag.AntagRounds, "раунд", "раунда", "раундов"), resp.Antag.AntagRounds, 3, dists.AntagRounds, "", true); item != nil {
 			items = append(items, *item)
 		}
-		if resp.Antag.ScoredRounds >= 5 {
-			if item := addFloatRank("antag", "Винрейт антагониста", "WR антага", "fa-trophy", "syndicate", fmt.Sprintf("%.1f%%", resp.Antag.Winrate), resp.Antag.Winrate, dists.AntagWinrate, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
+		if resp.Antag.ScoredRounds >= minWrGames {
+			if item := addFloatRank("antag", "Винрейт антагониста", "WR антага", "fa-trophy", "syndicate", fmt.Sprintf("%.1f%%", resp.Antag.Winrate), resp.Antag.Winrate, resp.Antag.ScoredRounds, dists.AntagWinrate, true, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
 				items = append(items, *item)
 			}
 		}
@@ -2295,7 +2331,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 			}
 			ruRole, icon := TranslateAntagRoleMeta(ar.Name)
 			valLbl := PluralRu(ar.Count, "игра", "игры", "игр")
-			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", valLbl, ar.Count, 2, dists.AntagRoleCounts[ar.Name], ar.Name); item != nil {
+			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", valLbl, ar.Count, 2, dists.AntagRoleCounts[ar.Name], ar.Name, true); item != nil {
 				antagRoleCards = append(antagRoleCards, *item)
 			}
 		}
@@ -2305,22 +2341,22 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 		}
 		items = append(items, antagRoleCards...)
 
-		if item := addIntRank("antag", "Закупы в Аплинке (TC)", "потрачено TC", "fa-gem", "syndicate", fmt.Sprintf("%d TC", resp.Antag.TotalTCSpent), resp.Antag.TotalTCSpent, 20, dists.TCSpent, ""); item != nil {
+		if item := addIntRank("antag", "Закупы в Аплинке (TC)", "потрачено TC", "fa-gem", "syndicate", fmt.Sprintf("%d TC", resp.Antag.TotalTCSpent), resp.Antag.TotalTCSpent, 20, dists.TCSpent, "", true); item != nil {
 			items = append(items, *item)
 		}
-		if item := addIntRank("antag", "Выполнено целей Синдиката", "целей выполнено", "fa-check-double", "syndicate", PluralRu(resp.Antag.CompletedObjs, "цель", "цели", "целей"), resp.Antag.CompletedObjs, 3, dists.ObjectivesDone, ""); item != nil {
+		if item := addIntRank("antag", "Выполнено целей Синдиката", "целей выполнено", "fa-check-double", "syndicate", PluralRu(resp.Antag.CompletedObjs, "цель", "цели", "целей"), resp.Antag.CompletedObjs, 3, dists.ObjectivesDone, "", true); item != nil {
 			items = append(items, *item)
 		}
-		if item := addIntRank("antag", "Жертв за Генокрада", "поглощений", "fa-dna", "syndicate", PluralRu(resp.Antag.LingVictims, "жертва", "жертвы", "жертв"), resp.Antag.LingVictims, 3, dists.LingVictims, ""); item != nil {
+		if item := addIntRank("antag", "Жертв за Генокрада", "поглощений", "fa-dna", "syndicate", PluralRu(resp.Antag.LingVictims, "жертва", "жертвы", "жертв"), resp.Antag.LingVictims, 3, dists.LingVictims, "", true); item != nil {
 			items = append(items, *item)
 		}
 		if year == DefaultYear() && resp.MMR > 1000 {
-			if item := addIntRank("antag", "Глобальный рейтинг MMR", "рейтинг MMR", "fa-ranking-star", "syndicate", fmt.Sprintf("%d MMR", resp.MMR), int(resp.MMR), 1001, dists.MMRGlobal, ""); item != nil {
+			if item := addIntRank("antag", "Глобальный рейтинг MMR", "рейтинг MMR", "fa-ranking-star", "syndicate", fmt.Sprintf("%d MMR", resp.MMR), int(resp.MMR), 1001, dists.MMRGlobal, "", true); item != nil {
 				items = append(items, *item)
 			}
 		}
 		if resp.Antag.YearMMRDelta >= 50 {
-			if item := addIntRank("antag", "Прирост MMR за год", "прирост MMR", "fa-arrow-trend-up", "gold", fmt.Sprintf("+%d MMR", resp.Antag.YearMMRDelta), resp.Antag.YearMMRDelta, 50, dists.YearMMRDelta, ""); item != nil {
+			if item := addIntRank("antag", "Прирост MMR за год", "прирост MMR", "fa-arrow-trend-up", "gold", fmt.Sprintf("+%d MMR", resp.Antag.YearMMRDelta), resp.Antag.YearMMRDelta, 50, dists.YearMMRDelta, "", true); item != nil {
 				items = append(items, *item)
 			}
 		}
@@ -2411,30 +2447,30 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse) {
 		})
 	}
 
-	if resp.HasCrewData {
-		addCountBenchmark("Смен за экипаж", resp.Crew.TotalShifts, dists.CrewShifts, "смен")
+	if resp.HasCrewData && crewDists != nil {
+		addCountBenchmark("Смен за экипаж", resp.Crew.TotalShifts, crewDists.CrewShifts, "смен")
 		if resp.Crew.TotalShifts >= 5 {
-			addPctBenchmark("Выживаемость на сменах", resp.Crew.SurvivalRate, dists.SurvivalRate)
+			addPctBenchmark("Выживаемость на сменах", resp.Crew.SurvivalRate, crewDists.SurvivalRate)
 		}
-		addCountBenchmark("Освоено профессий", resp.Crew.UniqueJobsCount, dists.UniqueJobs, "проф.")
+		addCountBenchmark("Освоено профессий", resp.Crew.UniqueJobsCount, crewDists.UniqueJobs, "проф.")
 		if resp.Crew.TotalShifts >= 5 {
 			stayedPct := roundPct(resp.Crew.LeaveProfile.StayedUntilEnd, resp.Crew.TotalShifts)
-			addPctBenchmark("До конца смены (без ливов)", stayedPct, dists.StayedUntilEndRate)
+			addPctBenchmark("До конца смены (без ливов)", stayedPct, crewDists.StayedUntilEndRate)
 		}
 		if resp.Deaths.KillsTotal > 0 {
-			addCountBenchmark("Повержено противников", resp.Deaths.KillsTotal, dists.Kills, "фрагов")
+			addCountBenchmark("Повержено противников", resp.Deaths.KillsTotal, crewDists.Kills, "фрагов")
 		} else {
-			addCountBenchmark("Активных дней в году", resp.Crew.ActiveDays, dists.ActiveDays, "дней")
+			addCountBenchmark("Активных дней в году", resp.Crew.ActiveDays, crewDists.ActiveDays, "дней")
 		}
 	}
 	if resp.HasAntagData {
-		if resp.Antag.ScoredRounds >= 5 {
+		if resp.Antag.ScoredRounds >= minWrGames {
 			addPctBenchmark("Винрейт на рольках", resp.Antag.Winrate, dists.AntagWinrate)
 		} else {
 			addCountBenchmark("Раундов антагонистом", resp.Antag.AntagRounds, dists.AntagRounds, "игр")
 		}
-	} else if resp.Targeted.TimesTargeted > 0 {
-		addCountBenchmark("Контрактов Синдиката на тебя", resp.Targeted.TimesTargeted, dists.TargetedCount, "раз")
+	} else if resp.Targeted.TimesTargeted > 0 && crewDists != nil {
+		addCountBenchmark("Контрактов Синдиката на тебя", resp.Targeted.TimesTargeted, crewDists.TargetedCount, "раз")
 	}
 }
 
@@ -2497,27 +2533,41 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		}
 	}
 
-	// Crown #1 archetypes for absolute server leaders
+	peerNoun := "игроков"
+	if resp.Ckey == "" && len(resp.Characters) == 1 {
+		peerNoun = "персонажей"
+	}
+
+	// Crown #1 archetypes for absolute sole server leaders
 	for _, rnk := range resp.Rankings {
-		if rnk.Rank != 1 {
+		if rnk.Rank != 1 || !rnk.IsSoleLeader {
 			continue
 		}
 		if rnk.Title == "Работяга года (смены)" && rnk.TotalPeers >= 10 && rnk.RawValue >= 20 {
 			return PlayerArchetype{
 				Title:       "Главный Трудоголик Сектора (#1)",
-				Subtitle:    fmt.Sprintf("Абсолютный лидер года: %s среди %d игроков", rnk.ValueLabel, rnk.TotalPeers),
+				Subtitle:    fmt.Sprintf("Абсолютный лидер года: %s среди %d %s", rnk.ValueLabel, rnk.TotalPeers, peerNoun),
 				Description: "Ни один шаттл эвакуации не взлетал без вашего табеля. Станция буквально держится на ваших плечах.",
 				Theme:       "gold",
 				Icon:        "fa-trophy",
 			}
 		}
-		if (rnk.Title == "Активность на рольках" || rnk.Title == "Винрейт антагониста") && rnk.TotalPeers >= 8 && resp.Antag.AntagRounds >= 10 {
+		if rnk.Title == "Активность на рольках" && rnk.TotalPeers >= 8 && resp.Antag.AntagRounds >= 10 {
 			return PlayerArchetype{
 				Title:       "Легенда Синдиката (#1 в году)",
 				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
 				Description: "Ваше досье в Центкоме помечено тремя красными печатями. Главный кошмар Службы Безопасности за весь год.",
 				Theme:       "syndicate",
 				Icon:        "fa-crown",
+			}
+		}
+		if rnk.Title == "Винрейт антагониста" && rnk.TotalPeers >= 8 && resp.Antag.AntagRounds >= 10 {
+			return PlayerArchetype{
+				Title:       "Непобедимый Агент Синдиката (#1 по винрейту)",
+				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
+				Description: "Безупречное исполнение контрактов на протяжении всего года. Ни одного лишнего следа и максимальная эффективность.",
+				Theme:       "syndicate",
+				Icon:        "fa-trophy",
 			}
 		}
 		if rnk.Title == "Гладиатор Арены (EORG)" && rnk.RawValue >= 15 {
@@ -2531,7 +2581,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		}
 	}
 	for _, rnk := range resp.Rankings {
-		if rnk.Rank == 1 && rnk.Category == "job" && rnk.TotalPeers >= 8 && rnk.RawValue >= 10 && rnk.SubKey != "CaptainFinish" {
+		if rnk.Rank == 1 && rnk.IsSoleLeader && rnk.Category == "job" && rnk.TotalPeers >= 8 && rnk.RawValue >= 10 && rnk.SubKey != "CaptainFinish" {
 			if rnk.SubKey == "Assistant" {
 				return PlayerArchetype{
 					Title:       "Король Грейтайда (#1 в году)",

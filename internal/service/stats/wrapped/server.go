@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lib/pq"
 	r "ssstatistics/internal/repository"
 	"ssstatistics/internal/service/stats"
 )
@@ -60,12 +61,21 @@ func (d *RankedDist) EvalInt(val int) (rank, total, topPct, beatPct int) {
 	return rank, total, topPct, beatPct
 }
 
+// IsSoleLeaderInt returns true iff val uniquely matches the #1 value in the distribution.
+func (d *RankedDist) IsSoleLeaderInt(val int) bool {
+	if d == nil || len(d.ValuesDesc) == 0 || val != d.ValuesDesc[0] {
+		return false
+	}
+	return len(d.ValuesDesc) < 2 || d.ValuesDesc[1] < val
+}
+
 // RankedFloatDist holds a descending-sorted float64 distribution plus peer summary metrics.
 type RankedFloatDist struct {
-	ValuesDesc []float64
-	Mean       float64
-	LeaderName string
-	LeaderVal  float64
+	ValuesDesc  []float64
+	TieValsDesc []int
+	Mean        float64
+	LeaderName  string
+	LeaderVal   float64
 }
 
 // EvalFloat computes (rank, totalPeers, topPct, beatPct) for val against a descending float64 distribution.
@@ -107,8 +117,84 @@ func (d *RankedFloatDist) EvalFloat(val float64) (rank, total, topPct, beatPct i
 	return rank, total, topPct, beatPct
 }
 
-// YearDistributions holds cached peer distributions used for rankings, percentiles, and benchmarks.
-type YearDistributions struct {
+// EvalFloatWithTie computes (rank, totalPeers, topPct, beatPct) using TieValsDesc as a secondary descending tie-breaker.
+func (d *RankedFloatDist) EvalFloatWithTie(val float64, tieVal int) (rank, total, topPct, beatPct int) {
+	if d == nil || len(d.ValuesDesc) == 0 || val <= 0 {
+		return 0, 0, 100, 0
+	}
+	if len(d.TieValsDesc) != len(d.ValuesDesc) {
+		return d.EvalFloat(val)
+	}
+	const eps = 1e-6
+	n := len(d.ValuesDesc)
+	strictlyGreater := sort.Search(n, func(i int) bool {
+		if d.ValuesDesc[i] > val+eps {
+			return false
+		}
+		if d.ValuesDesc[i] < val-eps {
+			return true
+		}
+		return d.TieValsDesc[i] <= tieVal
+	})
+	rank = strictlyGreater + 1
+	total = n
+	if rank > total {
+		total = rank
+	}
+	topPct = int(math.Ceil(float64(rank) * 100.0 / float64(total)))
+	if topPct < 1 {
+		topPct = 1
+	} else if topPct > 100 {
+		topPct = 100
+	}
+
+	firstLess := sort.Search(n, func(i int) bool {
+		if d.ValuesDesc[i] < val-eps {
+			return true
+		}
+		if d.ValuesDesc[i] > val+eps {
+			return false
+		}
+		return d.TieValsDesc[i] < tieVal
+	})
+	strictlyLess := n - firstLess
+	denom := n - 1
+	if denom < 1 {
+		denom = 1
+	}
+	beatPct = (strictlyLess * 100) / denom
+	if beatPct < 0 {
+		beatPct = 0
+	}
+	if beatPct >= 100 && !(rank == 1 && firstLess == 1) {
+		beatPct = 99
+	}
+	if beatPct > 100 {
+		beatPct = 100
+	}
+	return rank, total, topPct, beatPct
+}
+
+// IsSoleLeaderFloat returns true iff (val, tieVal) uniquely matches the #1 entry in the distribution.
+func (d *RankedFloatDist) IsSoleLeaderFloat(val float64, tieVal int) bool {
+	if d == nil || len(d.ValuesDesc) == 0 {
+		return false
+	}
+	const eps = 1e-6
+	if math.Abs(val-d.ValuesDesc[0]) > eps {
+		return false
+	}
+	if len(d.TieValsDesc) == len(d.ValuesDesc) {
+		if tieVal != d.TieValsDesc[0] {
+			return false
+		}
+		return len(d.ValuesDesc) < 2 || d.ValuesDesc[1] < val-eps || d.TieValsDesc[1] < tieVal
+	}
+	return len(d.ValuesDesc) < 2 || d.ValuesDesc[1] < val-eps
+}
+
+// CrewDistSet holds crew/character-table peer distributions for a single entity scope (player or character).
+type CrewDistSet struct {
 	CrewShifts         *RankedDist
 	ActiveDays         *RankedDist
 	UniqueJobs         *RankedDist
@@ -123,20 +209,35 @@ type YearDistributions struct {
 	TargetedCount      *RankedDist
 	CommsTotal         *RankedDist
 	FaxesSent          *RankedDist
-	BestCash           *RankedFloatDist
-	WorstDamage        *RankedDist
-	AwardsTotal        *RankedDist
+}
 
-	AntagRounds     *RankedDist
-	AntagWinrate    *RankedFloatDist
-	AntagRoleCounts map[string]*RankedDist
-	TCSpent         *RankedDist
-	ObjectivesDone  *RankedDist
-	LingVictims     *RankedDist
-	YearMMRDelta    *RankedDist
-	MMRGlobal       *RankedDist
-	ArenaKills      *RankedDist
-	ArenaDeaths     *RankedDist
+func newCrewDistSet() *CrewDistSet {
+	return &CrewDistSet{
+		JobShifts:  make(map[string]*RankedDist),
+		DeptShifts: make(map[string]*RankedDist),
+	}
+}
+
+// YearDistributions holds cached peer distributions used for rankings, percentiles, and benchmarks.
+type YearDistributions struct {
+	PlayerCrew *CrewDistSet
+	CharCrew   *CrewDistSet
+
+	BestCash    *RankedFloatDist
+	WorstDamage *RankedDist
+	AwardsTotal *RankedDist
+
+	AntagRounds          *RankedDist
+	AntagWinrate         *RankedFloatDist
+	AntagWinrateMinGames int
+	AntagRoleCounts      map[string]*RankedDist
+	TCSpent              *RankedDist
+	ObjectivesDone       *RankedDist
+	LingVictims          *RankedDist
+	YearMMRDelta         *RankedDist
+	MMRGlobal            *RankedDist
+	ArenaKills           *RankedDist
+	ArenaDeaths          *RankedDist
 }
 
 type cachedServerWrapped struct {
@@ -254,8 +355,8 @@ func GetServerWrapped(year int) (*ServerWrappedResponse, error) {
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 	}
 	dists := &YearDistributions{
-		JobShifts:       make(map[string]*RankedDist),
-		DeptShifts:      make(map[string]*RankedDist),
+		PlayerCrew:      newCrewDistSet(),
+		CharCrew:        newCrewDistSet(),
 		AntagRoleCounts: make(map[string]*RankedDist),
 	}
 
@@ -2545,8 +2646,9 @@ type peerIntEntry struct {
 }
 
 type peerFloatEntry struct {
-	name string
-	val  float64
+	name   string
+	val    float64
+	tieVal int
 }
 
 func buildRankedIntDist(entries []peerIntEntry, minVal, fallbackMinVal, minPeersForPrimary int) *RankedDist {
@@ -2592,83 +2694,275 @@ func buildRankedFloatDist(entries []peerFloatEntry, minPeers int) *RankedFloatDi
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].val == entries[j].val {
-			return entries[i].name < entries[j].name
+			if entries[i].tieVal == entries[j].tieVal {
+				return entries[i].name < entries[j].name
+			}
+			return entries[i].tieVal > entries[j].tieVal
 		}
 		return entries[i].val > entries[j].val
 	})
 	vals := make([]float64, len(entries))
+	tieVals := make([]int, len(entries))
+	hasTie := false
 	var sum float64
 	for i, e := range entries {
 		vals[i] = e.val
+		tieVals[i] = e.tieVal
+		if e.tieVal != 0 {
+			hasTie = true
+		}
 		sum += e.val
 	}
-	return &RankedFloatDist{
+	dist := &RankedFloatDist{
 		ValuesDesc: vals,
 		Mean:       math.Round((sum/float64(len(entries)))*10) / 10,
 		LeaderName: entries[0].name,
 		LeaderVal:  entries[0].val,
 	}
+	if hasTie {
+		dist.TieValsDesc = tieVals
+	}
+	return dist
+}
+
+// buildYearCharOwnerMap resolves canonical character keys active in the given year to their owning ckey
+// using the exact same cross-table evidence and ResolveDiscoveredCharacters rules as DiscoverPlayerCharacters.
+func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]struct{}) map[string]string {
+	if len(yearCrewChars) == 0 {
+		return nil
+	}
+
+	var obsRows []struct {
+		RootID    int32
+		RawName   string
+		OwnerCkey string
+		Src       string
+	}
+	r.Database.Raw(`
+		SELECT f.root_id, rl.mind_name AS raw_name, regexp_replace(lower(rl.mind_ckey), '[^a-z0-9]', '', 'g') AS owner_ckey, 'role' AS src
+		FROM roles rl
+		JOIN factions f ON f.id = rl.owner_id
+		WHERE rl.mind_ckey <> ''
+		  AND rl.mind_name <> ''
+		  AND rl.role_name NOT IN ?
+		UNION ALL
+		SELECT root_id, name AS raw_name, regexp_replace(lower(key), '[^a-z0-9]', '', 'g') AS owner_ckey, 'achievement' AS src
+		FROM achievements
+		WHERE key <> '' AND name <> ''
+		UNION ALL
+		SELECT root_id, target_name AS raw_name, regexp_replace(lower(key), '[^a-z0-9]', '', 'g') AS owner_ckey, 'medal' AS src
+		FROM medals
+		WHERE key <> '' AND target_name <> ''
+		UNION ALL
+		SELECT root_id, richestname AS raw_name, regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') AS owner_ckey, 'score' AS src
+		FROM scores
+		WHERE richestkey <> '' AND richestname <> ''
+		UNION ALL
+		SELECT root_id, dmgestname AS raw_name, regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') AS owner_ckey, 'score' AS src
+		FROM scores
+		WHERE dmgestkey <> '' AND dmgestname <> '';
+	`, offStationAntagRoles).Scan(&obsRows)
+
+	type parsedObs struct {
+		rootID    int32
+		charKey   string
+		ownerCkey string
+		src       string
+	}
+	parsed := make([]parsedObs, 0, len(obsRows))
+	activeCkeys := make(map[string]struct{})
+	for _, row := range obsRows {
+		if row.OwnerCkey == "" {
+			continue
+		}
+		clean := ExtractCharacterName(row.RawName)
+		if clean == "" {
+			continue
+		}
+		k := strings.ToLower(clean)
+		parsed = append(parsed, parsedObs{
+			rootID:    row.RootID,
+			charKey:   k,
+			ownerCkey: row.OwnerCkey,
+			src:       row.Src,
+		})
+		if _, inYear := yearCrewChars[k]; inYear {
+			activeCkeys[row.OwnerCkey] = struct{}{}
+		}
+	}
+	if len(activeCkeys) == 0 {
+		return nil
+	}
+
+	neededKeySet := make(map[string]struct{}, len(yearCrewChars))
+	for _, obs := range parsed {
+		if _, ok := activeCkeys[obs.ownerCkey]; ok {
+			neededKeySet[obs.charKey] = struct{}{}
+		}
+	}
+	neededKeys := make([]string, 0, len(neededKeySet))
+	for k := range neededKeySet {
+		neededKeys = append(neededKeys, k)
+	}
+
+	var manifestRows []struct {
+		RootID  int32
+		Yr      int
+		CharKey string
+		RawName string
+	}
+	r.Database.Raw(`
+		SELECT DISTINCT m.root_id,
+		       EXTRACT(YEAR FROM r.date)::int AS yr,
+		       replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') AS char_key,
+		       m.name AS raw_name
+		FROM manifest_entries m
+		JOIN roots r ON r.round_id = m.root_id
+		WHERE replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') = ANY(?)
+		  AND m.assigned_role IN ?;
+	`, pq.Array(neededKeys), crewPos).Scan(&manifestRows)
+
+	manifestRounds := make(map[string]map[int32]struct{}, len(neededKeys))
+	roundYear := make(map[int32]int, len(manifestRows))
+	displayByKey := make(map[string]string, len(neededKeys))
+	for _, mr := range manifestRows {
+		roundYear[mr.RootID] = mr.Yr
+		if _, ok := displayByKey[mr.CharKey]; !ok {
+			displayByKey[mr.CharKey] = CleanText(mr.RawName)
+		}
+		rset := manifestRounds[mr.CharKey]
+		if rset == nil {
+			rset = make(map[int32]struct{})
+			manifestRounds[mr.CharKey] = rset
+		}
+		rset[mr.RootID] = struct{}{}
+	}
+
+	ownersByKey := make(map[string]map[string]map[int32]struct{}, len(neededKeys))
+	sourcesByCkeyKey := make(map[string]map[string]map[int32]map[string]struct{}, len(activeCkeys))
+	ckeyCandKeys := make(map[string]map[string]struct{}, len(activeCkeys))
+	for _, obs := range parsed {
+		if _, inCrew := manifestRounds[obs.charKey][obs.rootID]; !inCrew {
+			continue
+		}
+		if ownersByKey[obs.charKey] == nil {
+			ownersByKey[obs.charKey] = make(map[string]map[int32]struct{})
+		}
+		if ownersByKey[obs.charKey][obs.ownerCkey] == nil {
+			ownersByKey[obs.charKey][obs.ownerCkey] = make(map[int32]struct{})
+		}
+		ownersByKey[obs.charKey][obs.ownerCkey][obs.rootID] = struct{}{}
+
+		if _, isActive := activeCkeys[obs.ownerCkey]; !isActive {
+			continue
+		}
+		if ckeyCandKeys[obs.ownerCkey] == nil {
+			ckeyCandKeys[obs.ownerCkey] = make(map[string]struct{})
+		}
+		ckeyCandKeys[obs.ownerCkey][obs.charKey] = struct{}{}
+
+		if sourcesByCkeyKey[obs.ownerCkey] == nil {
+			sourcesByCkeyKey[obs.ownerCkey] = make(map[string]map[int32]map[string]struct{})
+		}
+		if sourcesByCkeyKey[obs.ownerCkey][obs.charKey] == nil {
+			sourcesByCkeyKey[obs.ownerCkey][obs.charKey] = make(map[int32]map[string]struct{})
+		}
+		if sourcesByCkeyKey[obs.ownerCkey][obs.charKey][obs.rootID] == nil {
+			sourcesByCkeyKey[obs.ownerCkey][obs.charKey][obs.rootID] = make(map[string]struct{})
+		}
+		sourcesByCkeyKey[obs.ownerCkey][obs.charKey][obs.rootID][obs.src] = struct{}{}
+	}
+
+	sortedCkeys := make([]string, 0, len(ckeyCandKeys))
+	for ck := range ckeyCandKeys {
+		sortedCkeys = append(sortedCkeys, ck)
+	}
+	sort.Strings(sortedCkeys)
+
+	type ownerClaim struct {
+		ckey        string
+		yrObs       int
+		exclusivity int
+		antagRounds int
+	}
+	bestClaim := make(map[string]ownerClaim, len(yearCrewChars))
+
+	for _, ck := range sortedCkeys {
+		candSet := ckeyCandKeys[ck]
+		subDisplay := make(map[string]string, len(candSet))
+		subManifest := make(map[string]map[int32]struct{}, len(candSet))
+		subOwners := make(map[string]map[string]map[int32]struct{}, len(candSet))
+		for k := range candSet {
+			subDisplay[k] = displayByKey[k]
+			subManifest[k] = manifestRounds[k]
+			subOwners[k] = ownersByKey[k]
+		}
+		resolvedChars := ResolveDiscoveredCharacters(year, ck, subDisplay, subManifest, roundYear, subOwners, sourcesByCkeyKey[ck])
+		for _, dc := range resolvedChars {
+			if !dc.SelectedByDefault {
+				continue
+			}
+			k := CanonicalKey(dc.Name)
+			yrObs := 0
+			for rid := range ownersByKey[k][ck] {
+				if roundYear[rid] == year {
+					yrObs++
+				}
+			}
+			cand := ownerClaim{
+				ckey:        ck,
+				yrObs:       yrObs,
+				exclusivity: dc.ExclusivityPct,
+				antagRounds: dc.AntagRounds,
+			}
+			prev, exists := bestClaim[k]
+			if !exists ||
+				cand.yrObs > prev.yrObs ||
+				(cand.yrObs == prev.yrObs && cand.exclusivity > prev.exclusivity) ||
+				(cand.yrObs == prev.yrObs && cand.exclusivity == prev.exclusivity && cand.antagRounds > prev.antagRounds) ||
+				(cand.yrObs == prev.yrObs && cand.exclusivity == prev.exclusivity && cand.antagRounds == prev.antagRounds && cand.ckey < prev.ckey) {
+				bestClaim[k] = cand
+			}
+		}
+	}
+
+	charOwner := make(map[string]string, len(bestClaim))
+	for k, claim := range bestClaim {
+		charOwner[k] = claim.ckey
+	}
+	return charOwner
 }
 
 func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearDistributions) {
 	if dists == nil {
 		return
 	}
+	if dists.PlayerCrew == nil {
+		dists.PlayerCrew = newCrewDistSet()
+	}
+	if dists.CharCrew == nil {
+		dists.CharCrew = newCrewDistSet()
+	}
 	crewPos := CrewPositions()
+	crewPosSet := make(map[string]struct{}, len(crewPos))
+	for _, pos := range crewPos {
+		crewPosSet[pos] = struct{}{}
+	}
 	soloRoles := ScoredSoloRoles()
 	teamFactions := TeamAntagFactions()
 
-	// 1. Crew shifts & active days per canonical character name
-	var crewRows []struct {
-		NormName string
-		RawName  string
-		Shifts   int
-		Days     int
+	// 1. Fetch all non-MODE year manifest entries once and build global char -> ckey owner map.
+	var manRows []struct {
+		RootID       int32
+		Date         string
+		RawName      string
+		AssignedRole string
 	}
 	r.Database.Raw(`
-		SELECT replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"') AS norm_name,
-		       MIN(m.name) AS raw_name,
-		       COUNT(DISTINCT m.root_id)::int AS shifts,
-		       COUNT(DISTINCT r.date)::int AS days
-		FROM manifest_entries m
-		JOIN roots r ON r.round_id = m.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND m.assigned_role IN ?
-		  AND m.name <> ''
-		  AND m.name NOT LIKE 'maintenance drone%'
-		  AND m.name NOT LIKE 'syndicate drone%'
-		GROUP BY norm_name;
-	`, dateFrom, dateTo, crewPos).Scan(&crewRows)
-
-	shiftsByChar := make(map[string]int, len(crewRows))
-	displayByChar := make(map[string]string, len(crewRows))
-	shiftEntries := make([]peerIntEntry, 0, len(crewRows))
-	dayEntries := make([]peerIntEntry, 0, len(crewRows))
-	for _, row := range crewRows {
-		clean := CleanText(row.RawName)
-		if isStationMobOrJunk(clean) {
-			continue
-		}
-		shiftsByChar[row.NormName] = row.Shifts
-		displayByChar[row.NormName] = clean
-		shiftEntries = append(shiftEntries, peerIntEntry{name: clean, val: row.Shifts})
-		dayEntries = append(dayEntries, peerIntEntry{name: clean, val: row.Days})
-	}
-	dists.CrewShifts = buildRankedIntDist(shiftEntries, 3, 1, 25)
-	dists.ActiveDays = buildRankedIntDist(dayEntries, 3, 1, 25)
-
-	// 2. Job shifts, Department shifts, and Unique jobs count per character
-	var jobCharRows []struct {
-		Job      string
-		NormName string
-		RawName  string
-		Shifts   int
-	}
-	r.Database.Raw(`
-		SELECT m.assigned_role AS job,
-		       replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"') AS norm_name,
-		       MIN(m.name) AS raw_name,
-		       COUNT(DISTINCT m.root_id)::int AS shifts
+		SELECT m.root_id,
+		       r.date::text AS date,
+		       m.name AS raw_name,
+		       m.assigned_role
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
 		WHERE r.date BETWEEN ? AND ?
@@ -2677,55 +2971,143 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		  AND m.name <> ''
 		  AND m.name NOT LIKE 'maintenance drone%'
 		  AND m.name NOT LIKE 'syndicate drone%'
-		GROUP BY m.assigned_role, norm_name;
-	`, dateFrom, dateTo).Scan(&jobCharRows)
+		ORDER BY m.root_id, m.id;
+	`, dateFrom, dateTo).Scan(&manRows)
 
-	byJob := make(map[string][]peerIntEntry)
-	byDeptChar := make(map[string]map[string]int)
-	uniqueJobsByChar := make(map[string]int)
-	for _, jr := range jobCharRows {
-		clean := CleanText(jr.RawName)
+	type cleanManRow struct {
+		rootID       int32
+		date         string
+		charKey      string
+		cleanName    string
+		assignedRole string
+		isCrew       bool
+	}
+	cleanMan := make([]cleanManRow, 0, len(manRows))
+	yearCrewChars := make(map[string]struct{})
+	for _, row := range manRows {
+		clean := CleanText(row.RawName)
 		if isStationMobOrJunk(clean) {
 			continue
 		}
-		if displayByChar[jr.NormName] == "" {
-			displayByChar[jr.NormName] = clean
+		k := strings.ToLower(clean)
+		_, isCrew := crewPosSet[row.AssignedRole]
+		if isCrew {
+			yearCrewChars[k] = struct{}{}
 		}
-		byJob[jr.Job] = append(byJob[jr.Job], peerIntEntry{name: clean, val: jr.Shifts})
+		cleanMan = append(cleanMan, cleanManRow{
+			rootID:       row.RootID,
+			date:         trimDate(row.Date),
+			charKey:      k,
+			cleanName:    clean,
+			assignedRole: row.AssignedRole,
+			isCrew:       isCrew,
+		})
+	}
 
-		dept := ClassifyDepartment(jr.Job)
-		if byDeptChar[dept] == nil {
-			byDeptChar[dept] = make(map[string]int)
+	charOwner := buildYearCharOwnerMap(year, crewPos, yearCrewChars)
+	entityFor := func(charKey, cleanName string) (string, string) {
+		if ck, ok := charOwner[charKey]; ok {
+			return "ckey:" + ck, ck
 		}
-		byDeptChar[dept][jr.NormName] += jr.Shifts
-		uniqueJobsByChar[jr.NormName]++
+		return "char:" + charKey, cleanName
 	}
-	for job, entries := range byJob {
-		if d := buildRankedIntDist(entries, 2, 1, 15); d != nil {
-			dists.JobShifts[job] = d
+
+	type crewScopeAcc struct {
+		display     map[string]string
+		crewRounds  map[string]map[int32]struct{}
+		crewDays    map[string]map[string]struct{}
+		jobCounts   map[string]map[string]int
+		deptCounts  map[string]map[string]int
+		capRounds   map[string]map[int32]struct{}
+		deathRounds map[string]map[int32]struct{}
+		totalDeaths map[string]int
+		kills       map[string]int
+		totalLeaves map[string]int
+		cryoLeaves  map[string]int
+		targeted    map[string]int
+		commsTotal  map[string]int
+		faxesSent   map[string]int
+	}
+	newScopeAcc := func() *crewScopeAcc {
+		return &crewScopeAcc{
+			display:     make(map[string]string),
+			crewRounds:  make(map[string]map[int32]struct{}),
+			crewDays:    make(map[string]map[string]struct{}),
+			jobCounts:   make(map[string]map[string]int),
+			deptCounts:  make(map[string]map[string]int),
+			capRounds:   make(map[string]map[int32]struct{}),
+			deathRounds: make(map[string]map[int32]struct{}),
+			totalDeaths: make(map[string]int),
+			kills:       make(map[string]int),
+			totalLeaves: make(map[string]int),
+			cryoLeaves:  make(map[string]int),
+			targeted:    make(map[string]int),
+			commsTotal:  make(map[string]int),
+			faxesSent:   make(map[string]int),
 		}
 	}
-	for dept, charMap := range byDeptChar {
-		entries := make([]peerIntEntry, 0, len(charMap))
-		for norm, cnt := range charMap {
-			entries = append(entries, peerIntEntry{name: displayByChar[norm], val: cnt})
-		}
-		if d := buildRankedIntDist(entries, 3, 1, 15); d != nil {
-			dists.DeptShifts[dept] = d
+	setDisp := func(a *crewScopeAcc, key, disp string) {
+		if a.display[key] == "" && disp != "" {
+			a.display[key] = disp
 		}
 	}
-	uniqEntries := make([]peerIntEntry, 0, len(uniqueJobsByChar))
-	for norm, cnt := range uniqueJobsByChar {
-		if shiftsByChar[norm] >= 5 {
-			uniqEntries = append(uniqEntries, peerIntEntry{name: displayByChar[norm], val: cnt})
+
+	charAcc := newScopeAcc()
+	playerAcc := newScopeAcc()
+
+	// 2. Manifest-derived CrewShifts, ActiveDays, JobShifts, DeptShifts, UniqueJobs
+	type roundCharKey struct {
+		rootID  int32
+		charKey string
+	}
+	seenJobRoundChar := make(map[roundCharKey]struct{}, len(cleanMan))
+	for _, mr := range cleanMan {
+		pKey, pDisp := entityFor(mr.charKey, mr.cleanName)
+		setDisp(charAcc, mr.charKey, mr.cleanName)
+		setDisp(playerAcc, pKey, pDisp)
+
+		if mr.isCrew {
+			if charAcc.crewRounds[mr.charKey] == nil {
+				charAcc.crewRounds[mr.charKey] = make(map[int32]struct{})
+				charAcc.crewDays[mr.charKey] = make(map[string]struct{})
+			}
+			charAcc.crewRounds[mr.charKey][mr.rootID] = struct{}{}
+			charAcc.crewDays[mr.charKey][mr.date] = struct{}{}
+
+			if playerAcc.crewRounds[pKey] == nil {
+				playerAcc.crewRounds[pKey] = make(map[int32]struct{})
+				playerAcc.crewDays[pKey] = make(map[string]struct{})
+			}
+			playerAcc.crewRounds[pKey][mr.rootID] = struct{}{}
+			playerAcc.crewDays[pKey][mr.date] = struct{}{}
+		}
+
+		// Deduplicate job per (root_id, charKey) keeping first row (ordered by m.id ASC), matching fillPlayerCrew.
+		rck := roundCharKey{mr.rootID, mr.charKey}
+		if _, dup := seenJobRoundChar[rck]; !dup {
+			seenJobRoundChar[rck] = struct{}{}
+			dept := ClassifyDepartment(mr.assignedRole)
+
+			if charAcc.jobCounts[mr.charKey] == nil {
+				charAcc.jobCounts[mr.charKey] = make(map[string]int)
+				charAcc.deptCounts[mr.charKey] = make(map[string]int)
+			}
+			charAcc.jobCounts[mr.charKey][mr.assignedRole]++
+			charAcc.deptCounts[mr.charKey][dept]++
+
+			if playerAcc.jobCounts[pKey] == nil {
+				playerAcc.jobCounts[pKey] = make(map[string]int)
+				playerAcc.deptCounts[pKey] = make(map[string]int)
+			}
+			playerAcc.jobCounts[pKey][mr.assignedRole]++
+			playerAcc.deptCounts[pKey][dept]++
 		}
 	}
-	dists.UniqueJobs = buildRankedIntDist(uniqEntries, 1, 1, 1)
 
 	// 3. Captain round finishes (scores.captain)
 	var capRows []struct {
-		Cap string
-		Cnt int
+		RootID int32
+		Cap    string
 	}
 	r.Database.Raw(`
 		WITH dedup_scores AS (
@@ -2733,202 +3115,128 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 			FROM scores
 			ORDER BY root_id, id DESC
 		)
-		SELECT cap, COUNT(*)::int AS cnt
-		FROM (
-			SELECT unnest(s.captain) AS cap
-			FROM dedup_scores s
-			JOIN roots r ON r.round_id = s.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND cardinality(s.captain) > 0
-		) t
-		WHERE cap <> ''
-		GROUP BY cap;
+		SELECT s.root_id, cap
+		FROM dedup_scores s
+		JOIN roots r ON r.round_id = s.root_id,
+		     unnest(s.captain) AS cap
+		WHERE r.date BETWEEN ? AND ?
+		  AND cardinality(s.captain) > 0
+		  AND cap <> '';
 	`, dateFrom, dateTo).Scan(&capRows)
-	capMerged := make(map[string]*peerIntEntry)
 	for _, cr := range capRows {
 		clean := CleanText(cr.Cap)
 		if isStationMobOrJunk(clean) {
 			continue
 		}
-		k := CanonicalKey(clean)
-		if e, ok := capMerged[k]; ok {
-			e.val += cr.Cnt
-		} else {
-			capMerged[k] = &peerIntEntry{name: clean, val: cr.Cnt}
+		k := strings.ToLower(clean)
+		pKey, pDisp := entityFor(k, clean)
+		setDisp(charAcc, k, clean)
+		setDisp(playerAcc, pKey, pDisp)
+		if charAcc.capRounds[k] == nil {
+			charAcc.capRounds[k] = make(map[int32]struct{})
 		}
+		charAcc.capRounds[k][cr.RootID] = struct{}{}
+		if playerAcc.capRounds[pKey] == nil {
+			playerAcc.capRounds[pKey] = make(map[int32]struct{})
+		}
+		playerAcc.capRounds[pKey][cr.RootID] = struct{}{}
 	}
-	capEntries := make([]peerIntEntry, 0, len(capMerged))
-	for _, e := range capMerged {
-		capEntries = append(capEntries, *e)
-	}
-	dists.CaptainFinishes = buildRankedIntDist(capEntries, 1, 1, 1)
 
-	// 4. Deaths, Survival Rate, & Kills
-	var deathPeerRows []struct {
-		NormName    string
-		RawName     string
-		TotalDeaths int
-		DiedRounds  int
+	// 4. Deaths, Survival Rate, & Kills (single deduplicated deaths query)
+	var deathRows []struct {
+		RootID           int32
+		MindName         string
+		LastAttackerName string
 	}
 	r.Database.Raw(`
-		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
-				d.root_id,
-				replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"') AS norm_name,
-				d.mind_name AS raw_name
-			FROM deaths d
-			JOIN roots r ON r.round_id = d.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND d.mind_name <> ''
-			  AND lower(d.mind_name) <> 'unknown'
-			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
-		)
-		SELECT norm_name,
-		       MIN(raw_name) AS raw_name,
-		       COUNT(*)::int AS total_deaths,
-		       COUNT(DISTINCT root_id)::int AS died_rounds
-		FROM dedup_deaths
-		GROUP BY norm_name;
-	`, dateFrom, dateTo).Scan(&deathPeerRows)
-
-	diedByChar := make(map[string]int, len(deathPeerRows))
-	deathEntries := make([]peerIntEntry, 0, len(deathPeerRows))
-	for _, dr := range deathPeerRows {
-		clean := CleanText(dr.RawName)
-		if isStationMobOrJunk(clean) {
-			continue
-		}
-		diedByChar[dr.NormName] = dr.DiedRounds
-		deathEntries = append(deathEntries, peerIntEntry{name: clean, val: dr.TotalDeaths})
-	}
-	dists.Deaths = buildRankedIntDist(deathEntries, 3, 1, 25)
-
-	// Exact survival rate against manifest rounds (matching fillPlayerDeaths)
-	var manifestDiedRows []struct {
-		NormName   string
-		DiedRounds int
-	}
-	r.Database.Raw(`
-		SELECT replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"') AS norm_name,
-		       COUNT(DISTINCT m.root_id)::int AS died_rounds
-		FROM manifest_entries m
-		JOIN roots r ON r.round_id = m.root_id
-		JOIN deaths d ON d.root_id = m.root_id
-		 AND replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"') = replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"')
+		SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+			d.root_id,
+			d.mind_name,
+			COALESCE(d.last_attacker_name, '') AS last_attacker_name
+		FROM deaths d
+		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
-		  AND m.assigned_role IN ?
-		  AND m.name <> ''
-		GROUP BY norm_name;
-	`, dateFrom, dateTo, crewPos).Scan(&manifestDiedRows)
-	manifestDiedMap := make(map[string]int, len(manifestDiedRows))
-	for _, mr := range manifestDiedRows {
-		manifestDiedMap[mr.NormName] = mr.DiedRounds
-	}
-	survEntries := make([]peerFloatEntry, 0)
-	for norm, shifts := range shiftsByChar {
-		if shifts <= 10 {
-			continue
-		}
-		died := manifestDiedMap[norm]
-		if died > shifts {
-			died = shifts
-		}
-		survEntries = append(survEntries, peerFloatEntry{
-			name: displayByChar[norm],
-			val:  roundPct(shifts-died, shifts),
-		})
-	}
-	dists.SurvivalRate = buildRankedFloatDist(survEntries, 5)
+		  AND d.mind_name <> ''
+		  AND lower(d.mind_name) <> 'unknown'
+		ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id;
+	`, dateFrom, dateTo).Scan(&deathRows)
 
-	var killRows []struct {
-		RawName string
-		Kills   int
-	}
-	r.Database.Raw(`
-		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
-				d.last_attacker_name
-			FROM deaths d
-			JOIN roots r ON r.round_id = d.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND d.last_attacker_name <> ''
-			  AND lower(d.last_attacker_name) <> 'unknown'
-			  AND replace(replace(lower(d.last_attacker_name), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"')
-			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
-		)
-		SELECT last_attacker_name AS raw_name, COUNT(*)::int AS kills
-		FROM dedup_deaths
-		GROUP BY last_attacker_name;
-	`, dateFrom, dateTo).Scan(&killRows)
-	killMerged := make(map[string]*peerIntEntry)
-	for _, kr := range killRows {
-		clean := CleanText(kr.RawName)
-		if isStationMobOrJunk(clean) {
+	for _, dr := range deathRows {
+		cleanVic := CleanText(dr.MindName)
+		vicKey := strings.ToLower(cleanVic)
+		vicPKey, vicPDisp := entityFor(vicKey, cleanVic)
+
+		if charAcc.deathRounds[vicKey] == nil {
+			charAcc.deathRounds[vicKey] = make(map[int32]struct{})
+		}
+		charAcc.deathRounds[vicKey][dr.RootID] = struct{}{}
+		if playerAcc.deathRounds[vicPKey] == nil {
+			playerAcc.deathRounds[vicPKey] = make(map[int32]struct{})
+		}
+		playerAcc.deathRounds[vicPKey][dr.RootID] = struct{}{}
+
+		if !isStationMobOrJunk(cleanVic) {
+			setDisp(charAcc, vicKey, cleanVic)
+			setDisp(playerAcc, vicPKey, vicPDisp)
+			charAcc.totalDeaths[vicKey]++
+			playerAcc.totalDeaths[vicPKey]++
+		}
+
+		cleanAtt := CleanText(dr.LastAttackerName)
+		attKey := strings.ToLower(cleanAtt)
+		if attKey == "" || attKey == "unknown" || isStationMobOrJunk(cleanAtt) {
 			continue
 		}
-		k := CanonicalKey(clean)
-		if e, ok := killMerged[k]; ok {
-			e.val += kr.Kills
-		} else {
-			killMerged[k] = &peerIntEntry{name: clean, val: kr.Kills}
+		attPKey, attPDisp := entityFor(attKey, cleanAtt)
+		if attKey != vicKey {
+			setDisp(charAcc, attKey, cleanAtt)
+			charAcc.kills[attKey]++
+		}
+		if attPKey != vicPKey {
+			setDisp(playerAcc, attPKey, attPDisp)
+			playerAcc.kills[attPKey]++
 		}
 	}
-	killEntries := make([]peerIntEntry, 0, len(killMerged))
-	for _, e := range killMerged {
-		killEntries = append(killEntries, *e)
-	}
-	dists.Kills = buildRankedIntDist(killEntries, 2, 1, 20)
 
 	// 5. Leave stats (StayedUntilEndRate & CryoCount)
 	var leaveRows []struct {
-		NormName    string
-		RawName     string
-		TotalLeaves int
-		CryoLeaves  int
+		RootID    int32
+		RawName   string
+		LeaveType string
 	}
 	r.Database.Raw(`
-		SELECT replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"') AS norm_name,
-		       MIN(l.name) AS raw_name,
-		       COUNT(DISTINCT l.root_id)::int AS total_leaves,
-		       COUNT(DISTINCT l.root_id) FILTER (WHERE l.leave_type IN ('Cryopod', 'Ghosted in Cryopod'))::int AS cryo_leaves
+		SELECT DISTINCT ON (l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'))
+			l.root_id,
+			l.name AS raw_name,
+			l.leave_type
 		FROM leave_stats l
 		JOIN roots r ON r.round_id = l.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND l.name <> ''
-		  AND EXISTS (
-		      SELECT 1 FROM manifest_entries m
-		      WHERE m.root_id = l.root_id
-		        AND replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"') = replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"')
-		        AND m.assigned_role IN ?
-		  )
-		GROUP BY norm_name;
-	`, dateFrom, dateTo, crewPos).Scan(&leaveRows)
-	leavesMap := make(map[string]int, len(leaveRows))
-	cryoEntries := make([]peerIntEntry, 0, len(leaveRows))
-	for _, lr := range leaveRows {
-		leavesMap[lr.NormName] = lr.TotalLeaves
-		clean := CleanText(lr.RawName)
-		if lr.CryoLeaves > 0 && !isStationMobOrJunk(clean) {
-			cryoEntries = append(cryoEntries, peerIntEntry{name: clean, val: lr.CryoLeaves})
-		}
-	}
-	dists.CryoCount = buildRankedIntDist(cryoEntries, 3, 1, 20)
+		ORDER BY l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'), l.id;
+	`, dateFrom, dateTo).Scan(&leaveRows)
 
-	stayedEntries := make([]peerFloatEntry, 0)
-	for norm, shifts := range shiftsByChar {
-		if shifts < 10 {
-			continue
+	for _, lr := range leaveRows {
+		clean := CleanText(lr.RawName)
+		k := strings.ToLower(clean)
+		pKey, pDisp := entityFor(k, clean)
+		isCryo := lr.LeaveType == stats.Cryo || lr.LeaveType == stats.GhostedInCryo
+
+		if _, inCrew := charAcc.crewRounds[k][lr.RootID]; inCrew {
+			charAcc.totalLeaves[k]++
+			if isCryo && !isStationMobOrJunk(clean) {
+				setDisp(charAcc, k, clean)
+				charAcc.cryoLeaves[k]++
+			}
 		}
-		stayed := shifts - leavesMap[norm]
-		if stayed < 0 {
-			stayed = 0
+		if _, inCrew := playerAcc.crewRounds[pKey][lr.RootID]; inCrew {
+			playerAcc.totalLeaves[pKey]++
+			if isCryo && !isStationMobOrJunk(clean) {
+				setDisp(playerAcc, pKey, pDisp)
+				playerAcc.cryoLeaves[pKey]++
+			}
 		}
-		stayedEntries = append(stayedEntries, peerFloatEntry{
-			name: displayByChar[norm],
-			val:  roundPct(stayed, shifts),
-		})
 	}
-	dists.StayedUntilEndRate = buildRankedFloatDist(stayedEntries, 5)
 
 	// 6. Targeted count
 	var targetRows []struct {
@@ -2946,24 +3254,18 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		  AND ro.type NOT ILIKE '%protect%'
 		GROUP BY ro.target_name;
 	`, dateFrom, dateTo).Scan(&targetRows)
-	targetMerged := make(map[string]*peerIntEntry)
 	for _, tr := range targetRows {
 		clean := CleanText(tr.RawName)
 		if isStationMobOrJunk(clean) {
 			continue
 		}
-		k := CanonicalKey(clean)
-		if e, ok := targetMerged[k]; ok {
-			e.val += tr.Cnt
-		} else {
-			targetMerged[k] = &peerIntEntry{name: clean, val: tr.Cnt}
-		}
+		k := strings.ToLower(clean)
+		pKey, pDisp := entityFor(k, clean)
+		setDisp(charAcc, k, clean)
+		setDisp(playerAcc, pKey, pDisp)
+		charAcc.targeted[k] += tr.Cnt
+		playerAcc.targeted[pKey] += tr.Cnt
 	}
-	targetEntries := make([]peerIntEntry, 0, len(targetMerged))
-	for _, e := range targetMerged {
-		targetEntries = append(targetEntries, *e)
-	}
-	dists.TargetedCount = buildRankedIntDist(targetEntries, 2, 1, 20)
 
 	// 7. Communication logs (announces + faxes)
 	var commRows []struct {
@@ -2982,37 +3284,149 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		  AND c.type IN ('station', 'fax-station')
 		GROUP BY c.author;
 	`, dateFrom, dateTo).Scan(&commRows)
-	commsMerged := make(map[string]*peerIntEntry)
-	faxesMerged := make(map[string]*peerIntEntry)
 	for _, cr := range commRows {
 		clean := CleanText(cr.RawName)
 		if isStationMobOrJunk(clean) {
 			continue
 		}
-		k := CanonicalKey(clean)
-		if e, ok := commsMerged[k]; ok {
-			e.val += cr.Total
-		} else {
-			commsMerged[k] = &peerIntEntry{name: clean, val: cr.Total}
-		}
+		k := strings.ToLower(clean)
+		pKey, pDisp := entityFor(k, clean)
+		setDisp(charAcc, k, clean)
+		setDisp(playerAcc, pKey, pDisp)
+		charAcc.commsTotal[k] += cr.Total
+		playerAcc.commsTotal[pKey] += cr.Total
 		if cr.Faxes > 0 {
-			if e, ok := faxesMerged[k]; ok {
-				e.val += cr.Faxes
-			} else {
-				faxesMerged[k] = &peerIntEntry{name: clean, val: cr.Faxes}
+			charAcc.faxesSent[k] += cr.Faxes
+			playerAcc.faxesSent[pKey] += cr.Faxes
+		}
+	}
+
+	finalizeCrewScope := func(acc *crewScopeAcc, target *CrewDistSet) {
+		shiftEntries := make([]peerIntEntry, 0, len(acc.crewRounds))
+		dayEntries := make([]peerIntEntry, 0, len(acc.crewDays))
+		survEntries := make([]peerFloatEntry, 0)
+		stayedEntries := make([]peerFloatEntry, 0)
+		for key, rset := range acc.crewRounds {
+			shifts := len(rset)
+			if shifts == 0 {
+				continue
+			}
+			disp := acc.display[key]
+			shiftEntries = append(shiftEntries, peerIntEntry{name: disp, val: shifts})
+			dayEntries = append(dayEntries, peerIntEntry{name: disp, val: len(acc.crewDays[key])})
+			if shifts > 10 {
+				died := 0
+				if dset := acc.deathRounds[key]; len(dset) > 0 {
+					for rid := range rset {
+						if _, ok := dset[rid]; ok {
+							died++
+						}
+					}
+				}
+				if died > shifts {
+					died = shifts
+				}
+				survEntries = append(survEntries, peerFloatEntry{
+					name:   disp,
+					val:    roundPct(shifts-died, shifts),
+					tieVal: shifts,
+				})
+			}
+			if shifts >= 10 {
+				stayed := shifts - acc.totalLeaves[key]
+				if stayed < 0 {
+					stayed = 0
+				}
+				stayedEntries = append(stayedEntries, peerFloatEntry{
+					name:   disp,
+					val:    roundPct(stayed, shifts),
+					tieVal: shifts,
+				})
 			}
 		}
+		target.CrewShifts = buildRankedIntDist(shiftEntries, 3, 1, 25)
+		target.ActiveDays = buildRankedIntDist(dayEntries, 3, 1, 25)
+		target.SurvivalRate = buildRankedFloatDist(survEntries, 5)
+		target.StayedUntilEndRate = buildRankedFloatDist(stayedEntries, 5)
+
+		byJob := make(map[string][]peerIntEntry)
+		uniqEntries := make([]peerIntEntry, 0, len(acc.jobCounts))
+		for key, jmap := range acc.jobCounts {
+			disp := acc.display[key]
+			for job, cnt := range jmap {
+				byJob[job] = append(byJob[job], peerIntEntry{name: disp, val: cnt})
+			}
+			if len(acc.crewRounds[key]) >= 5 {
+				uniqEntries = append(uniqEntries, peerIntEntry{name: disp, val: len(jmap)})
+			}
+		}
+		for job, entries := range byJob {
+			if d := buildRankedIntDist(entries, 2, 1, 15); d != nil {
+				target.JobShifts[job] = d
+			}
+		}
+		target.UniqueJobs = buildRankedIntDist(uniqEntries, 1, 1, 1)
+
+		byDept := make(map[string][]peerIntEntry)
+		for key, dmap := range acc.deptCounts {
+			disp := acc.display[key]
+			for dept, cnt := range dmap {
+				byDept[dept] = append(byDept[dept], peerIntEntry{name: disp, val: cnt})
+			}
+		}
+		for dept, entries := range byDept {
+			if d := buildRankedIntDist(entries, 3, 1, 15); d != nil {
+				target.DeptShifts[dept] = d
+			}
+		}
+
+		capEntries := make([]peerIntEntry, 0, len(acc.capRounds))
+		for key, rset := range acc.capRounds {
+			capEntries = append(capEntries, peerIntEntry{name: acc.display[key], val: len(rset)})
+		}
+		target.CaptainFinishes = buildRankedIntDist(capEntries, 1, 1, 1)
+
+		deathEntries := make([]peerIntEntry, 0, len(acc.totalDeaths))
+		for key, cnt := range acc.totalDeaths {
+			deathEntries = append(deathEntries, peerIntEntry{name: acc.display[key], val: cnt})
+		}
+		target.Deaths = buildRankedIntDist(deathEntries, 3, 1, 25)
+
+		killEntries := make([]peerIntEntry, 0, len(acc.kills))
+		for key, cnt := range acc.kills {
+			killEntries = append(killEntries, peerIntEntry{name: acc.display[key], val: cnt})
+		}
+		target.Kills = buildRankedIntDist(killEntries, 2, 1, 20)
+
+		cryoEntries := make([]peerIntEntry, 0, len(acc.cryoLeaves))
+		for key, cnt := range acc.cryoLeaves {
+			if cnt > 0 {
+				cryoEntries = append(cryoEntries, peerIntEntry{name: acc.display[key], val: cnt})
+			}
+		}
+		target.CryoCount = buildRankedIntDist(cryoEntries, 3, 1, 20)
+
+		targetEntries := make([]peerIntEntry, 0, len(acc.targeted))
+		for key, cnt := range acc.targeted {
+			targetEntries = append(targetEntries, peerIntEntry{name: acc.display[key], val: cnt})
+		}
+		target.TargetedCount = buildRankedIntDist(targetEntries, 2, 1, 20)
+
+		commsEntries := make([]peerIntEntry, 0, len(acc.commsTotal))
+		for key, cnt := range acc.commsTotal {
+			commsEntries = append(commsEntries, peerIntEntry{name: acc.display[key], val: cnt})
+		}
+		target.CommsTotal = buildRankedIntDist(commsEntries, 2, 1, 20)
+
+		faxesEntries := make([]peerIntEntry, 0, len(acc.faxesSent))
+		for key, cnt := range acc.faxesSent {
+			faxesEntries = append(faxesEntries, peerIntEntry{name: acc.display[key], val: cnt})
+		}
+		target.FaxesSent = buildRankedIntDist(faxesEntries, 1, 1, 1)
 	}
-	commsEntries := make([]peerIntEntry, 0, len(commsMerged))
-	for _, e := range commsMerged {
-		commsEntries = append(commsEntries, *e)
-	}
-	faxesEntries := make([]peerIntEntry, 0, len(faxesMerged))
-	for _, e := range faxesMerged {
-		faxesEntries = append(faxesEntries, *e)
-	}
-	dists.CommsTotal = buildRankedIntDist(commsEntries, 2, 1, 20)
-	dists.FaxesSent = buildRankedIntDist(faxesEntries, 1, 1, 1)
+
+	finalizeCrewScope(charAcc, dists.CharCrew)
+	finalizeCrewScope(playerAcc, dists.PlayerCrew)
 
 	// 8. Best cash & Worst damage per character/ckey
 	richMinDate := dateFrom
@@ -3188,9 +3602,9 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 				}
 			}
 			wr := roundPct(wins, len(acc.scoredRounds))
-			wrEntries5 = append(wrEntries5, peerFloatEntry{name: ckey, val: wr})
+			wrEntries5 = append(wrEntries5, peerFloatEntry{name: ckey, val: wr, tieVal: len(acc.scoredRounds)})
 			if len(acc.scoredRounds) >= 8 {
-				wrEntries8 = append(wrEntries8, peerFloatEntry{name: ckey, val: wr})
+				wrEntries8 = append(wrEntries8, peerFloatEntry{name: ckey, val: wr, tieVal: len(acc.scoredRounds)})
 			}
 		}
 		delta := 0
@@ -3208,8 +3622,10 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 	dists.AntagRounds = buildRankedIntDist(antagRoundEntries, 1, 1, 1)
 	if len(wrEntries8) >= 10 {
 		dists.AntagWinrate = buildRankedFloatDist(wrEntries8, 5)
+		dists.AntagWinrateMinGames = 8
 	} else {
 		dists.AntagWinrate = buildRankedFloatDist(wrEntries5, 3)
+		dists.AntagWinrateMinGames = 5
 	}
 	dists.YearMMRDelta = buildRankedIntDist(deltaEntries, 1, 1, 1)
 	for roleName, entries := range byAntagRole {
