@@ -664,6 +664,12 @@ func ResolveDiscoveredCharacters(
 
 // GetPlayerWrapped compiles personal year-in-review statistics for a ckey and/or explicit character list.
 func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*PlayerWrappedResponse, error) {
+	return PlayerWithProgress(year, rawCkey, explicitChars, nil)
+}
+
+func PlayerWithProgress(year int, rawCkey string, explicitChars []string, progress Progress) (*PlayerWrappedResponse, error) {
+	const total = 5 + serverPhases + 1
+
 	cacheKey := buildPlayerCacheKey(year, rawCkey, explicitChars)
 	now := time.Now()
 	playerCacheMu.RLock()
@@ -674,6 +680,7 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 	playerCacheMu.RUnlock()
 
 	dateFrom, dateTo, _ := YearDateRange(year)
+	progress.start(0, total, "identity")
 	resp := &PlayerWrappedResponse{
 		Year:        year,
 		Characters:  []string{},
@@ -775,6 +782,7 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		}
 	}
 
+	progress.start(1, total, "crew")
 	nameVariants := BuildNameVariants(resp.Characters)
 
 	monthlyCrew := make(map[int]int)
@@ -783,15 +791,18 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 
 	if len(nameVariants) > 0 {
 		useStandardCrew := fillPlayerCrew(resp, nameVariants, dateFrom, dateTo, monthlyCrew)
+		progress.start(2, total, "deaths")
 		fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, monthlyDeaths, useStandardCrew)
 		fillPlayerTargeted(resp, nameVariants, dateFrom, dateTo)
 	}
+	progress.start(3, total, "awards")
 	fillPlayerAwards(resp, nameVariants, dateFrom, dateTo)
 
 	if resp.Ckey != "" {
 		fillPlayerAntag(resp, dateFrom, dateTo, monthlyAntag)
 	}
 
+	progress.start(4, total, "arena")
 	fillPlayerErroStats(year, resp)
 
 	for m := 1; m <= 12; m++ {
@@ -803,7 +814,9 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 		})
 	}
 
-	fillPlayerRankingsAndBenchmarks(year, resp, isCustomCharSelection)
+	dists := yearDistributions(year, func(done, _ int, stage string) { progress.start(5+done, total, stage) })
+	progress.start(total-1, total, "compare")
+	fillPlayerRankingsAndBenchmarks(year, resp, isCustomCharSelection, dists)
 	resp.Archetype = computeArchetype(resp)
 
 	playerCacheMu.Lock()
@@ -2098,8 +2111,7 @@ func leaderLabel(mean, value, leader string, shared int) string {
 	return fmt.Sprintf("Среднее: %s · Лидер: %s (%s)", mean, value, TruncateRunes(leader, 18))
 }
 
-func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool) {
-	dists := GetYearDistributions(year)
+func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool, dists *YearDistributions) {
 	if dists == nil {
 		return
 	}

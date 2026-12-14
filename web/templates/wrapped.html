@@ -104,8 +104,9 @@
     <!-- Tau Ceti CRT Loading Terminal / Error Banner -->
     <div id="wrapped-status" class="d-none">
         <div class="crt-loading-box">
-            <div class="crt-loading-title">LOADING..<span class="crt-cursor"></span></div>
-            <div class="mt-2 small text-info">Запрос к архивам Центрального командования…</div>
+            <div id="report-stage" class="crt-loading-title" role="status">Запрашиваем архив ЦК…</div>
+            <progress id="report-progress" class="w-100 mt-2" aria-label="Завершённые этапы расчёта"></progress>
+            <div id="report-count" class="small text-info"></div>
         </div>
     </div>
     <div id="wrapped-error" class="alert alert-danger d-none" role="alert"></div>
@@ -612,17 +613,17 @@
 
         <div class="row g-3 mt-1">
             <div class="col-lg-6">
-                <div class="nt-card">
-                    <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
+                <div class="nt-card last-transmission">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
                         <h6 class="text-info mb-0 border-0 pb-0"><i class="fa-solid fa-comment-dots me-1"></i>Последние слова года</h6>
                         <div class="d-flex align-items-center gap-2">
                             <span id="srv-phrases-counter" class="small text-muted"></span>
-                            <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать другие фразы">
-                                <i class="fa-solid fa-arrow-right me-1"></i>Ещё
+                            <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать случайную фразу">
+                                <i class="fa-solid fa-shuffle me-1"></i>Другая фраза
                             </button>
                         </div>
                     </div>
-                    <div id="srv-last-phrases" class="wrapped-quotes-list" aria-live="polite"></div>
+                    <div id="srv-last-phrases" aria-live="polite"></div>
                 </div>
             </div>
             <div class="col-lg-6">
@@ -648,25 +649,23 @@
     <!-- ==================== PERSONAL DASHBOARD ==================== -->
     <div id="player-dashboard" class="d-none">
         <!-- Archetype Hero -->
-        <div id="plr-archetype-banner" class="archetype-banner archetype-nt">
-            <div class="dossier-insignia" aria-hidden="true">
-                <i id="plr-archetype-icon" class="fa-solid fa-rocket"></i>
+        <div id="plr-archetype-banner" class="personnel-file">
+            <div class="personnel-head">
+                <span>ЦК &nbsp; // &nbsp; Личное дело</span>
+                <span>TAU CETI &nbsp; / &nbsp; <span id="plr-edition"></span></span>
             </div>
-            <div class="archetype-copy">
-                <div class="dossier-person-heading">
-                    <div>
-                        <div class="dossier-person-label">Личное дело</div>
-                        <h3 id="plr-identity-line">—</h3>
-                    </div>
-                    <div id="plr-badges-box"></div>
+            <div class="personnel-copy">
+                <div class="personnel-meta">
+                    <span>Архив персонала</span>
+                    <span id="plr-badges-box"></span>
                 </div>
+                <h3 id="plr-identity-line" class="personnel-name">—</h3>
                 <div id="plr-character-names"></div>
-            </div>
-            <div class="dossier-archetype-summary">
                 <div class="dossier-archetype-tag" id="plr-archetype-title">—</div>
                 <div id="plr-archetype-sub">—</div>
                 <p id="plr-archetype-desc">—</p>
             </div>
+            <div class="personnel-photo"><img id="plr-suit" alt=""></div>
             <div id="plr-percentiles-row" class="d-flex flex-wrap gap-2"></div>
         </div>
 
@@ -798,8 +797,8 @@
                     <table class="wrapped-table mb-3" id="plr-victims-table"></table>
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <h6 class="text-info mb-0 border-0 pb-0">Твои последние слова</h6>
-                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-plr-phrases" title="Показать другие фразы">
-                            <i class="fa-solid fa-arrow-right me-1"></i>Ещё
+                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-plr-phrases" title="Показать случайную фразу">
+                            <i class="fa-solid fa-shuffle me-1"></i>Другая фраза
                         </button>
                     </div>
                     <div id="plr-last-phrases"></div>
@@ -929,4 +928,5 @@
 
 {{ template "footer.html" . }}
 
+<script src="/web/static/scripts/personnel.js?v=20261214.5" defer></script>
 <script src="/web/static/scripts/wrapped.js?v=20261215.1" defer></script>

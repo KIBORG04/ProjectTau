@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -85,12 +86,9 @@ func WrappedServerAPIPOST(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
 	}
-	data, err := wrapped.GetServerWrapped(year)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	c.JSON(http.StatusOK, data)
+	sendReport(c, func(progress wrapped.Progress) (any, error) {
+		return wrapped.ServerWithProgress(year, progress)
+	})
 }
 
 func WrappedPlayerCharactersAPIPOST(c *gin.Context) {
@@ -198,10 +196,37 @@ func WrappedPlayerAPIPOST(c *gin.Context) {
 		return
 	}
 
-	res, err := wrapped.GetPlayerWrapped(year, rawCkey, explicitChars)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	sendReport(c, func(progress wrapped.Progress) (any, error) {
+		return wrapped.PlayerWithProgress(year, rawCkey, explicitChars, progress)
+	})
+}
+
+// Streaming is opt-in. Validation happens before the first flush, so malformed
+// requests still get a regular HTTP 400. A final frame carries data or an error.
+func sendReport(c *gin.Context, build func(wrapped.Progress) (any, error)) {
+	if c.GetHeader("Accept") != "application/x-ndjson" {
+		data, err := build(nil)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, data)
 		return
 	}
-	c.JSON(http.StatusOK, res)
+	c.Header("Content-Type", "application/x-ndjson")
+	c.Header("X-Accel-Buffering", "no")
+	encoder := json.NewEncoder(c.Writer)
+	data, err := build(func(done, total int, stage string) {
+		if c.Request.Context().Err() != nil {
+			return
+		}
+		if encoder.Encode(gin.H{"done": done, "total": total, "stage": stage}) == nil {
+			c.Writer.Flush()
+		}
+	})
+	if err != nil {
+		_ = encoder.Encode(gin.H{"error": err.Error()})
+		return
+	}
+	_ = encoder.Encode(gin.H{"data": data})
 }

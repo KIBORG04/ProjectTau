@@ -549,6 +549,108 @@ img { max-width: 100%; }
 
 .page-file { padding: clamp(.85rem, 2.1vw, 1.65rem); }
 
+/* CentCom personnel file, shared by the profile and the annual report. */
+.personnel-file {
+    --file-red: #933828;
+    --file-blue: #142c39;
+    --photo-size: clamp(16rem, 26vw, 23rem);
+    --file-pad: clamp(1rem, 2.4vw, 2.1rem);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--photo-size);
+    align-items: center;
+    isolation: isolate;
+    margin-bottom: 1.35rem;
+    padding: 5px;
+    color: var(--file-blue);
+    background: var(--paper-grain), repeating-linear-gradient(0deg, #354b5c12 0 1px, transparent 1px 27px),
+        linear-gradient(105deg, #fbf1da, #e3cfaf);
+    border: 1px solid #7d796c;
+    outline: 1px solid #233945ab;
+    outline-offset: -6px;
+    box-shadow: 3px 4px 0 -1px #aeaa98, 5px 7px 0 -2px #48545c, var(--paper-shadow);
+}
+.personnel-head, .personnel-meta {
+    display: flex;
+    align-items: center;
+    gap: .4rem 1rem;
+    text-transform: uppercase;
+    font: 700 .85rem/1.35 var(--archive-mono);
+    letter-spacing: .07em;
+}
+.personnel-head {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    padding: .65rem var(--file-pad);
+    background: var(--paper-grain), var(--file-blue);
+    color: #fbebc9;
+    border-bottom: 3px solid var(--file-red);
+}
+.personnel-head::before {
+    content: "";
+    width: 2.8rem;
+    height: 1.1rem;
+    background: repeating-linear-gradient(-60deg, #db6245 0 5px, transparent 5px 9px);
+}
+.personnel-head span:first-child { margin-right: auto; }
+.personnel-copy {
+    min-width: 0;
+    padding: var(--file-pad);
+    border-left: 1px solid #a3473866;
+    margin-left: .85rem;
+}
+.personnel-meta { flex-wrap: wrap; color: var(--file-red); }
+.personnel-meta > span:nth-child(2):not(:empty) {
+    color: var(--file-blue);
+    padding: .1rem .5rem;
+    border: 1px solid;
+}
+.personnel-file .personnel-name {
+    margin: .3rem 0 .5rem;
+    font: 700 clamp(3.1rem, 6vw, 5.5rem)/1.15 var(--archive-heading);
+    color: var(--file-blue);
+    text-transform: none;
+    overflow-wrap: anywhere;
+}
+.personnel-photo {
+    position: relative;
+    margin: 1.2rem 1.6rem 1.25rem .25rem;
+    background: #142c39;
+    border: 6px solid #fff4da;
+    outline: 1px solid #645c49;
+    transform: rotate(1.8deg);
+    box-shadow: 3px 5px 6px #26190b50;
+}
+.personnel-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.personnel-photo::after {
+    content: "СЕКРЕТНО";
+    position: absolute;
+    bottom: 5%;
+    left: -11%;
+    background: var(--paper-grain), #f6e2bd;
+    color: var(--file-red);
+    border: 4px double;
+    padding: .08em .5em .16em;
+    font: 700 calc(var(--photo-size) * .075)/1.2 var(--archive-heading);
+    letter-spacing: .1em;
+    transform: rotate(-9deg);
+    box-shadow: 1px 2px 3px #12233447;
+}
+.personnel-compact { --photo-size: clamp(12rem, 16vw, 15rem); --file-pad: 1.15rem; }
+.personnel-compact .personnel-name { font-size: clamp(2.6rem, 5vw, 4rem); margin-bottom: 1rem; }
+#playerWrappedLink .btn { background: var(--file-blue); border-color: var(--file-blue); color: #fff4da; }
+#playerWrappedLink .btn:hover { background: var(--file-red); }
+@media (max-width: 767.98px) {
+    .personnel-file { --file-pad: .85rem; --photo-size: clamp(7.2rem, 32vw, 13rem); }
+    .personnel-head { gap: .3rem; font-size: clamp(.62rem, 2.3vw, .8rem); letter-spacing: 0; }
+    .personnel-head::before { display: none; }
+    .personnel-copy { margin: 0; border: 0; padding-right: .3rem; }
+    .personnel-meta { font-size: .68rem; letter-spacing: 0; }
+    .personnel-file .personnel-name { font-size: clamp(1.65rem, 7vw, 3rem); }
+    .personnel-photo { margin: .8rem .8rem .8rem .2rem; border-width: 3px; }
+    .personnel-photo::after { font-size: max(.64rem, 2.5vw); }
+    #playerWrappedLink .btn { font-size: .78rem; padding: .35rem .5rem; }
+}
+
 .page-heading {
     position: relative;
     margin-bottom: .95rem;
@@ -1279,4 +1381,31 @@ img { max-width: 100%; }
 @media (min-width: 1100px) {
     .cult-charts { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
     .cult-charts > :only-child { grid-column: 1 / -1; }
+}
+
+.player-roster {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: .35rem;
+    list-style: none;
+    max-height: 32rem;
+    overflow-y: auto;
+    margin: 0;
+    padding: .2rem .3rem .2rem 0;
+}
+.player-roster li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .45rem;
+    border-inline-start: 3px solid var(--steel);
+    background: #e2e9e9;
+    padding: .4rem .55rem;
+    font-size: .85rem;
+    overflow-wrap: anywhere;
+}
+.player-roster b {
+    color: #154d6f;
+    font: 700 .77rem var(--archive-mono);
+    white-space: nowrap;
 }

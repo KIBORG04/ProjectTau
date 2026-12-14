@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	c "ssstatistics/internal/config"
+	"ssstatistics/internal/service/stats/wrapped"
 )
 
 func setupWrappedTestRouter(t *testing.T) *gin.Engine {
@@ -179,6 +181,39 @@ func TestWrappedPostAPIsHeadersAndValidation(t *testing.T) {
 			}
 			if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
 				t.Errorf("POST %s: expected Cache-Control 'private, no-store', got %q", tc.path, got)
+			}
+		})
+	}
+}
+
+func TestReportStream(t *testing.T) {
+	for _, tc := range []struct {
+		name, accept, want string
+		fail               bool
+	}{
+		{"json", "application/json", "42", false},
+		{"cold", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"data\":42}\n", false},
+		{"error", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"error\":\"failed\"}\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(w)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			ctx.Request.Header.Set("Accept", tc.accept)
+			sendReport(ctx, func(progress wrapped.Progress) (any, error) {
+				if progress != nil {
+					progress(0, 11, "overview")
+					if !w.Flushed {
+						t.Fatal("progress buffered until completion")
+					}
+				}
+				if tc.fail {
+					return nil, errors.New("failed")
+				}
+				return 42, nil
+			})
+			if got := w.Body.String(); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
 	}

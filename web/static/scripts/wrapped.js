@@ -22,7 +22,8 @@
         playerHeatmapMapKey: "",
         charts: {},
         nanomapCache: {},
-        srvPhraseOffset: 0,
+        phraseDeck: [],
+        lastQuote: null,
         srvAwardsFilter: "all",
         srvAwardsQuery: "",
         plrPhraseOffset: 0,
@@ -124,7 +125,78 @@
         img.src = target;
     }
 
+    const stageLabels = {
+        overview: "Считаем раунды и ущерб. Бухгалтер уже вышел покурить.",
+        community: "Сверяем архив ERRO. Сколько народу пришло на станцию?",
+        shifts: "Раскладываем смены по месяцам. Где тут кнопка отпуска?",
+        map: "Наносим происшествия на карту. Красного карандаша хватит впритык.",
+        antags: "Изучаем отчёты антагов. СБ просит копию.",
+        votes: "Пересчитываем голоса. Даже за клоуна.",
+        hall: "Собираем рекорды и последние слова. Диктофон пережил всех.",
+        manifest: "Поднимаем манифесты за год. У ГП закончились скрепки.",
+        owners: "Сопоставляем персонажей с аккаунтами. Усы не помогут.",
+        jobs: "Сводим топы профессий. Кто опять забрал все смены?",
+        ranks: "Сравниваем результаты антагов. Синдикат требует пересчёта.",
+        identity: "Ищем личное дело. Оно под папкой «Не открывать».",
+        crew: "Сверяем смены экипажа. Табель слегка обгорел.",
+        deaths: "Считаем смерти и покушения. Морг на второй линии.",
+        awards: "Проверяем награды и рольки. Медали звенят подозрительно.",
+        arena: "Читаем сводки ERRO. После шаттла тоже есть жизнь.",
+        compare: "Сверяем ваши места в топах. Печать уже наготове.",
+    };
+    let reportId = 0;
+    let stageTimer;
+
+    function showStage(label, prefix = "") {
+        clearInterval(stageTimer);
+        const started = performance.now();
+        $("#report-stage").text(label);
+        const tick = () => {
+            const seconds = Math.floor((performance.now() - started) / 1000);
+            $("#report-count").text(prefix + "Прошло " + seconds + " с");
+        };
+        tick();
+        stageTimer = setInterval(tick, 1000);
+    }
+
+    async function requestReport(url, payload, id) {
+        const response = await fetch(url, {
+            method: "POST", headers: {"Content-Type": "application/json", Accept: "application/x-ndjson"},
+            body: JSON.stringify(payload),
+        });
+        if (!response.ok) throw {responseJSON: await response.json()};
+        if (!response.headers.get("content-type")?.includes("application/x-ndjson")) return response.json();
+        const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let pending = "";
+        for (;;) {
+            const {value, done} = await reader.read();
+            if (id !== reportId) { await reader.cancel(); return; }
+            if (done) throw new Error("Incomplete report");
+            pending += value;
+            const lines = pending.split("\n");
+            pending = lines.pop();
+            for (const line of lines) {
+                if (!line) continue;
+                const frame = JSON.parse(line);
+                if (frame.error) throw {responseJSON: frame};
+                if (frame.data) {
+                    $("#report-progress").attr({max: 1, value: 1});
+                    showStage("Сводка получена. Раскладываем улики по столу…");
+                    return frame.data;
+                }
+                showStage(stageLabels[frame.stage] || "Обрабатываем архив ЦК…", `Этап ${frame.done + 1} из ${frame.total} · `);
+                $("#report-progress").attr({max: frame.total, value: frame.done});
+            }
+        }
+    }
+
     function setLoading(loading, errMsg) {
+        reportId++;
+        clearInterval(stageTimer);
+        if (loading) {
+            $("#report-progress").removeAttr("value");
+            showStage("Запрашиваем архив ЦК. Дежурный ищет ключи…");
+        }
         $("#wrapped-status").toggleClass("d-none", !loading);
         if (errMsg) {
             $("#wrapped-error").text(errMsg).removeClass("d-none");
@@ -139,6 +211,7 @@
     }
 
     function syncModeButtons() {
+        setLoading(false);
         const isServer = state.mode === "server";
         $("#btn-mode-server").toggleClass("active", isServer);
         $("#btn-mode-player").toggleClass("active-syndie", !isServer);
@@ -212,7 +285,7 @@
             const yr = parseInt($(this).data("year"), 10);
             if (!yr || yr === state.year) return;
             state.year = yr;
-            state.srvPhraseOffset = 0;
+            state.phraseDeck = [];
             state.srvAwardsFilter = "all";
             state.srvAwardsQuery = "";
             $("#srv-awards-search").val("");
@@ -316,11 +389,11 @@
             const idx = parseInt($(this).data("idx"), 10);
             if (isNaN(idx) || !state.discoveredChars[idx]) return;
             const ch = state.discoveredChars[idx];
-            if (!state.ckey && ch.active && state.discoveredChars.filter(c => c.active).length <= 1) {
+            if (ch.active && state.discoveredChars.filter(c => c.active).length <= 1) {
                 return;
             }
             ch.active = !ch.active;
-            renderCharChips();
+            $(this).toggleClass("active", ch.active).attr("aria-pressed", String(ch.active));
             scheduleCharsRecalc();
         });
 
@@ -498,10 +571,6 @@
         // Shuffle quotes & filter/search awards
         $("#btn-shuffle-srv-phrases").on("click", () => {
             if (!state.serverData) return;
-            const list = state.serverData.hall_of_fame.last_phrases || [];
-            if (list.length <= 8) return;
-            const next = state.srvPhraseOffset + 8;
-            state.srvPhraseOffset = next < list.length ? next : 0;
             renderServerQuotes(true);
         });
 
@@ -632,8 +701,10 @@
 
         // Single token: try ckey first, fall back to character name in year
         setLoading(true);
+        const id = reportId;
         try {
             const disc = await postJSON("/api/wrapped/player/characters", { year: state.year, ckey: val });
+            if (id !== reportId) return;
             if (disc && disc.resolved_ckey) {
                 await applyDiscoveredCharacters(disc, []);
                 return;
@@ -642,6 +713,7 @@
 
         try {
             const chars = await postJSON("/api/wrapped/search_character", { year: state.year, q: val });
+            if (id !== reportId) return;
             if (Array.isArray(chars) && chars.length > 0) {
                 const exact = chars.find(c => c.name.toLowerCase() === val.toLowerCase());
                 await openCharacterDossier([exact ? exact.name : chars[0].name]);
@@ -649,6 +721,7 @@
             }
         } catch (e) { /* ignore */ }
 
+        if (id !== reportId) return;
         setLoading(false, `Игрок (ckey) или персонаж «${val}» за ${state.year} год не найден.`);
     }
 
@@ -684,11 +757,14 @@
 
     async function runPlayerLookup(rawCkey, presetChars) {
         setLoading(true);
+        const id = reportId;
         $("#player-dashboard").addClass("d-none");
         try {
             const disc = await postJSON("/api/wrapped/player/characters", { year: state.year, ckey: rawCkey });
+            if (id !== reportId) return;
             await applyDiscoveredCharacters(disc, presetChars);
         } catch (xhr) {
+            if (id !== reportId) return;
             setLoading(false, xhr.responseJSON?.error || "Не удалось найти игрока с таким ckey.");
         }
     }
@@ -725,9 +801,9 @@
             if (state.ckey && ch.shifts === 0) return;
             const cls = ch.active ? "active" : "";
             const badge = ch.shifts !== null && ch.shifts !== undefined
-                ? `<span class="chip-count">${ch.shifts} смен</span>`
+                ? `<span class="chip-count">${pluralRu(ch.shifts, "смена", "смены", "смен")}</span>`
                 : `<span class="chip-count">ручн.</span>`;
-            html += `<span class="char-chip ${cls}" data-idx="${idx}">${esc(ch.name)} ${badge}</span>`;
+            html += `<button type="button" class="char-chip ${cls}" data-idx="${idx}" aria-pressed="${ch.active}">${esc(ch.name)} ${badge}</button>`;
         });
         if (!html) {
             html = `<span class="text-muted small">Связанных персонажей не найдено — вы можете открыть досье отдельно по имени персонажа в поиске выше.</span>`;
@@ -737,12 +813,14 @@
 
     async function loadServerWrapped(year) {
         setLoading(true);
+        const id = reportId;
         $("#server-dashboard").addClass("d-none");
         syncActionButtons(false);
         try {
-            const data = await postJSON("/api/wrapped/server", { year });
-            if (state.mode !== "server" || state.year !== year) return;
+            const data = await requestReport("/api/wrapped/server", { year }, id);
+            if (id !== reportId || state.mode !== "server" || state.year !== year) return;
             state.serverData = data;
+            state.phraseDeck = [];
             state.heatmapMapKey = (data.heatmap.maps && data.heatmap.maps[0]) ? data.heatmap.maps[0].map_key : "box";
             state.heatmapActiveHotspot = -1;
             srvCam.setMap(state.heatmapMapKey, true);
@@ -752,7 +830,7 @@
             syncActionButtons(true);
             drawPoster();
         } catch (xhr) {
-            if (state.mode !== "server" || state.year !== year) return;
+            if (id !== reportId || state.mode !== "server" || state.year !== year) return;
             setLoading(false, xhr.responseJSON?.error || "Ошибка загрузки серверных итогов.");
         }
     }
@@ -760,15 +838,16 @@
     async function loadPlayerWrapped(ckey, chars) {
         const year = state.year;
         setLoading(true);
+        const id = reportId;
         $("#player-dashboard").addClass("d-none");
         syncActionButtons(false);
         try {
-            const data = await postJSON("/api/wrapped/player", {
+            const data = await requestReport("/api/wrapped/player", {
                 year,
                 ckey: ckey || "",
                 chars: Array.isArray(chars) ? chars : [],
-            });
-            if (state.mode !== "player" || state.year !== year) return;
+            }, id);
+            if (id !== reportId || state.mode !== "player" || state.year !== year) return;
             state.playerData = data;
             state.plrPhraseOffset = 0;
             state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
@@ -779,7 +858,7 @@
             syncActionButtons(true);
             drawPoster();
         } catch (xhr) {
-            if (state.mode !== "player" || state.year !== year) return;
+            if (id !== reportId || state.mode !== "player" || state.year !== year) return;
             setLoading(false, xhr.responseJSON?.error || "Ошибка загрузки личного досье.");
         }
     }
@@ -1052,6 +1131,26 @@
         renderServerMedalsAchievements();
     }
 
+    const communityBarLabels = {
+        id: "communityBarLabels",
+        afterDatasetsDraw(chart) {
+            const {ctx} = chart;
+            const horizontal = chart.options.indexAxis === "y";
+            const values = chart.data.datasets[0].data;
+            ctx.save();
+            ctx.fillStyle = "#1d2732";
+            ctx.font = "bold 12px monospace";
+            ctx.textAlign = horizontal ? "left" : "center";
+            ctx.textBaseline = horizontal ? "middle" : "bottom";
+            chart.getDatasetMeta(0).data.forEach((bar, i) => {
+                const x = horizontal ? bar.x + 6 : bar.x;
+                const y = horizontal ? bar.y : bar.y - 4;
+                ctx.fillText(fmtNum(values[i]), x, y, horizontal ? 42 : Math.max(12, bar.width + 5));
+            });
+            ctx.restore();
+        }
+    };
+
     function renderCommunity({ monthly = [], cohorts = [], bans, whitelist, library }) {
         const activity = [];
         const records = [];
@@ -1065,55 +1164,97 @@
         </table>`;
         const panel = (selector, cards, columns) => $(selector)
             .toggleClass("d-none", !cards.length)
-            .addClass(`row-cols-1 row-cols-lg-${columns}`).html(cards.join(""));
-        destroyChart("chart-srv-online");
+            .removeClass("row-cols-lg-1 row-cols-lg-2").addClass(`row-cols-1 row-cols-lg-${columns || 1}`).html(cards.join(""));
+        destroyChart("chart-srv-newcomers");
+        destroyChart("chart-srv-playtime");
         if (monthly.length) {
-            const logins = sum(monthly, "logins");
-            const night = sum(monthly, "night");
-            const share = logins ? ` (${fmtNum(Math.round(night * 1000 / logins) / 10)}%)` : "";
-            activity.push(card("Игроки по месяцам", `
-                <div class="small mb-2"><b>${fmtNum(logins)}</b> входов, из них ночью <b>${fmtNum(night)}${share}</b></div>
-                <div class="chart-box"><canvas id="chart-srv-online"></canvas></div>`));
+            const newcomers = sum(monthly, "new");
+            const joined = cohorts.find(c => c.joined === state.year);
+            const tenure = joined && joined.active === newcomers
+                ? `Из них 1 000 минут набрали <b>${fmtNum(joined.retained)}</b>, 10 000 минут — <b>${fmtNum(joined.veterans)}</b>.`
+                : "";
+            activity.push(card("Новые аккаунты по месяцам", `
+                <div class="community-total">${pluralRu(newcomers, "новый аккаунт", "новых аккаунта", "новых аккаунтов")} <small>за год</small></div>
+                <div class="small">По данным ERRO о первом входе на станцию. Один человек может иметь несколько аккаунтов. ${tenure}</div>
+                <div class="chart-box"><canvas id="chart-srv-newcomers" role="img"></canvas></div>`));
         }
         if (cohorts.length) {
             const active = sum(cohorts, "active");
-            const main = cohorts.reduce((best, c) => c.logins > best.logins ? c : best);
-            const thresholds = ["retained", "veterans", "hardcore"].map(k => sum(cohorts, k));
-            activity.push(card("Экипаж по году первого входа", `
+            activity.push(card("Стаж активных игроков", `
                 <div class="community-total">${fmtNum(active)} <small>активных за год</small></div>
-                <p class="small">Чаще всего заходили игроки набора ${main.joined} года.
-                    На их счету <b>${fmtNum(main.logins)}</b> входов.</p>
-                ${table(["Наиграно", "Игроков"], ["1 000+ мин", "10 000+ мин", "50 000+ мин"].map((name, i) => [name, thresholds[i]]))}
-                <details class="mt-2 small"><summary>Все годы первого входа</summary>
-                    ${table(["Год", "Игроков", "Входов"], cohorts.map(c => [c.joined, c.active, c.logins]))}
+                <div class="small">Сколько игроков достигло каждого порога за всё время. Игрок с 50 000 минутами входит во все три группы.</div>
+                <div class="chart-box"><canvas id="chart-srv-playtime" role="img"></canvas></div>
+                <details class="mt-2 small"><summary>Игроки по году знакомства со станцией</summary>
+                    ${table(["Год", "Игроков"], cohorts.map(c => [c.joined, c.active]))}
                 </details>`));
         }
-        panel("#srv-community-activity", activity, 2);
-        if (monthly.length) {
-            makeChart("chart-srv-online", {
+        panel("#srv-community-activity", activity, Math.min(2, activity.length));
+        if (cohorts.length) {
+            const labels = ["1 000+ мин", "10 000+ мин", "50 000+ мин"];
+            const values = ["retained", "veterans", "hardcore"].map(k => sum(cohorts, k));
+            $("#chart-srv-playtime").attr("aria-label", labels.map((l,i) => `${l} — ${values[i]} игроков`).join(", "));
+            const options = paperSingleChartOptions();
+            options.plugins.legend.display = false;
+            options.indexAxis = "y";
+            options.scales.x.beginAtZero = true;
+            options.scales.x.ticks.precision = 0;
+            options.scales.y.grid.display = false;
+            options.layout = {padding: {right: 46}};
+            makeChart("chart-srv-playtime", {
                 type: "bar",
-                data: {
-                    labels: monthly.map(m => MONTHS_RU[m.month - 1]),
-                    datasets: [
-                        { label: "Уникальные", data: monthly.map(m => m.unique), backgroundColor: "#366887" },
-                        { label: "Новые", data: monthly.map(m => m.new), backgroundColor: "#a66b1e" },
-                    ],
-                },
-                options: paperSingleChartOptions(),
+                data: {labels, datasets: [{label: "Игроков", data: values, maxBarThickness: 38,
+                    backgroundColor: ["#325f81", "#227769", "#aa6418"]}]},
+                options,
+                plugins: [communityBarLabels],
+            });
+        }
+        if (monthly.length) {
+            const labels = monthly.map(m => MONTHS_RU[m.month - 1]);
+            const values = monthly.map(m => m.new);
+            const peak = Math.max(...values);
+            $("#chart-srv-newcomers").attr("aria-label", labels.map((l, i) => `${l} — ${values[i]}`).join(", "));
+            const options = paperSingleChartOptions();
+            options.plugins.legend.display = false;
+            options.scales.y.ticks.precision = 0;
+            options.scales.y.grace = "12%";
+            makeChart("chart-srv-newcomers", {
+                type: "bar",
+                data: { labels, datasets: [{ label: "Новые аккаунты", data: values,
+                    backgroundColor: values.map(n => n === peak ? "#aa6418" : "#366887") }] },
+                options,
+                plugins: [communityBarLabels],
             });
         }
         if (bans) {
             const types = { PERMABAN: "Бан навсегда", TEMPBAN: "Временный бан", JOB_PERMABAN: "Постоянный джоббан",
                 JOB_TEMPBAN: "Временный джоббан", CHAT_TEMPBAN: "Мут чата" };
-            const jobs = Object.entries(bans.by_job).sort((a, b) => b[1] - a[1]);
-            records.push(card("Архив блокировок", `
-                ${table(["Тип", "Записей"], Object.entries(bans.by_type).map(([k, v]) => [types[k] || k, v]))}
-                <p class="small mt-2 mb-1">Снято блокировок — <b>${fmtNum(bans.unbanned)}</b>.
-                    Общий срок — <b>${fmtNum(Math.round(bans.minutes / 60))} ч</b>.</p>
-                <div class="small text-muted">Стаж до 1 000 мин — ${fmtNum(bans.rookies)} записей,
-                    свыше 10 000 мин — ${fmtNum(bans.veterans)}.</div>
-                ${jobs.length ? `<details class="small mt-2"><summary>Блокировки по ролям</summary>
-                    ${table(["Роль", "Записей"], jobs)}</details>` : ""}`));
+            const counts = Object.entries(bans.by_type).sort((a, b) => b[1] - a[1]);
+            const total = counts.reduce((n, [, count]) => n + count, 0);
+            records.push(`<div class="col"><section class="brig-record">
+                <div class="brig-heading"><h3><i class="fa-solid fa-handcuffs"></i> Космо-ГУЛАГ</h3><span>СБ // ${state.year}</span></div>
+                <div class="brig-total"><strong>${fmtNum(total)}</strong> записей о блокировках</div>
+                <div class="brig-types">${counts.map(([type, count]) =>
+                    `<div><span>${esc(types[type] || type)}</span> <b>${fmtNum(count)}</b></div>`).join("")}</div>
+                <div class="brig-sentence"><span>Общий срок <b>${fmtNum(Math.round(bans.minutes / 60))} ч</b></span>
+                    <span>Снято блокировок <b>${fmtNum(bans.unbanned)}</b></span></div>
+                <div class="brig-tenure">Стаж до 1 000 мин — ${fmtNum(bans.rookies)} записей · Свыше 10 000 мин — ${fmtNum(bans.veterans)}</div>
+            </section></div>`);
+            const jobs = Object.entries(bans.by_job).sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+            if (jobs.length) {
+                let place = 1;
+                records.push(`<div class="col"><section class="brig-jobs">
+                    <div class="brig-heading"><h3><i class="fa-solid fa-user-lock"></i> Блокировки по ролям</h3>
+                        <span>${pluralRu(jobs.length, "роль", "роли", "ролей")}</span></div>
+                    <div class="brig-job-list" role="region" aria-label="Все блокировки по ролям" tabindex="0">
+                        ${jobs.map(([role, count], i) => {
+                            if (i && jobs[i-1][1] !== count) place = i + 1;
+                            return `<div class="brig-job"><span>#${place}</span>
+                                <div>${esc(role)}<div class="brig-track"><div style="width:${100*count / Math.max(1,jobs[0][1])}%"></div></div></div>
+                                <b>${fmtNum(count)}</b></div>`;
+                        }).join("")}
+                    </div>
+                </section></div>`);
+            }
         }
         if (whitelist) {
             const roles = Object.entries(whitelist).sort((a, b) => b[1].granted - a[1].granted);
@@ -1131,7 +1272,7 @@
                 <p class="small">${fmtNum(chars)} знаков${books ? `, в среднем ${fmtNum(Math.round(chars / books))} на книгу` : ""}.</p>
                 ${table(["Раздел", "Книг"], categories.map(([k, v]) => [names[k] || k, v.books]))}`));
         }
-        panel("#srv-community-records", records, 3);
+        panel("#srv-community-records", records, Math.min(2, records.length));
     }
 
     function renderJobLeaders(boards) {
@@ -1410,28 +1551,35 @@
     function renderServerQuotes(animate = false) {
         const hall = state.serverData?.hall_of_fame;
         const list = hall?.last_phrases || [];
-        const pageSize = 8;
-        $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length <= pageSize);
-        if (list.length === 0) {
-            $("#srv-phrases-counter").text("");
-            $("#srv-last-phrases").html('<div class="text-muted small">Нет данных</div>');
+        const notes = $("#srv-last-phrases");
+        $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length < 2);
+        if (!list.length) {
+            $("#srv-phrases-counter").empty();
+            notes.text("Нет данных");
             return;
         }
-        const startIdx = state.srvPhraseOffset;
-        const slice = list.slice(startIdx, startIdx + pageSize);
-        const startNum = startIdx + 1;
-        const endNum = startIdx + slice.length;
-        $("#srv-phrases-counter").text(`Подборка: ${startNum}–${endNum} из ${list.length} · В журнале: ${fmtNum(hall.total_last_phrases ?? list.length)}`);
-        const notes = $("#srv-last-phrases");
-        notes.html(slice.map((q, index) =>
-            `<div class="quote-card quote-slip${animate ? " quote-slip-new" : ""}" data-paper="${(index + Math.floor(startIdx / pageSize)) % 4}" style="--slip-delay: ${index * 23}ms">
-                <div class="fst-italic">«${esc(q.text)}»</div>
-                <div class="small text-muted mt-1">— <b class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</b> (${esc(q.role)}),
-                    <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a> (${esc(q.date)})
-                </div>
-            </div>`
-        ).join(""));
-        notes.scrollTop(0);
+        if (!state.phraseDeck.length) {
+            // Shuffle a copy so cached server data keeps its original order.
+            const deck = list.slice();
+            for (let i = deck.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [deck[i], deck[j]] = [deck[j], deck[i]];
+            }
+            if (deck.length > 1 && deck[deck.length - 1] === state.lastQuote) {
+                [deck[0], deck[deck.length - 1]] = [deck[deck.length - 1], deck[0]];
+            }
+            state.phraseDeck = deck;
+        }
+        const q = state.lastQuote = state.phraseDeck.pop();
+        $("#srv-phrases-counter").text(`В журнале · ${fmtNum(hall.total_last_phrases ?? list.length)}`);
+        notes.html(`<figure class="quote-slip${animate ? " quote-slip-new" : ""}">
+            <blockquote>«${esc(q.text)}»</blockquote>
+            <figcaption>
+                <button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</button>
+                ${q.role ? ` · ${esc(q.role)}` : ""}
+                <div><a class="wrapped-link" href="/round/${q.round_id}">Раунд #${q.round_id}</a> · ${esc(q.date)}</div>
+            </figcaption>
+        </figure>`);
     }
 
     function renderServerMedalsAchievements() {
@@ -2966,8 +3114,7 @@
     // ==================== RENDER PLAYER ====================
     function renderPlayerDashboard(d) {
         const arch = d.archetype;
-        const themeClass = `archetype-${arch.theme || "nt"}`;
-        $("#plr-archetype-banner").attr("class", `archetype-banner ${themeClass}`);
+        portrait.src = personnelPortrait(d.ckey);
         const characters = d.characters || [];
         $("#plr-identity-line").text(d.ckey || characters[0] || "Сотрудник станции");
         const names = d.ckey ? characters : characters.slice(1);
@@ -2976,7 +3123,7 @@
         $("#plr-archetype-title").text(arch.title);
         $("#plr-archetype-sub").text(arch.subtitle);
         $("#plr-archetype-desc").text(arch.description);
-        $("#plr-archetype-icon").attr("class", `fa-solid ${arch.icon || "fa-rocket"}`);
+        $("#plr-edition").text(d.year);
 
         $("#plr-percentiles-row").html((d.percentiles || []).map(p => {
             const cls = p.rank === 1 ? "percentile-pill pill-rank-1" : "percentile-pill";
@@ -2985,12 +3132,8 @@
 
         renderPlayerRankingsAndBenchmarks(d);
 
-        let badgesHtml = "";
-        if (d.mmr) {
-            const mmrLabel = state.year < state.newestYear ? `Текущий MMR: ${d.mmr}` : `MMR: ${d.mmr}`;
-            badgesHtml += `<span class="paper-label mmr-label"><i class="fa-solid fa-crosshairs" aria-hidden="true"></i><b>${esc(mmrLabel)}</b></span>`;
-        }
-        $("#plr-badges-box").html(badgesHtml);
+        const mmrLabel = state.year < state.newestYear ? "Текущий MMR" : "MMR";
+        $("#plr-badges-box").text(d.mmr ? `${mmrLabel} ${d.mmr}` : "");
 
         // Character Bio Card
         const bio = d.crew.favorite_bio;
@@ -3011,7 +3154,7 @@
 
         // KPI
         $("#plr-total-shifts").text(fmtNum(d.crew.total_shifts));
-        $("#plr-active-days").text(`${fmtNum(d.crew.active_days)} активных дней`);
+        $("#plr-active-days").text(pluralRu(d.crew.active_days, "активный день", "активных дня", "активных дней"));
         $("#plr-survival").text(`${d.crew.survival_rate}%`);
         $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
         $("#plr-antag-rounds").text(fmtNum(d.antag.antag_rounds));
@@ -3446,47 +3589,175 @@
     }
 
     // ==================== POSTER CANVAS (1200x630) ====================
+    const portrait = document.getElementById("plr-suit");
+    const grain = new Image();
+    grain.src = "/web/static/images/archive-grain.png";
+    const reportReady = Promise.all([
+        grain.decode().catch(() => {}),
+        document.fonts.load("600 34px Caveat", "Центком"),
+        document.fonts.load("700 32px Oswald", "Личное дело Tau Ceti"),
+    ]).catch(() => {});
+
+    // Prefer station mishaps over routine attendance. Keep the API's ordering within a group.
+    const posterAwards = new Map([
+        ["Постоянный клиент Морга", ["Абонемент в морг", "Свою каталку узнаёте по скрипу.", "%s за год", true]],
+        ["Мастер криосна", ["Ипотека на криопод", "В крио уже лежат ваши тапочки.", "В крио %s", true]],
+        ["Контракты на твою голову", ["Любимчик Синдиката", "Агентам уже лень заново печатать ваше фото.", "Цель Синдиката %s", true]],
+        ["Губка для урона (рекорд)", ["Краш-тест медбея", "Сканер попросил второе мнение.", "%s за смену", true]],
+        ["Жертв за Генокрада", ["Шведский стол", "Весь экипаж как одна большая ДНК.", "Генокрад · %s", true]],
+        ["Корреспондент Центкома", ["Бумажный террор", "Факс на ЦК первым запросил эвакуацию.", "%s в Центком", true]],
+        ["Голос интеркома и факсов", ["Радио «Опять я»", "На станции закончились кнопки отключения звука.", "Связь с экипажем · %s"]],
+        ["Закупы в Аплинке (TC)", ["Корзина Синдиката", "Вы тоже читаете отзывы перед покупкой емага?", "%s в аплинке"]],
+        ["Боевой счёт (фраги)", ["Поставщик морга", "Патологоанатом просит сбавить темп.", "%s за год"]],
+        ["Гладиатор Арены (EORG)", ["После титров", "Для всех смена кончилась. Для вас началась.", "%s на арене"]],
+        ["Богатейший чек смены", ["Олигарх Каргонии", "Шаттл можно было просто купить.", "Лучший чек · %s"]],
+        ["До конца смены (без ливов)", ["Заперт на работе", "Шаттл улетает только после вашей подписи.", "%s смен без лива"]],
+        ["Активность на рольках", ["Двойная бухгалтерия", "Зарплата от НТ, премия от Синдиката.", "%s за антага"]],
+        ["Универсал профессий", ["Весь штат в одном лице", "ГП уже выдаёт вам чистые карты и маркер.", "Освоено · %s"]],
+        ["Работяга года (смены)", ["Прописка на станции", "За койку в дорме уже приходит квартплата.", "%s за год"]],
+        ["Посещаемость (дни)", ["Прогульщик Земли", "Последний раз видели дома до стыковки.", "%s на станции"]],
+        ["Индекс выживаемости", ["Вне очереди на шаттл", "Клонировка скучает по вам.", "Выживаемость · %s"]],
+        ["Награды и ачивки года", ["Ёлка Центкома", "Китель уже тяжелее скафандра.", "%s за год"]],
+        ["Винрейт антагониста", ["Гроза отчётности СБ", "СБ просит перенести вас на другую смену.", "Победы антага · %s"]],
+        ["Глобальный рейтинг MMR", ["Ревизор матчмейкинга", "После вашего входа баланс ушёл в крио.", "Рейтинг · %s"]],
+        ["Прирост MMR за год", ["Карьерный шаттл", "Лестницу убрали. Вы и так летите вверх.", "%s за год"]],
+        ["Выполнено целей Синдиката", ["Ударник Синдиката", "План выполнен. Премия в тайниках.", "Синдикат · %s"]],
+    ]);
+
+    function posterNominations(rankings) {
+        const entries = [];
+        for (const rank of rankings || []) {
+            if (!rank.rank || !rank.total_peers || !rank.value_label) continue;
+            let award = posterAwards.get(rank.title);
+            if (!award && rank.title.startsWith("Роль: ")) {
+                award = ["Двойная жизнь", "Гардероб запасной личности оплачен компанией.", rank.title.slice(6) + " · %s"];
+            }
+            if (!award && rank.category === "job") {
+                award = ["Сросся с ID-картой", "ГП даже не спрашивает, какую должность выдать.", rank.title.replace(/^Должность: /, "") + " · %s"];
+            }
+            if (!award && rank.category === "dept") {
+                award = ["Часть интерьера", "При переезде отдела вас внесли в опись.", rank.title.replace(/^Отдел: /, "") + " · %s"];
+            }
+            if (!award || entries.some(e => e.title === award[0])) continue;
+            const [title, line, metric, priority = false] = award;
+            const value = rank.value_label.replace(/^(\d+) раз$/, (_, n) => pluralRu(n, "раз", "раза", "раз"));
+            entries.push({rank, title, line, result: metric.replace("%s", value), priority});
+        }
+        return entries.sort((a, b) => Number(b.priority) - Number(a.priority)).slice(0, 3);
+    }
+
+    portrait.addEventListener("load", () => {
+        if (state.mode === "player" && state.playerData) drawPoster();
+    });
+    reportReady.then(() => {
+        if (state.mode === "player" && state.playerData) drawPoster();
+    });
+
     function drawPoster() {
         const canvas = document.getElementById("wrapped-poster-canvas");
         if (canvas) drawPosterToCanvas(canvas);
     }
 
-    function getPosterThemeColors(isPlayer) {
-        const theme = isPlayer ? (state.playerData.archetype.theme || "nt") : "nt";
-        switch (theme) {
-            case "syndicate":
-                return {
-                    isSyndie: true,
-                    bg0: "#630404", bg1: "#250202",
-                    barColor: "#910101",
-                    border: "#ef4444", ink: "#fdf2f2", muted: "#d7a6a6",
-                    accent: "#ff6b6b", sub: "#ffd166", stamp: "SYNDICATE"
-                };
-            case "medbay":
-                return {
-                    isSyndie: false,
-                    bg0: "#eff6f5", bg1: "#deecea",
-                    barColor: "#0e8a84",
-                    border: "#5c8c89", ink: "#1d2732", muted: "#4c5d6a",
-                    accent: "#0e8a84", sub: "#0a5f5b", stamp: "MEDBAY CLEAR"
-                };
-            case "gold":
-                return {
-                    isSyndie: false,
-                    bg0: "#fbf3df", bg1: "#f0e1be",
-                    barColor: "#b5820d",
-                    border: "#a3833b", ink: "#1d2732", muted: "#5c5036",
-                    accent: "#b5820d", sub: "#7a5000", stamp: "COMMENDED"
-                };
-            default:
-                return {
-                    isSyndie: false,
-                    bg0: "#fbf3e5", bg1: "#eee1cc",
-                    barColor: "#4f687e",
-                    border: "#4f687e", ink: "#1d2732", muted: "#4c5d6a",
-                    accent: "#1c71b1", sub: "#104f7b", stamp: "APPROVED"
-                };
+    function drawPlayerPoster(ctx, d) {
+        const ink = "#142c39", red = "#953626", paper = "#fff1d4", muted = "#43555b";
+        const mono = size => `bold ${size}px Consolas, monospace`;
+        const heading = size => `700 ${size}px Oswald, sans-serif`;
+        const text = (value, x, y, width, font, color = ink) => {
+            ctx.font = font;
+            ctx.fillStyle = color;
+            ctx.fillText(value, x, y, width);
+        };
+        const rect = (x, y, w, h, color) => {
+            ctx.fillStyle = color;
+            ctx.fillRect(x, y, w, h);
+        };
+        const awards = posterNominations(d.rankings);
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        const stock = ctx.createLinearGradient(10, 0, 1150, 630);
+        stock.addColorStop(0, "#fff4dd");
+        stock.addColorStop(1, "#e5cfaa");
+        rect(0, 0, 1200, 630, stock);
+        for (let y = 102; y < 610; y += 27) rect(20, y, 1160, 1, "#32475816");
+        rect(48, 85, 1, 525, "#97312b70");
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(19, 19, 1162, 592);
+        rect(20, 20, 1160, 62, ink);
+        rect(20, 82, 1160, 4, red);
+        drawPosterNanotrasenEmblem(ctx, 44, 34, 70, 34, paper);
+        text("ЦЕНТКОМ   //   ЛИЧНОЕ ДЕЛО", 142, 59, 484, mono(23), paper);
+        text(`TAU CETI STATION  /  ${d.year}`, 814, 59, 340, mono(23), paper);
+        for (let i = 0; i < 6; i++) {
+            ctx.save();
+            ctx.translate(684 + i * 12, 51);
+            ctx.transform(1, 0, -.52, 1, 0, 0);
+            rect(0, -12, 6, 24, "#df674a");
+            ctx.restore();
         }
+
+        text(d.ckey || "Сотрудник НТ", 67, 193, 564, heading(97));
+        text(awards[0]?.line || "Личное дело съел Иан.", 70, 249, 563, "600 36px Caveat, cursive", "#184263");
+        rect(70, 268, 568, 3, ink);
+        if (!awards.length) {
+            text("ВНЕ РЕЙТИНГА", 70, 410, 550, heading(54), red);
+            text("Пока недостаточно данных для номинаций.", 70, 456, 555, mono(20));
+        }
+        const rowHeight = 300 / (awards.length || 1);
+        awards.forEach(({rank, title, result}, i) => {
+            const mid = 272 + rowHeight * (i + .5);
+            const single = awards.length === 1;
+            const x = single ? 264 : 209;
+            const w = 640 - x;
+            if (i) rect(70, mid - rowHeight / 2, 568, 1, "#142c3970");
+            text("#" + rank.rank, 70, mid + 9, x - 84, heading(single ? 87 : 53), red);
+            text("из " + fmtNum(rank.total_peers), 73, mid + (single ? 45 : 34), x - 88, mono(single ? 22 : 17), muted);
+            text(title.toUpperCase(), x, mid - (single ? 10 : 1), w, heading(single ? 42 : 32));
+            const tied = rank.shared_with;
+            const note = tied ? "Место делят " + pluralRu(tied + 1, "игрок", "игрока", "игроков") : "";
+            if (single) {
+                text(result, x, mid + 29, w, mono(23));
+                if (tied) text(note, x, mid + 60, w, mono(20), red);
+            } else {
+                text(result + (tied ? "  /  " + note.toLowerCase() : ""), x, mid + 27, w, mono(19), tied ? red : muted);
+            }
+        });
+        rect(70, 572, 568, 2, ink);
+        text("NSS EXODUS    /    АРХИВ ПЕРСОНАЛА", 71, 596, 471, mono(16), muted);
+        for (let i = 0; i < 25; i++) rect(537 + i * 4, 580, i % 4 === 2 ? 3 : 1, 17, ink);
+
+        // A print tucked into the file with a rubber stamp over its lower corner.
+        ctx.save();
+        ctx.translate(916, 348);
+        ctx.rotate(.026);
+        ctx.shadowColor = "#211a1073";
+        ctx.shadowBlur = 9;
+        ctx.shadowOffsetY = 5;
+        rect(-239, -239, 478, 478, paper);
+        ctx.shadowColor = "transparent";
+        ctx.strokeStyle = "#675847";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-239, -239, 478, 478);
+        if (portrait.complete && portrait.naturalWidth) ctx.drawImage(portrait, -230, -230, 460, 460);
+        ctx.restore();
+        ctx.save();
+        ctx.translate(776, 534);
+        ctx.rotate(-.123);
+        rect(-113, -33, 226, 66, "#f7e3bd");
+        ctx.strokeStyle = red;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(-109, -29, 218, 58);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-104, -24, 208, 48);
+        ctx.textAlign = "center";
+        text("СЕКРЕТНО", 0, 15, 196, heading(38), red);
+        ctx.restore();
+        if (grain.naturalWidth) {
+            ctx.globalAlpha = .75;
+            rect(0, 0, 1200, 630, ctx.createPattern(grain, "repeat"));
+        }
+        ctx.restore();
     }
 
     function drawPosterNanotrasenEmblem(ctx, x, y, w, h, color) {
@@ -3522,8 +3793,14 @@
 
     function drawPosterToCanvas(canvas) {
         const ctx = canvas.getContext("2d");
-        const isPlayer = state.mode === "player" && state.playerData;
-        const pal = getPosterThemeColors(isPlayer);
+        if (state.mode === "player" && state.playerData) {
+            drawPlayerPoster(ctx, state.playerData);
+            return;
+        }
+        const pal = {
+            bg0: "#fbf3e5", bg1: "#eee1cc", border: "#4f687e", ink: "#1d2732",
+            muted: "#4c5d6a", accent: "#1c71b1", sub: "#104f7b",
+        };
 
         // Background
         const bgGrad = ctx.createLinearGradient(0, 0, 1200, 630);
@@ -3532,83 +3809,66 @@
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, 1200, 630);
 
-        if (pal.isSyndie) {
-            // Subtle Syndicate grid + hazard top stripe
-            ctx.strokeStyle = "rgba(255, 100, 100, 0.08)";
-            ctx.lineWidth = 1;
-            for (let gx = 40; gx < 1200; gx += 60) {
-                ctx.beginPath(); ctx.moveTo(gx, 20); ctx.lineTo(gx, 610); ctx.stroke();
-            }
-            ctx.fillStyle = pal.barColor;
-            ctx.fillRect(20, 20, 1160, 22);
-            ctx.strokeStyle = pal.border;
-            ctx.lineWidth = 3;
-            ctx.strokeRect(20, 20, 1160, 590);
-        } else {
-            // Subtle graph-paper lines, left ledger margin & binder holes
-            ctx.strokeStyle = "rgba(79, 104, 126, 0.09)";
-            ctx.lineWidth = 1;
-            for (let gx = 64; gx < 1180; gx += 48) {
-                ctx.beginPath(); ctx.moveTo(gx, 22); ctx.lineTo(gx, 608); ctx.stroke();
-            }
-            for (let gy = 48; gy < 608; gy += 48) {
-                ctx.beginPath(); ctx.moveTo(22, gy); ctx.lineTo(1178, gy); ctx.stroke();
-            }
-            // Crimson margin rule
-            ctx.strokeStyle = "rgba(157, 43, 43, 0.35)";
+        // Subtle graph-paper lines, left ledger margin & binder holes
+        ctx.strokeStyle = "rgba(79, 104, 126, 0.09)";
+        ctx.lineWidth = 1;
+        for (let gx = 64; gx < 1180; gx += 48) {
+            ctx.beginPath(); ctx.moveTo(gx, 22); ctx.lineTo(gx, 608); ctx.stroke();
+        }
+        for (let gy = 48; gy < 608; gy += 48) {
+            ctx.beginPath(); ctx.moveTo(22, gy); ctx.lineTo(1178, gy); ctx.stroke();
+        }
+        // Crimson margin rule
+        ctx.strokeStyle = "rgba(157, 43, 43, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(64, 20); ctx.lineTo(64, 610); ctx.stroke();
+        // Binder punch holes
+        for (let hy = 62; hy <= 575; hy += 74) {
+            ctx.fillStyle = "#0c1929";
+            ctx.beginPath(); ctx.arc(41, hy, 7, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = "#7f93a1";
             ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.moveTo(64, 20); ctx.lineTo(64, 610); ctx.stroke();
-            // Binder punch holes
-            for (let hy = 62; hy <= 575; hy += 74) {
-                ctx.fillStyle = "#0c1929";
-                ctx.beginPath(); ctx.arc(41, hy, 7, 0, Math.PI * 2); ctx.fill();
-                ctx.strokeStyle = "#7f93a1";
-                ctx.lineWidth = 1.5;
-                ctx.stroke();
-            }
-            // Outer steel frame
-            ctx.strokeStyle = pal.border;
-            ctx.lineWidth = 3;
-            ctx.strokeRect(20, 20, 1160, 590);
-            ctx.lineWidth = 1;
-            ctx.strokeRect(25, 25, 1150, 580);
+            ctx.stroke();
         }
+        // Outer steel frame
+        ctx.strokeStyle = pal.border;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(20, 20, 1160, 590);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(25, 25, 1150, 580);
 
-        const contentX = pal.isSyndie ? 54 : 84;
-        const headerY = pal.isSyndie ? 50 : 42;
+        const contentX = 84;
+        const headerY = 42;
+        // Left Classified Emblem Box matching dossier_empty.png
+        ctx.fillStyle = "rgba(255, 252, 245, 0.72)";
+        ctx.fillRect(contentX, headerY, 134, 112);
+        ctx.strokeStyle = pal.border;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(contentX, headerY, 134, 112);
+        drawPosterNanotrasenEmblem(ctx, contentX + 24, headerY + 14, 86, 50, pal.border);
+        ctx.fillStyle = pal.border;
+        ctx.font = "bold 11px Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("CLASSIFIED", contentX + 67, headerY + 86);
+        ctx.fillText("INFORMATION", contentX + 67, headerY + 101);
 
-        if (!pal.isSyndie) {
-            // Left Classified Emblem Box matching dossier_empty.png
-            ctx.fillStyle = "rgba(255, 252, 245, 0.72)";
-            ctx.fillRect(contentX, headerY, 134, 112);
-            ctx.strokeStyle = pal.border;
-            ctx.lineWidth = 2.5;
-            ctx.strokeRect(contentX, headerY, 134, 112);
-            drawPosterNanotrasenEmblem(ctx, contentX + 24, headerY + 14, 86, 50, pal.border);
-            ctx.fillStyle = pal.border;
-            ctx.font = "bold 11px Consolas, monospace";
-            ctx.textAlign = "center";
-            ctx.fillText("CLASSIFIED", contentX + 67, headerY + 86);
-            ctx.fillText("INFORMATION", contentX + 67, headerY + 101);
+        // Thick steel Title Bar
+        const barX = contentX + 150;
+        const barW = 1152 - barX;
+        ctx.fillStyle = "rgba(255, 252, 245, 0.55)";
+        ctx.fillRect(barX, headerY, barW, 112);
+        ctx.strokeStyle = pal.border;
+        ctx.lineWidth = 5;
+        ctx.strokeRect(barX, headerY, barW, 112);
 
-            // Thick steel Title Bar
-            const barX = contentX + 150;
-            const barW = 1152 - barX;
-            ctx.fillStyle = "rgba(255, 252, 245, 0.55)";
-            ctx.fillRect(barX, headerY, barW, 112);
-            ctx.strokeStyle = pal.border;
-            ctx.lineWidth = 5;
-            ctx.strokeRect(barX, headerY, barW, 112);
-        }
-
-        const titleX = pal.isSyndie ? contentX : contentX + 172;
-        const titleMaxW = pal.isSyndie ? 760 : 640;
+        const titleX = contentX + 172;
+        const titleMaxW = 640;
         ctx.textAlign = "left";
         ctx.fillStyle = pal.sub;
         ctx.font = "bold 16px Consolas, monospace";
         ctx.fillText(`TAU CETI STATION // ИТОГИ ${state.year} ГОДА`, titleX, headerY + 32);
 
-        if (!isPlayer && state.serverData) {
+        if (state.serverData) {
             const d = state.serverData;
             ctx.fillStyle = pal.ink;
             ctx.font = "bold 36px 'Arial Narrow', Verdana, sans-serif";
@@ -3640,58 +3900,6 @@
 
             drawPosterSparkline(ctx, (d.monthly_activity || []).map(m => m.rounds), 835, 398, 315, 145, pal, "Смены по месяцам");
             drawPosterStamp(ctx, "APPROVED // ЦК", 1042, 98, "rgba(157, 43, 43, 0.72)");
-        } else if (isPlayer) {
-            const d = state.playerData;
-            const titleId = d.ckey ? d.ckey.toUpperCase() : (d.characters[0] || "СОТРУДНИК");
-            ctx.fillStyle = pal.ink;
-            ctx.font = "bold 32px 'Arial Narrow', Verdana, sans-serif";
-            ctx.fillText(`${titleId} — ${d.archetype.title}`, titleX, headerY + 72, titleMaxW);
-
-            ctx.fillStyle = pal.isSyndie ? "#ffd166" : "#8a5400";
-            ctx.font = "bold 16px Verdana, sans-serif";
-            ctx.fillText(d.archetype.subtitle, titleX, headerY + 98, titleMaxW);
-
-            if (d.percentiles && d.percentiles.length > 0) {
-                const topBadge = d.percentiles[0];
-                const bx = 835;
-                const by = 162;
-                const bw = 315;
-                const bh = 26;
-                ctx.fillStyle = pal.isSyndie ? "rgba(20, 2, 2, 0.85)" : "#fbf0cf";
-                ctx.fillRect(bx, by, bw, bh);
-                ctx.strokeStyle = pal.isSyndie ? "#fbbf24" : "#b5820d";
-                ctx.lineWidth = 1.5;
-                ctx.strokeRect(bx, by, bw, bh);
-                ctx.fillStyle = pal.isSyndie ? "#fef08a" : "#6b4500";
-                ctx.font = "bold 12px Consolas, monospace";
-                ctx.textAlign = "center";
-                ctx.fillText(topBadge.label, bx + bw / 2, by + 17, bw - 16);
-                ctx.textAlign = "left";
-            }
-
-            const cards = [
-                { k: "СМЕН ЗА ЭКИПАЖ", v: fmtNum(d.crew.total_shifts), s: `${d.crew.active_days} активных дней` },
-                { k: "ВЫЖИВАЕМОСТЬ", v: `${d.crew.survival_rate}%`, s: `Смертей: ${d.deaths.total_deaths} · Фрагов: ${d.deaths.kills_total || 0}` },
-                { k: "АНТАГ-РАУНДОВ", v: fmtNum(d.antag.antag_rounds), s: `Винрейт: ${d.antag.winrate}%` },
-                { k: "ЦЕЛЬЮ СИНДИКАТА", v: fmtNum(d.targeted.times_targeted), s: `Пережито: ${d.targeted.survival_pct}%` },
-            ];
-            drawPosterCards(ctx, cards, contentX, 198, pal);
-
-            const favJob = (d.crew.top_jobs || [])[0];
-            const jobRankNote = favJob && favJob.rank > 0 && (favJob.rank <= 10 || favJob.top_pct <= 25)
-                ? (favJob.rank <= 3 ? ` · #${favJob.rank} на станции` : ` · Топ-${favJob.top_pct}%`)
-                    + (favJob.shared_with ? ` · ещё ${favJob.shared_with}` : "")
-                : "";
-            const buddy = (d.crew.combat_buddies || [])[0];
-            const nemesis = (d.deaths.top_nemesis || [])[0];
-            drawPosterNotes(ctx, [
-                `Должность: ${favJob ? `${favJob.name} (${favJob.count}${jobRankNote})` : "—"}`,
-                `Боевой товарищ: ${buddy ? `${buddy.name} (${buddy.count} совм. смен)` : "—"}`,
-                `Немезис: ${nemesis ? `${nemesis.name} (${nemesis.count}×)` : "—"} · Причина: ${d.deaths.main_cause}`,
-            ], contentX, pal);
-
-            drawPosterSparkline(ctx, (d.crew.monthly || []).map(m => Math.max(m.crew_shifts || 0, m.antag_rounds || 0)), 835, 398, 315, 145, pal, "Активность по месяцам");
-            drawPosterStamp(ctx, pal.stamp, 1046, 98, pal.isSyndie ? "rgba(255, 92, 92, 0.82)" : "rgba(157, 43, 43, 0.72)");
         }
 
         ctx.fillStyle = pal.muted;
@@ -3710,7 +3918,7 @@
         { paper: "#e7ead7", tape: "#939c71a0", angle: .028, tapeAngle: -.18, offset: 134, width: 61, height: 24, notch: .17 },
     ];
 
-    function drawPosterPaper(ctx, w, h, style, pal) {
+    function drawPosterPaper(ctx, w, h, style) {
         ctx.beginPath();
         ctx.moveTo(1, 1);
         ctx.lineTo(w - 3, 0);
@@ -3723,15 +3931,15 @@
         ctx.shadowBlur = 7;
         ctx.shadowOffsetX = 2;
         ctx.shadowOffsetY = 4;
-        ctx.fillStyle = pal.isSyndie ? "#382326" : style.paper;
+        ctx.fillStyle = style.paper;
         ctx.fill();
         ctx.restore();
-        ctx.strokeStyle = pal.isSyndie ? "#a56468" : "#7c70534f";
+        ctx.strokeStyle = "#7c70534f";
         ctx.lineWidth = 1;
         ctx.stroke();
     }
 
-    function drawPosterTape(ctx, style, pal, scale = 1, offset = style.offset) {
+    function drawPosterTape(ctx, style, scale = 1, offset = style.offset) {
         const w = style.width * scale;
         const h = style.height * scale;
         ctx.save();
@@ -3745,7 +3953,7 @@
         ctx.lineTo(-w / 2 + 1, h / 2);
         ctx.lineTo(-w / 2 + w * style.notch / 2, 0);
         ctx.closePath();
-        ctx.fillStyle = pal.isSyndie ? "#b9686baf" : style.tape;
+        ctx.fillStyle = style.tape;
         ctx.fill();
         ctx.clip();
         ctx.fillStyle = "#fff4d426";
@@ -3765,8 +3973,8 @@
             ctx.translate(x + w / 2, y + h / 2 + [2, -3, 4, 0][idx]);
             ctx.rotate(style.angle);
             ctx.translate(-w / 2, -h / 2);
-            drawPosterPaper(ctx, w, h, style, pal);
-            drawPosterTape(ctx, style, pal);
+            drawPosterPaper(ctx, w, h, style);
+            drawPosterTape(ctx, style);
 
             ctx.fillStyle = pal.muted;
             ctx.font = "bold 12px Consolas, monospace";
@@ -3792,8 +4000,8 @@
             ctx.rotate(style.angle / 2);
             ctx.font = "17px Verdana, sans-serif";
             const w = Math.min(707 - index * 13, Math.ceil(ctx.measureText(line).width) + 60);
-            drawPosterPaper(ctx, w, 35, style, pal);
-            drawPosterTape(ctx, style, pal, .68, w - 30);
+            drawPosterPaper(ctx, w, 35, style);
+            drawPosterTape(ctx, style, .68, w - 30);
             ctx.fillStyle = pal.ink;
             ctx.textAlign = "left";
             ctx.fillText(line, 14, 23, w - 28);
@@ -3808,8 +4016,8 @@
         ctx.translate(-x - w / 2, -y - h / 2);
         ctx.save();
         ctx.translate(x, y);
-        drawPosterPaper(ctx, w, h, posterPaperStyles[0], pal);
-        drawPosterTape(ctx, posterPaperStyles[1], pal, .9, w - 62);
+        drawPosterPaper(ctx, w, h, posterPaperStyles[0]);
+        drawPosterTape(ctx, posterPaperStyles[1], .9, w - 62);
         ctx.restore();
 
         ctx.fillStyle = pal.muted;
@@ -3827,7 +4035,7 @@
         values.slice(0, 12).forEach((v, idx) => {
             const bh = Math.max(3, Math.round((v / maxVal) * maxBarH));
             const bx = x + 12 + idx * (barW + barGap);
-            ctx.fillStyle = v > 0 ? pal.accent : (pal.isSyndie ? "rgba(255, 255, 255, 0.14)" : "rgba(79, 104, 126, 0.2)");
+            ctx.fillStyle = v > 0 ? pal.accent : "rgba(79, 104, 126, 0.2)";
             ctx.fillRect(bx, baseY - bh, barW, bh);
 
             ctx.fillStyle = pal.muted;
@@ -3838,7 +4046,11 @@
         ctx.restore();
     }
 
-    function encodePosterPNG() {
+    async function encodePosterPNG() {
+        if (state.mode === "player") {
+            await Promise.all([reportReady, portrait.decode()]);
+            drawPoster();
+        }
         return new Promise((resolve, reject) => {
             const canvas = document.getElementById("wrapped-poster-canvas");
             canvas.toBlob(blob => {
@@ -3849,7 +4061,7 @@
     }
 
     async function downloadPosterPNG() {
-        const suffix = state.mode === "player" ? (state.ckey || state.chars[0] || "player") : "station";
+        const suffix = state.mode === "player" ? (state.ckey || "player") : "station";
         const filename = `tauceti-wrapped-${state.year}-${suffix}.png`;
         try {
             const url = URL.createObjectURL(await encodePosterPNG());
