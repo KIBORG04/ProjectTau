@@ -367,7 +367,7 @@
         });
 
         // Heatmap map, layer, sub-filter & style switches
-        $(document).on("click", ".hm-map-pill", function () {
+        $(document).on("click", "#hm-map-pills .hm-map-pill", function () {
             const key = $(this).data("map-key");
             if (!key || key === state.heatmapMapKey) return;
             state.heatmapMapKey = key;
@@ -448,6 +448,7 @@
             if (state.playerData) {
                 const pm = getActivePlayerDeathMap(state.playerData.deaths);
                 $("#plr-deathmap-title").text(pm.title || "Box Station");
+                renderPlayerDeathMapControls(state.playerData.deaths, pm);
                 renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
             }
         });
@@ -2253,40 +2254,60 @@
         return { layer, mode, subFilter, pts, hotspots, total, unit };
     }
 
+    function syncHeatmapPills($container, items, activeKey, pillClass, dataAttr) {
+        if (!items || items.length === 0) {
+            $container.empty();
+            return;
+        }
+        const $btns = $container.children("button");
+        let same = $btns.length === items.length;
+        if (same) {
+            $btns.each(function (idx) {
+                const it = items[idx];
+                if ($(this).attr(`data-${dataAttr}`) !== String(it.key) || $(this).text() !== it.label) {
+                    same = false;
+                    return false;
+                }
+            });
+        }
+        if (!same) {
+            let html = "";
+            for (const it of items) {
+                const isAct = it.key === activeKey;
+                html += `<button type="button" class="btn ${pillClass}${isAct ? " active" : ""}" data-${dataAttr}="${esc(it.key)}" aria-pressed="${isAct}">${esc(it.label)}</button>`;
+            }
+            $container.html(html);
+        } else {
+            $btns.each(function (idx) {
+                const isAct = items[idx].key === activeKey;
+                $(this).toggleClass("active", isAct).attr("aria-pressed", String(isAct));
+            });
+        }
+    }
+
     function renderServerHeatmapControls(view) {
         const { layer, mode, subFilter, pts, hotspots, total, unit } = view;
-        let sfHtml = "";
+        let opts = [];
         if (mode === "deaths") {
-            const opts = [
+            opts = [
                 { key: "all", label: `Все (${fmtNum(layer.total_deaths)})` },
                 { key: "antags", label: `Антаги (${fmtNum(layer.total_antag_deaths || 0)})` },
                 { key: "sec", label: `СБ и Главы (${fmtNum(layer.total_sec_deaths || 0)})` },
             ];
-            for (const o of opts) {
-                const active = subFilter === o.key ? "active" : "";
-                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
-            }
         } else if (mode === "explosions") {
-            const opts = [
+            opts = [
                 { key: "all", label: `Все (${fmtNum(layer.total_explodes)})` },
                 { key: "heavy", label: `Мощные (${fmtNum(layer.total_heavy_explodes || 0)})` },
             ];
-            for (const o of opts) {
-                const active = subFilter === o.key ? "active" : "";
-                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
-            }
         } else if (mode === "safety") {
-            const opts = [
+            opts = [
                 { key: "all", label: "Общая (все ЧП)" },
                 { key: "deaths", label: "Без смертей" },
                 { key: "hazards", label: "Без взрывов и ЭМИ" },
             ];
-            for (const o of opts) {
-                const active = subFilter === o.key ? "active" : "";
-                sfHtml += `<button type="button" class="btn hm-subfilter-btn ${active}" data-subfilter="${o.key}">${esc(o.label)}</button>`;
-            }
         }
-        $("#hm-subfilter-pills").html(sfHtml).toggleClass("d-none", !sfHtml);
+        syncHeatmapPills($("#hm-subfilter-pills"), opts, subFilter, "hm-subfilter-btn", "subfilter");
+        $("#hm-subfilter-pills").toggleClass("d-none", opts.length === 0);
 
         $("#btn-hm-pins").html(
             mode === "safety"
@@ -2497,16 +2518,13 @@
     function renderServerHeatmap(hm) {
         $("#srv-map-year").text(state.serverData?.year || state.year);
         const maps = hm.maps || [];
-        if (maps.length > 0) {
-            let pillsHtml = "";
-            for (const m of maps) {
-                const active = m.map_key === state.heatmapMapKey ? "btn-primary active" : "btn-outline-secondary";
-                pillsHtml += `<button type="button" class="btn ${active} hm-map-pill" data-map-key="${esc(m.map_key)}">${esc(m.title)}</button>`;
-            }
-            $("#hm-map-pills").html(pillsHtml);
-        } else {
-            $("#hm-map-pills").empty();
-        }
+        syncHeatmapPills(
+            $("#hm-map-pills"),
+            maps.map(m => ({ key: m.map_key, label: m.title })),
+            state.heatmapMapKey,
+            "hm-map-pill",
+            "map-key"
+        );
 
         const layer = getActiveHeatmapLayer(hm);
         $("#hm-map-title").text(`${layer.title} (Z=2)`);
@@ -3331,12 +3349,14 @@
     function renderPlayerDeathMapControls(deaths, activeMap) {
         const maps = (deaths && deaths.death_maps) || [];
         if (maps.length > 1) {
-            let html = "";
-            for (const m of maps) {
-                const active = m.map_key === activeMap.map_key ? "btn-primary active" : "btn-outline-secondary";
-                html += `<button type="button" class="btn ${active} hm-map-pill plr-hm-map-pill" data-map-key="${esc(m.map_key)}">${esc(m.title)} (${m.total_deaths})</button>`;
-            }
-            $("#plr-hm-map-pills").html(html).removeClass("d-none");
+            const $pills = $("#plr-hm-map-pills").removeClass("d-none");
+            syncHeatmapPills(
+                $pills,
+                maps.map(m => ({ key: m.map_key, label: `${m.title} (${m.total_deaths})` })),
+                activeMap.map_key,
+                "hm-map-pill plr-hm-map-pill",
+                "map-key"
+            );
         } else {
             $("#plr-hm-map-pills").addClass("d-none").empty();
         }

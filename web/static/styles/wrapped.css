@@ -1469,30 +1469,75 @@
     border-radius: 2px !important;
     font-family: var(--archive-mono);
     font-size: 0.78rem;
-}
-
-.heatmap-console .hm-map-pill.btn-outline-secondary,
-.heatmap-console .hm-ctrl-btn,
-.heatmap-console .hm-subfilter-btn {
     color: #bfd6ea;
     border-color: #466682;
     background: rgba(12, 25, 41, 0.78);
+    box-shadow: none;
 }
 
-.heatmap-console .hm-map-pill.btn-outline-secondary:hover,
-.heatmap-console .hm-ctrl-btn:hover,
-.heatmap-console .hm-subfilter-btn:hover {
+.heatmap-console .hm-map-pill:focus,
+.heatmap-console .hm-ctrl-btn:focus,
+.heatmap-console .hm-subfilter-btn:focus {
+    color: #bfd6ea;
+    border-color: #466682;
+    background: rgba(12, 25, 41, 0.78);
+    box-shadow: none;
+    outline: none;
+}
+
+.heatmap-console .hm-map-pill:focus-visible,
+.heatmap-console .hm-ctrl-btn:focus-visible,
+.heatmap-console .hm-subfilter-btn:focus-visible {
+    outline: 2px solid #77cdff;
+    outline-offset: 2px;
+}
+
+.heatmap-console .hm-map-pill:not(.active):hover,
+.heatmap-console .hm-ctrl-btn:not(.active):hover,
+.heatmap-console .hm-subfilter-btn:not(.active):hover {
     color: #ffffff;
     border-color: var(--phosphor);
-    background: rgba(43, 170, 255, 0.18);
+    background: rgba(43, 170, 255, 0.2);
+    box-shadow: none;
 }
 
-.heatmap-console .hm-ctrl-btn.active,
-.heatmap-console .hm-subfilter-btn.active {
+.heatmap-console .hm-map-pill:not(.active):active,
+.heatmap-console .hm-ctrl-btn:not(.active):active,
+.heatmap-console .hm-subfilter-btn:not(.active):active {
     color: #ffffff;
     border-color: #38bdf8;
-    background: rgba(14, 116, 178, 0.48);
-    box-shadow: inset 0 0 0 1px rgba(119, 205, 255, 0.25);
+    background: rgba(14, 116, 178, 0.38);
+    box-shadow: none;
+}
+
+.heatmap-console .btn-group > .hm-map-pill.active,
+.heatmap-console .btn-group > .hm-ctrl-btn.active,
+.heatmap-console .btn-group > .hm-subfilter-btn.active {
+    z-index: 2;
+}
+
+.heatmap-console .hm-map-pill.active,
+.heatmap-console .hm-map-pill.active:focus,
+.heatmap-console .hm-ctrl-btn.active,
+.heatmap-console .hm-ctrl-btn.active:focus,
+.heatmap-console .hm-subfilter-btn.active,
+.heatmap-console .hm-subfilter-btn.active:focus {
+    color: #ffffff;
+    border-color: #38bdf8;
+    background: rgba(14, 116, 178, 0.55);
+    box-shadow: inset 0 0 0 1px rgba(119, 205, 255, 0.28);
+}
+
+.heatmap-console .hm-map-pill.active:hover,
+.heatmap-console .hm-map-pill.active:active,
+.heatmap-console .hm-ctrl-btn.active:hover,
+.heatmap-console .hm-ctrl-btn.active:active,
+.heatmap-console .hm-subfilter-btn.active:hover,
+.heatmap-console .hm-subfilter-btn.active:active {
+    color: #ffffff;
+    border-color: #77cdff;
+    background: rgba(20, 132, 204, 0.65);
+    box-shadow: inset 0 0 0 1px rgba(119, 205, 255, 0.35);
 }
 
 .heatmap-canvas-wrap {
@@ -1545,6 +1590,17 @@
     background: rgba(16, 34, 54, 0.85) !important;
     border: 1px solid #35526c !important;
     border-radius: 2px !important;
+    box-shadow: none !important;
+}
+
+.hm-cam-btn:focus {
+    box-shadow: none !important;
+    outline: none;
+}
+
+.hm-cam-btn:focus-visible {
+    outline: 2px solid #77cdff;
+    outline-offset: 2px;
 }
 
 .hm-cam-btn:hover {
