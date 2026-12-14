@@ -540,8 +540,17 @@ type DiscoveredCharacter struct {
 	SelectedByDefault bool   `json:"selected_by_default"`
 }
 
+type PortraitPersona struct {
+	Gender  string `json:"gender"`
+	Name    string `json:"name"`
+	Species string `json:"species"`
+	Job     string `json:"job"`
+}
+
 // PlayerCharactersResponse is returned by character discovery for a ckey.
 type PlayerCharactersResponse struct {
+	YearPersona  *PortraitPersona      `json:"year_persona,omitempty"`
+	AllPersona   *PortraitPersona      `json:"all_persona,omitempty"`
 	QueryCkey    string                `json:"query_ckey"`
 	ResolvedCkey string                `json:"resolved_ckey"`
 	ExactMatch   bool                  `json:"exact_match"`

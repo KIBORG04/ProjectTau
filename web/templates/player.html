@@ -111,10 +111,10 @@
 </div>
 </section>
 
-<script src="/web/static/scripts/personnel.js?v=20261214.4"></script>
+<script src="/web/static/scripts/personnel.js?v=20261215.9"></script>
 <script>
     const playerCkey = decodeURIComponent(window.location.pathname.split("/").pop() || "");
-    document.getElementById("profile-portrait").src = personnelPortrait(playerCkey);
+    showPersonnelPortrait(document.getElementById("profile-portrait"), playerCkey);
     if (playerCkey) {
         const wrappedBtn = $(
             `<a href="/wrapped" class="btn btn-sm btn-primary">` +
@@ -141,6 +141,15 @@
     const total = document.getElementById("character-total");
     const rosters = new Map();
     let latestYear;
+    let profileAchievements = [];
+    function updateProfilePortrait() {
+        const data = rosters.get(Number(period.value) || latestYear);
+        const persona = period.value ? data?.year_persona : data?.all_persona;
+        showPersonnelPortrait(document.getElementById("profile-portrait"), playerCkey, {
+            crew: {favorite_bio: persona, top_jobs: persona?.job ? [{name: persona.job}] : []},
+            targeted: {achievements: profileAchievements}
+        });
+    }
 
     async function loadProfileCharacters() {
         period.disabled = true;
@@ -161,8 +170,9 @@
                     contentType: "application/json",
                     data: JSON.stringify({ckey: playerCkey, year}),
                 });
-                rosters.set(year, data.characters || []);
+                rosters.set(year, data);
             }
+            updateProfilePortrait();
             renderProfileCharacters();
         } catch (err) {
             roster.textContent = err.status === 404 ? "Игрок не найден." : "Не удалось загрузить манифест.";
@@ -177,7 +187,7 @@
     }
 
     function renderProfileCharacters() {
-        const rows = rosters.get(Number(period.value) || latestYear);
+        const rows = rosters.get(Number(period.value) || latestYear)?.characters;
         if (!rows) return;
         const key = period.value ? "shifts_in_year" : "total_shifts";
         const query = filter.value.trim().toLowerCase();
@@ -465,6 +475,8 @@
     });
 
     function outputAchievementsChars(data) {
+        profileAchievements = data.map(a => ({title: a.Title}));
+        updateProfilePortrait();
         let html = ``;
 
         for (const achievement of data) {

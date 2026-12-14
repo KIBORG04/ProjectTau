@@ -11,6 +11,7 @@ go test -count=1 -skip Integration ./internal/controller ./internal/errodb ./int
 go build ./internal/controller ./internal/service/stats/wrapped
 node --check web/static/scripts/wrapped.js
 node --check web/static/scripts/personnel.js
+node --test web/tests/personnel.test.cjs
 git diff --check
 ```
 

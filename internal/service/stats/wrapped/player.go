@@ -325,13 +325,9 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 	variants := BuildNameVariants(candNames)
 	crewPos := CrewPositions()
 
-	var manifestRows []struct {
-		RootID  int32
-		Yr      int
-		CharKey string
-	}
+	var manifestRows []portraitShift
 	r.Database.Raw(`
-		SELECT DISTINCT m.root_id,
+		SELECT DISTINCT m.root_id, m.species, m.gender, m.assigned_role AS job,
 		       EXTRACT(YEAR FROM r.date)::int AS yr,
 		       replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') AS char_key
 		FROM manifest_entries m
@@ -440,7 +436,71 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 	}
 
 	resp.Characters = ResolveDiscoveredCharacters(year, resolved, displayByKey, manifestRounds, roundYear, ownersByKey, mySourcesByKey)
+	resp.YearPersona = mainPersona(resp.Characters, manifestRows, year, resolved, ownersByKey)
+	resp.AllPersona = mainPersona(resp.Characters, manifestRows, 0, resolved, ownersByKey)
 	return resp, nil
+}
+
+type portraitShift struct {
+	RootID                        int32
+	Yr                            int
+	CharKey, Species, Job, Gender string
+}
+
+// Pick the character first. Other characters never vote on its species or job.
+func mainPersona(chars []DiscoveredCharacter, rows []portraitShift, year int, owner string, owners map[string]map[string]map[int32]struct{}) *PortraitPersona {
+	name, best := "", 0
+	for _, c := range chars {
+		n := c.ShiftsInYear
+		if year == 0 {
+			n = c.TotalShifts
+		}
+		if n > best || (n == best && n > 0 && c.Name < name) {
+			name, best = c.Name, n
+		}
+	}
+	if name == "" {
+		return nil
+	}
+	key := CanonicalKey(name)
+	blocked := map[int32]bool{}
+	for other, rounds := range owners[key] {
+		if other != owner {
+			for id := range rounds {
+				blocked[id] = true
+			}
+		}
+	}
+	jobs, species := map[string]map[int32]bool{}, map[string]map[int32]bool{}
+	genders := map[string]map[int32]bool{}
+	add := func(counts map[string]map[int32]bool, value string, id int32) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		if counts[value] == nil {
+			counts[value] = map[int32]bool{}
+		}
+		counts[value][id] = true
+	}
+	for _, row := range rows {
+		if row.CharKey != key || blocked[row.RootID] || (year != 0 && row.Yr != year) {
+			continue
+		}
+		add(jobs, row.Job, row.RootID)
+		add(species, row.Species, row.RootID)
+		add(genders, row.Gender, row.RootID)
+	}
+	mode := func(counts map[string]map[int32]bool) string {
+		top := ""
+		for value, ids := range counts {
+			if len(ids) > len(counts[top]) || (len(ids) == len(counts[top]) && value < top) {
+				top = value
+			}
+		}
+		return top
+	}
+	return &PortraitPersona{Name: name, Species: mode(species), Job: mode(jobs), Gender: mode(genders)}
 }
 
 // ResolveDiscoveredCharacters filters and scores crew-manifest-verified candidate characters for a ckey
@@ -730,12 +790,14 @@ func PlayerWithProgress(year int, rawCkey string, explicitChars []string, progre
 		}
 	}
 
+	var primary *PortraitPersona
 	isCustomCharSelection := false
 	if strings.TrimSpace(rawCkey) != "" {
 		disc, err := DiscoverPlayerCharacters(year, rawCkey)
 		if err != nil {
 			return nil, err
 		}
+		primary = disc.YearPersona
 		resp.Ckey = disc.ResolvedCkey
 		if resp.Ckey == "" {
 			resp.Ckey = NormalizeCkey(rawCkey)
@@ -790,7 +852,7 @@ func PlayerWithProgress(year int, rawCkey string, explicitChars []string, progre
 	monthlyDeaths := make(map[int]int)
 
 	if len(nameVariants) > 0 {
-		useStandardCrew := fillPlayerCrew(resp, nameVariants, dateFrom, dateTo, monthlyCrew)
+		useStandardCrew := fillPlayerCrew(resp, nameVariants, dateFrom, dateTo, monthlyCrew, primary)
 		progress.start(2, total, "deaths")
 		fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, monthlyDeaths, useStandardCrew)
 		fillPlayerTargeted(resp, nameVariants, dateFrom, dateTo)
@@ -839,7 +901,7 @@ func PlayerWithProgress(year int, rawCkey string, explicitChars []string, progre
 	return resp, nil
 }
 
-func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, monthlyCrew map[int]int) bool {
+func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, monthlyCrew map[int]int, primary *PortraitPersona) bool {
 	var summary struct {
 		TotalShifts int
 		ActiveDays  int
@@ -1170,21 +1232,33 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 	resp.Crew.CombatBuddies = mergeCanonicalNameCounts(buddyRows, true, 6)
 
 	// Favorite Bio (species, gender, age in year + flavor across all history due to CleanDuplicatedFlavors)
-	var topChar struct {
-		Name string
+	bioName := ""
+	if primary != nil {
+		for _, name := range resp.Characters {
+			if CanonicalKey(name) == CanonicalKey(primary.Name) {
+				bioName = primary.Name
+				break
+			}
+		}
 	}
-	r.Database.Raw(`
+	useVerified := bioName != ""
+	if !useVerified {
+		var topChar struct {
+			Name string
+		}
+		r.Database.Raw(`
 		SELECT m.name
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND lower(m.name) IN ?
 		GROUP BY m.name
-		ORDER BY COUNT(DISTINCT m.root_id) DESC
+		ORDER BY COUNT(DISTINCT m.root_id) DESC, m.name COLLATE "C"
 		LIMIT 1;
 	`, dateFrom, dateTo, variants).Scan(&topChar)
 
-	bioName := CleanText(topChar.Name)
+		bioName = CleanText(topChar.Name)
+	}
 	if bioName == "" && len(resp.Characters) > 0 {
 		bioName = resp.Characters[0]
 	}
@@ -1197,8 +1271,8 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		}
 		r.Database.Raw(`
 			SELECT
-				(SELECT m.species FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.species <> '' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS species,
-				(SELECT m.gender FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.gender <> '' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS gender,
+				(SELECT m.species FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.species <> '' GROUP BY 1 ORDER BY COUNT(DISTINCT m.root_id) DESC, m.species LIMIT 1) AS species,
+				(SELECT m.gender FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.gender <> '' GROUP BY 1 ORDER BY COUNT(DISTINCT m.root_id) DESC, m.gender LIMIT 1) AS gender,
 				(SELECT m.age::int FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND lower(m.name) IN ? AND m.age > 0 GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1) AS age;
 		`, dateFrom, dateTo, bioVariants, dateFrom, dateTo, bioVariants, dateFrom, dateTo, bioVariants).Scan(&bioAgg)
 
@@ -1215,6 +1289,10 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 			LIMIT 1;
 		`, bioVariants).Scan(&flavorRow)
 
+		if useVerified {
+			bioAgg.Species = primary.Species
+			bioAgg.Gender = primary.Gender
+		}
 		resp.Crew.FavoriteBio = CharacterBio{
 			Name:          bioName,
 			Species:       bioAgg.Species,

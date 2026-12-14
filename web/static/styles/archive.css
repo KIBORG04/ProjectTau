@@ -622,16 +622,17 @@ img { max-width: 100%; }
 }
 .personnel-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .personnel-photo::after {
-    content: "СЕКРЕТНО";
+    content: attr(data-stamp);
+    white-space: nowrap;
     position: absolute;
     bottom: 5%;
     left: -11%;
     background: var(--paper-grain), #f6e2bd;
-    color: var(--file-red);
+    color: var(--stamp-ink, var(--file-red));
     border: 4px double;
     padding: .08em .5em .16em;
     font: 700 calc(var(--photo-size) * .075)/1.2 var(--archive-heading);
-    letter-spacing: .1em;
+    letter-spacing: .045em;
     transform: rotate(-9deg);
     box-shadow: 1px 2px 3px #12233447;
 }
@@ -1409,3 +1410,19 @@ img { max-width: 100%; }
     font: 700 .77rem var(--archive-mono);
     white-space: nowrap;
 }
+
+.portrait-help { cursor: help; }
+.portrait-help:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.portrait-legend .tooltip-inner {
+    max-width: min(26rem, 90vw);
+    padding: .65rem .85rem;
+    color: #fff0ce;
+    background: #10232f;
+    border: 1px solid #dec18b;
+    box-shadow: 2px 4px 10px #07152255;
+    font: .84rem/1.6 var(--archive-mono);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+.portrait-legend.show { opacity: 1; }

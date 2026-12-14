@@ -134,7 +134,7 @@
         votes: "Пересчитываем голоса. Даже за клоуна.",
         hall: "Собираем рекорды и последние слова. Диктофон пережил всех.",
         manifest: "Поднимаем манифесты за год. У ГП закончились скрепки.",
-        owners: "Сопоставляем персонажей с аккаунтами. Усы не помогут.",
+        owners: "Сверяем архивы смен. ГП опять всё подшил задом наперёд.",
         jobs: "Сводим топы профессий. Кто опять забрал все смены?",
         ranks: "Сравниваем результаты антагов. Синдикат требует пересчёта.",
         identity: "Ищем личное дело. Оно под папкой «Не открывать».",
@@ -3112,11 +3112,15 @@
     }
 
     // ==================== RENDER PLAYER ====================
+    function playerIdentity(d) {
+        return d.ckey || d.characters?.[0] || "Сотрудник станции";
+    }
+
     function renderPlayerDashboard(d) {
         const arch = d.archetype;
-        portrait.src = personnelPortrait(d.ckey);
+        showPersonnelPortrait(portrait, d.ckey || d.characters?.[0], d, document.getElementById("wrapped-poster-canvas"));
         const characters = d.characters || [];
-        $("#plr-identity-line").text(d.ckey || characters[0] || "Сотрудник станции");
+        $("#plr-identity-line").text(playerIdentity(d));
         const names = d.ckey ? characters : characters.slice(1);
         $("#plr-character-names").text(names.slice(0, 4).join(" · ") + (names.length > 4 ? "…" : ""))
             .toggleClass("d-none", names.length === 0);
@@ -3598,14 +3602,14 @@
         document.fonts.load("700 32px Oswald", "Личное дело Tau Ceti"),
     ]).catch(() => {});
 
-    // Prefer station mishaps over routine attendance. Keep the API's ordering within a group.
+    // Keep the same order as the best results in the report.
     const posterAwards = new Map([
-        ["Постоянный клиент Морга", ["Абонемент в морг", "Свою каталку узнаёте по скрипу.", "%s за год", true]],
-        ["Мастер криосна", ["Ипотека на криопод", "В крио уже лежат ваши тапочки.", "В крио %s", true]],
-        ["Контракты на твою голову", ["Любимчик Синдиката", "Агентам уже лень заново печатать ваше фото.", "Цель Синдиката %s", true]],
-        ["Губка для урона (рекорд)", ["Краш-тест медбея", "Сканер попросил второе мнение.", "%s за смену", true]],
-        ["Жертв за Генокрада", ["Шведский стол", "Весь экипаж как одна большая ДНК.", "Генокрад · %s", true]],
-        ["Корреспондент Центкома", ["Бумажный террор", "Факс на ЦК первым запросил эвакуацию.", "%s в Центком", true]],
+        ["Постоянный клиент Морга", ["Абонемент в морг", "Свою каталку узнаёте по скрипу.", "%s за год"]],
+        ["Мастер криосна", ["Ипотека на криопод", "В крио уже лежат ваши тапочки.", "В крио %s"]],
+        ["Контракты на твою голову", ["Любимчик Синдиката", "Агентам уже лень заново печатать ваше фото.", "Цель Синдиката %s"]],
+        ["Губка для урона (рекорд)", ["Краш-тест медбея", "Сканер попросил второе мнение.", "%s за смену"]],
+        ["Жертв за Генокрада", ["Шведский стол", "Весь экипаж как одна большая ДНК.", "Генокрад · %s"]],
+        ["Корреспондент Центкома", ["Бумажный террор", "Факс на ЦК первым запросил эвакуацию.", "%s в Центком"]],
         ["Голос интеркома и факсов", ["Радио «Опять я»", "На станции закончились кнопки отключения звука.", "Связь с экипажем · %s"]],
         ["Закупы в Аплинке (TC)", ["Корзина Синдиката", "Вы тоже читаете отзывы перед покупкой емага?", "%s в аплинке"]],
         ["Боевой счёт (фраги)", ["Поставщик морга", "Патологоанатом просит сбавить темп.", "%s за год"]],
@@ -3633,17 +3637,17 @@
                 award = ["Двойная жизнь", "Гардероб запасной личности оплачен компанией.", rank.title.slice(6) + " · %s"];
             }
             if (!award && rank.category === "job") {
-                award = ["Сросся с ID-картой", "ГП даже не спрашивает, какую должность выдать.", rank.title.replace(/^Должность: /, "") + " · %s"];
+                award = ["Бессменный сотрудник", "В графике отпусков напротив вас стоит «после эвакуации».", rank.title.replace(/^Должность: /, "") + " · %s"];
             }
             if (!award && rank.category === "dept") {
                 award = ["Часть интерьера", "При переезде отдела вас внесли в опись.", rank.title.replace(/^Отдел: /, "") + " · %s"];
             }
             if (!award || entries.some(e => e.title === award[0])) continue;
-            const [title, line, metric, priority = false] = award;
+            const [title, line, metric] = award;
             const value = rank.value_label.replace(/^(\d+) раз$/, (_, n) => pluralRu(n, "раз", "раза", "раз"));
-            entries.push({rank, title, line, result: metric.replace("%s", value), priority});
+            entries.push({rank, title, line, result: metric.replace("%s", value)});
         }
-        return entries.sort((a, b) => Number(b.priority) - Number(a.priority)).slice(0, 3);
+        return entries.slice(0, 3);
     }
 
     portrait.addEventListener("load", () => {
@@ -3655,6 +3659,7 @@
 
     function drawPoster() {
         const canvas = document.getElementById("wrapped-poster-canvas");
+        if (canvas && state.mode === "server") setPortraitHint(canvas, []);
         if (canvas) drawPosterToCanvas(canvas);
     }
 
@@ -3697,7 +3702,7 @@
             ctx.restore();
         }
 
-        text(d.ckey || "Сотрудник НТ", 67, 193, 564, heading(97));
+        text(playerIdentity(d), 67, 193, 564, heading(97));
         text(awards[0]?.line || "Личное дело съел Иан.", 70, 249, 563, "600 36px Caveat, cursive", "#184263");
         rect(70, 268, 568, 3, ink);
         if (!awards.length) {
@@ -3742,16 +3747,18 @@
         if (portrait.complete && portrait.naturalWidth) ctx.drawImage(portrait, -230, -230, 460, 460);
         ctx.restore();
         ctx.save();
+        const stamp = portrait.parentElement.dataset.stamp || "СЕКРЕТНО";
+        const stampInk = portrait.parentElement.style.getPropertyValue("--stamp-ink") || red;
         ctx.translate(776, 534);
         ctx.rotate(-.123);
         rect(-113, -33, 226, 66, "#f7e3bd");
-        ctx.strokeStyle = red;
+        ctx.strokeStyle = stampInk;
         ctx.lineWidth = 4;
         ctx.strokeRect(-109, -29, 218, 58);
         ctx.lineWidth = 1;
         ctx.strokeRect(-104, -24, 208, 48);
         ctx.textAlign = "center";
-        text("СЕКРЕТНО", 0, 15, 196, heading(38), red);
+        text(stamp, 0, 14, 196, heading(36), stampInk);
         ctx.restore();
         if (grain.naturalWidth) {
             ctx.globalAlpha = .75;
