@@ -1,8 +1,14 @@
 {{ template "header.html" . }}
 
 <section class="page-file">
-    <header class="page-heading">
-        <h1>Досье игрока{{ if .ckey }} · {{ .ckey }}{{ end }}</h1>
+    <header class="personnel-file personnel-compact">
+        <div class="personnel-head"><span>ЦК &nbsp; // &nbsp; Досье игрока</span><span>TAU CETI</span></div>
+        <div class="personnel-copy">
+            <div class="personnel-meta"><span>Архив персонала</span><span id="playerInfo"></span></div>
+            <h1 class="personnel-name">{{ .ckey }}</h1>
+            <div id="playerWrappedLink"></div>
+        </div>
+        <div class="personnel-photo"><img id="profile-portrait" alt=""></div>
     </header>
 
 
@@ -55,15 +61,16 @@
     </div>
     <div class="row tab-content">
         <div class="tab-pane fade show active" id="main" role="tabpanel" aria-labelledby="main-tab">
-            <div class="row">
-                <div id="playerInfo" class="mb-2">
-                </div>
-                <div id="playerWrappedLink" class="mt-2 mb-2"></div>
-            </div>
             <div class="case-card-grid">
                 <section class="case-card evidence-slip">
-                    <h2>Персонажи</h2>
-                    <div id="characters">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                        <h2 class="mb-0">Персонажи <span id="character-total"></span></h2>
+                        <select class="form-select form-select-sm w-auto" id="character-period" aria-label="Период смен персонажей" disabled>
+                            <option value="">Все годы</option>
+                        </select>
+                    </div>
+                    <input type="search" id="character-filter" class="form-control form-control-sm mb-2" placeholder="Найти по имени" aria-label="Имя персонажа">
+                    <div id="characters" aria-live="polite">
                         <div class="spinner-border" role="status"></div>
                     </div>
                 </section>
@@ -104,13 +111,14 @@
 </div>
 </section>
 
+<script src="/web/static/scripts/personnel.js?v=20261214.4"></script>
 <script>
     const playerCkey = decodeURIComponent(window.location.pathname.split("/").pop() || "");
+    document.getElementById("profile-portrait").src = personnelPortrait(playerCkey);
     if (playerCkey) {
-        const safeText = $("<div>").text(playerCkey).html();
         const wrappedBtn = $(
             `<a href="/wrapped" class="btn btn-sm btn-primary">` +
-            `<i class="fa-solid fa-folder-open me-1" aria-hidden="true"></i>Итоги года для ${safeText}</a>`
+            `<i class="fa-solid fa-folder-open me-1" aria-hidden="true"></i>Открыть итоги года</a>`
         );
         wrappedBtn.on("click", function () {
             try {
@@ -124,32 +132,77 @@
             url: `/api/player/crawler`,
             data: {ckey: playerCkey},
         })
-        $.ajax({
-            url: `/api/player/characters`,
-            data: {ckey: playerCkey},
-            success: outputFoundByCkeyChars,
-            error: function (jqXHR) {
-                error(jqXHR, "#characters")
-            },
-        })
+        loadProfileCharacters();
     });
 
-    function outputFoundByCkeyChars(data) {
-        let html = `<div class="row">`;
-        const itemsNum = 16;
-        for (let cols = 0; cols < Math.floor((data.length - 1) / itemsNum) + 1; cols++) {
-            html += `<div class="col"><ul class="list-group list-group-flush">`;
-            for (let i = itemsNum * cols; i < Math.min(itemsNum + itemsNum * cols, data.length); i++) {
-                html += `
-                <li class="list-group-item">
-                    ${data[i].MindName}
-                </li>`;
+    const period = document.getElementById("character-period");
+    const filter = document.getElementById("character-filter");
+    const roster = document.getElementById("characters");
+    const total = document.getElementById("character-total");
+    const rosters = new Map();
+    let latestYear;
+
+    async function loadProfileCharacters() {
+        period.disabled = true;
+        total.textContent = "";
+        roster.textContent = "Загружаем манифест…";
+        try {
+            if (!latestYear) {
+                const years = await $.getJSON("/api/wrapped/years");
+                if (!years.length) throw new Error("empty archive");
+                latestYear = years[0].year;
+                for (const {year} of years) period.add(new Option(year, year));
+                period.value = String(latestYear);
             }
-            html += `</ul></div>`;
+            const year = Number(period.value) || latestYear;
+            if (!rosters.has(year)) {
+                const data = await $.ajax({
+                    url: "/api/wrapped/player/characters", method: "POST",
+                    contentType: "application/json",
+                    data: JSON.stringify({ckey: playerCkey, year}),
+                });
+                rosters.set(year, data.characters || []);
+            }
+            renderProfileCharacters();
+        } catch (err) {
+            roster.textContent = err.status === 404 ? "Игрок не найден." : "Не удалось загрузить манифест.";
+            const retry = document.createElement("button");
+            retry.className = "btn btn-sm btn-link";
+            retry.textContent = "Повторить";
+            retry.onclick = loadProfileCharacters;
+            roster.append(retry);
+        } finally {
+            period.disabled = false;
         }
-        html += "</div>"
-        $('#characters').html(html);
     }
+
+    function renderProfileCharacters() {
+        const rows = rosters.get(Number(period.value) || latestYear);
+        if (!rows) return;
+        const key = period.value ? "shifts_in_year" : "total_shifts";
+        const query = filter.value.trim().toLowerCase();
+        const matches = rows.filter(c => c[key] > 0 && c.name.toLowerCase().includes(query))
+            .sort((a,b) => b[key] - a[key] || a.name.localeCompare(b.name));
+        total.textContent = "· " + matches.length;
+        const list = document.createElement("ul");
+        list.className = "player-roster";
+        for (const ch of matches) {
+            const li = document.createElement("li");
+            const name = document.createElement("span");
+            name.textContent = ch.name;
+            const count = document.createElement("b");
+            const n = ch[key];
+            const suffix = n % 100 >= 11 && n % 100 <= 14 ? "смен" :
+                n % 10 === 1 ? "смена" : [2,3,4].includes(n % 10) ? "смены" : "смен";
+            count.textContent = n.toLocaleString("ru-RU") + " " + suffix;
+            li.append(name, count);
+            list.append(li);
+        }
+        roster.replaceChildren(matches.length ? list : query ? "Совпадений нет." : "В этом периоде нет смен в манифесте.");
+    }
+
+    period.addEventListener("change", loadProfileCharacters);
+    filter.addEventListener("input", renderProfileCharacters);
 
     $("#roles").ready(function () {
         $.ajax({
@@ -438,20 +491,14 @@
             data: {ckey: playerCkey},
             success: outputPlayerMMR,
             error: function (jqXHR) {
-                error(jqXHR, "#playerInfo")
+                $("#playerInfo").text("MMR недоступен");
             },
         })
     });
 
     function outputPlayerMMR(data) {
-        let html = ``;
-        html += `
-            <ul class="list-group list-group-flush">
-                <div class="fs-5 badge bg-secondary text-wrap nav-fill">
-                    ${playerCkey} MMR: ${data.pop().Mmr}
-                </div>
-            </ul>`;
-        $('#playerInfo').html(html);
+        const mmr = data?.at(-1)?.Mmr;
+        $("#playerInfo").text(mmr == null ? "" : "MMR " + mmr);
     }
 
 

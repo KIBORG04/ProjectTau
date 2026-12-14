@@ -69,7 +69,7 @@ func TestSharedRanksAndRareRoles(t *testing.T) {
 	pl.Crew.TopJobs = []NameCount{{Name: "Chef", Count: 15}}
 	pl.Crew.AllJobs = pl.Crew.TopJobs
 	pl.Antag.TopRoles = []AntagStat{{Name: "Families", Count: 3}, {Name: "Traitor", Count: 10}}
-	fillPlayerRankingsAndBenchmarks(year, pl, false)
+	fillPlayerRankingsAndBenchmarks(year, pl, false, GetYearDistributions(year))
 	if pl.Antag.TopRoles[0].Rank != 0 || pl.Antag.TopRoles[1].Rank != 2 || pl.Antag.TopRoles[1].SharedWith != 2 || pl.Crew.TopJobs[0].SharedWith != 1 {
 		t.Fatalf("unexpected inline results %+v %+v", pl.Crew.TopJobs, pl.Antag.TopRoles)
 	}

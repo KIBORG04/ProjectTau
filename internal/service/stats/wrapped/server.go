@@ -246,6 +246,10 @@ func ComputeTopPercent(val int, sortedAsc []int) int {
 
 // GetYearDistributions returns cached percentile distributions for the given year.
 func GetYearDistributions(year int) *YearDistributions {
+	return yearDistributions(year, nil)
+}
+
+func yearDistributions(year int, progress Progress) *YearDistributions {
 	serverCacheMu.RLock()
 	if entry, ok := serverCache[year]; ok && time.Now().Before(entry.expiresAt) && entry.dists != nil {
 		d := entry.dists
@@ -254,7 +258,7 @@ func GetYearDistributions(year int) *YearDistributions {
 	}
 	serverCacheMu.RUnlock()
 
-	_, _ = GetServerWrapped(year)
+	_, _ = ServerWithProgress(year, progress)
 
 	serverCacheMu.RLock()
 	defer serverCacheMu.RUnlock()
@@ -264,8 +268,23 @@ func GetYearDistributions(year int) *YearDistributions {
 	return nil
 }
 
+// Progress reports the start of a phase synchronously. Completed counts phases, not elapsed time.
+type Progress func(completed, total int, stage string)
+
+func (p Progress) start(done, total int, stage string) {
+	if p != nil {
+		p(done, total, stage)
+	}
+}
+
+const serverPhases = 11
+
 // GetServerWrapped returns aggregated server-wide statistics for a given calendar year.
 func GetServerWrapped(year int) (*ServerWrappedResponse, error) {
+	return ServerWithProgress(year, nil)
+}
+
+func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, error) {
 	serverCacheMu.RLock()
 	if entry, ok := serverCache[year]; ok && time.Now().Before(entry.expiresAt) {
 		serverCacheMu.RUnlock()
@@ -284,17 +303,25 @@ func GetServerWrapped(year int) (*ServerWrappedResponse, error) {
 		AntagRoleCounts: make(map[string]*RankedDist),
 	}
 
+	progress.start(0, serverPhases, "overview")
 	if err := fillServerOverviewAndChaos(resp, year, dateFrom, dateTo); err != nil {
 		return nil, err
 	}
+	progress.start(1, serverPhases, "community")
 	erroBundle := GetErroYearBundle(year)
 	resp.Community = stationCommunity(erroBundle, year)
+	progress.start(2, serverPhases, "shifts")
 	fillServerDistributions(resp, dateFrom, dateTo, nextYear)
+	progress.start(3, serverPhases, "map")
 	fillServerHeatmap(resp, dateFrom, dateTo, erroBundle)
+	progress.start(4, serverPhases, "antags")
 	fillServerAntagMeta(resp, dateFrom, dateTo)
+	progress.start(5, serverPhases, "votes")
 	fillServerDemocracy(resp, dateFrom, dateTo)
+	progress.start(6, serverPhases, "hall")
 	fillServerHallOfFame(resp, year, dateFrom, dateTo)
-	fillPercentileDistributions(year, dateFrom, dateTo, dists, &resp.HallOfFame)
+	progress.start(7, serverPhases, "manifest")
+	fillPercentileDistributions(year, dateFrom, dateTo, dists, &resp.HallOfFame, progress)
 	if erroBundle != nil && erroBundle.Telemetry.Available {
 		resp.Telemetry = erroBundle.Telemetry
 		dists.ArenaKills = erroBundle.ArenaKillsDist
@@ -2858,7 +2885,7 @@ func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]
 	return charOwner
 }
 
-func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearDistributions, hall *ServerHallOfFame) {
+func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearDistributions, hall *ServerHallOfFame, progress Progress) {
 	if dists == nil {
 		return
 	}
@@ -2929,6 +2956,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		})
 	}
 
+	progress.start(8, serverPhases, "owners")
 	charOwner := buildYearCharOwnerMap(year, crewPos, yearCrewChars)
 	entityFor := func(charKey, cleanName string) (string, string) {
 		if ck, ok := charOwner[charKey]; ok {
@@ -3356,6 +3384,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 
 	finalizeCrewScope(charAcc, dists.CharCrew)
 	finalizeCrewScope(playerAcc, dists.PlayerCrew)
+	progress.start(9, serverPhases, "jobs")
 	hall.JobLeaders = buildJobLeaders(crewPos, charOwner, charAcc.display, charAcc.jobCounts)
 
 	// 8. Best cash & Worst damage per character/ckey
@@ -3445,6 +3474,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 	}
 	dists.AwardsTotal = buildRankedIntDist(awardEntries, 1, 1, 1)
 
+	progress.start(10, serverPhases, "ranks")
 	// 10. Antagonist distributions (matching fillPlayerAntag logic exactly)
 	var antagRaw []struct {
 		MindCkey    string
