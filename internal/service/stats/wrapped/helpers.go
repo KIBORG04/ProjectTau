@@ -22,6 +22,8 @@ var (
 	htmlTagRegex       = regexp.MustCompile(`<[^>]*>`)
 	horizSpaceRegex    = regexp.MustCompile(`[ \t]+`)
 	multiNewlineRegex  = regexp.MustCompile(`\n{3,}`)
+	abductorNameRegex  = regexp.MustCompile(`(?i)^(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|omicron|pi|rho|sigma|tau|upsilon|phi|chi|psi|omega)\s+(agent|scientist)$`)
+	disguiseNameRegex  = regexp.MustCompile(`(?i)^(.*?)\s+\(as\s+(.*)\)$`)
 )
 
 // NormalizeCkey converts any BYOND key into canonical lowercase alphanumeric ckey.
@@ -486,16 +488,44 @@ func sortNameCountsDesc(items []NameCount, limit int) []NameCount {
 	return items
 }
 
+var genericRoleTitleSet = func() map[string]struct{} {
+	set := make(map[string]struct{}, len(jobDepartmentMap)+20)
+	for job := range jobDepartmentMap {
+		set[strings.ToLower(job)] = struct{}{}
+	}
+	for _, extra := range []string{
+		"syndicate operative",
+		"nuclear operative",
+		"emergency responder",
+		"responder",
+		"death commando",
+		"colonist",
+		"archmage",
+		"changeling",
+		"traitor",
+		"cultist",
+		"wizard",
+		"xenomorph",
+		"space ninja",
+		"abductor",
+		"clown candidate",
+	} {
+		set[extra] = struct{}{}
+	}
+	return set
+}()
+
 func isStationMobOrJunk(name string) bool {
 	low := strings.ToLower(strings.TrimSpace(name))
 	if low == "" || low == "unknown" {
 		return true
 	}
-	if stats.IsMobName.MatchString(name) {
+	if stats.IsMobName.MatchString(name) || abductorNameRegex.MatchString(low) {
 		return true
 	}
 	prefixes := []string{
 		"homunculus",
+		"familiar of ",
 		"syndicate robot",
 		"syndicate drone",
 		"maintenance drone",
@@ -503,20 +533,29 @@ func isStationMobOrJunk(name string) bool {
 		"secondary ",
 		"tertiary ",
 		"quaternary ",
-		"alpha agent",
-		"beta scientist",
-		"gamma scientist",
-		"omega scientist",
-		"rho scientist",
-		"upsilon scientist",
-		"zeta scientist",
 	}
 	for _, p := range prefixes {
 		if strings.HasPrefix(low, p) {
 			return true
 		}
 	}
-	exactJunk := []string{"the eminence", "adamantine golem", "mimic", "d.a.e.m.o.n.", "tank transfer valve"}
+	exactJunk := []string{
+		"the eminence",
+		"eminence",
+		"adamantine golem",
+		"mimic",
+		"d.a.e.m.o.n.",
+		"tank transfer valve",
+		"shade",
+		"artificer",
+		"wraith",
+		"juggernaut",
+		"proteon",
+		"behemoth",
+		"corgi",
+		"slime",
+		"positronic brain",
+	}
 	for _, j := range exactJunk {
 		if low == j {
 			return true
@@ -526,6 +565,39 @@ func isStationMobOrJunk(name string) bool {
 		return true
 	}
 	return false
+}
+
+func isNonCharacterName(clean string) bool {
+	if isStationMobOrJunk(clean) {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(clean))
+	if _, ok := genericRoleTitleSet[low]; ok {
+		return true
+	}
+	return false
+}
+
+// ExtractCharacterName unescapes HTML, resolves SS13 "RealName (as Disguise)" / "Unknown (as IDName)"
+// notation, and rejects station mobs, constructs, job titles, and generic role labels.
+func ExtractCharacterName(raw string) string {
+	clean := CleanText(raw)
+	if clean == "" {
+		return ""
+	}
+	if m := disguiseNameRegex.FindStringSubmatch(clean); len(m) == 3 {
+		prefix := strings.TrimSpace(m[1])
+		inner := strings.TrimSpace(m[2])
+		if prefix != "" && !isNonCharacterName(prefix) {
+			clean = prefix
+		} else {
+			clean = inner
+		}
+	}
+	if isNonCharacterName(clean) {
+		return ""
+	}
+	return clean
 }
 
 type jobMetaInfo struct {

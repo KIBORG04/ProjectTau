@@ -702,7 +702,7 @@
             name: ch.name,
             shifts: ch.shifts_in_year,
             totalShifts: ch.total_shifts,
-            active: hasPreset ? presetSet.has(ch.name.toLowerCase()) : ch.selected_by_default,
+            active: hasPreset ? presetSet.has(ch.name.toLowerCase()) : Boolean(ch.selected_by_default && ch.shifts_in_year > 0),
         }));
 
         for (const p of (presetChars || [])) {

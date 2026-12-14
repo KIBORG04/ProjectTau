@@ -799,6 +799,66 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	if data["ogTitle"] == nil || data["ogDescription"] == nil || data["noindex"] != true || data["initialCkey"] != nil {
 		t.Errorf("unexpected WrappedGET context: %+v", data)
 	}
+
+	// Regression checks for ckey-to-character matching (stolen IDs, shared names, account migration)
+	hasChar := func(chars []wrapped.DiscoveredCharacter, target string) (wrapped.DiscoveredCharacter, bool) {
+		for _, ch := range chars {
+			if strings.EqualFold(ch.Name, target) {
+				return ch, true
+			}
+		}
+		return wrapped.DiscoveredCharacter{}, false
+	}
+
+	kDisc, err := wrapped.DiscoverPlayerCharacters(2026, "kristalniiork")
+	if err != nil {
+		t.Fatalf("DiscoverPlayerCharacters(2026, kristalniiork) failed: %v", err)
+	}
+	for _, forbidden := range []string{"Basia Belova", "Mime", "Honker", "Harry David", "Ai Shizuka", "Security Officer"} {
+		if ch, found := hasChar(kDisc.Characters, forbidden); found {
+			t.Errorf("kristalniiork should not own %q, got %+v", forbidden, ch)
+		}
+	}
+	for _, expected := range []string{"John Sheets", "Lim Al-Kuds"} {
+		if ch, found := hasChar(kDisc.Characters, expected); !found || !ch.SelectedByDefault {
+			t.Errorf("expected kristalniiork to own & select %q in 2026, got found=%v ch=%+v", expected, found, ch)
+		}
+	}
+	kPlr, err := wrapped.GetPlayerWrapped(2026, "kristalniiork", nil)
+	if err != nil {
+		t.Fatalf("GetPlayerWrapped(2026, kristalniiork) failed: %v", err)
+	}
+	for _, ch := range kPlr.Characters {
+		if strings.EqualFold(ch, "Basia Belova") {
+			t.Errorf("GetPlayerWrapped(kristalniiork) leaked Basia Belova into Characters: %+v", kPlr.Characters)
+		}
+	}
+
+	bDisc, err := wrapped.DiscoverPlayerCharacters(2026, "basiandia")
+	if err != nil {
+		t.Fatalf("DiscoverPlayerCharacters(2026, basiandia) failed: %v", err)
+	}
+	if ch, found := hasChar(bDisc.Characters, "Basia Belova"); !found || !ch.SelectedByDefault {
+		t.Errorf("expected basiandia to own & select Basia Belova in 2026, got found=%v ch=%+v", found, ch)
+	}
+	if ch, found := hasChar(bDisc.Characters, "Binah"); found {
+		t.Errorf("basiandia should not own stolen-ID character Binah, got %+v", ch)
+	}
+
+	s2026, err := wrapped.DiscoverPlayerCharacters(2026, "steklianniiork")
+	if err != nil {
+		t.Fatalf("DiscoverPlayerCharacters(2026, steklianniiork) failed: %v", err)
+	}
+	if ch, found := hasChar(s2026.Characters, "Lim Al-Kuds"); found && ch.SelectedByDefault {
+		t.Errorf("steklianniiork should not claim Lim Al-Kuds in 2026, got %+v", ch)
+	}
+	s2023, err := wrapped.DiscoverPlayerCharacters(2023, "steklianniiork")
+	if err != nil {
+		t.Fatalf("DiscoverPlayerCharacters(2023, steklianniiork) failed: %v", err)
+	}
+	if ch, found := hasChar(s2023.Characters, "Lim Al-Kuds"); !found || !ch.SelectedByDefault {
+		t.Errorf("expected steklianniiork to own & select Lim Al-Kuds in 2023, got found=%v ch=%+v", found, ch)
+	}
 }
 
 func TestSanitizeMarkupText(t *testing.T) {
@@ -842,4 +902,175 @@ func TestSanitizeMarkupText(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCharacterDiscoveryResolution(t *testing.T) {
+	// 1. ExtractCharacterName disguise & non-character filtering
+	extractCases := []struct {
+		raw  string
+		want string
+	}{
+		{"Russell Young (as Cool Nigger)", "Russell Young"},
+		{"Caleb Neely (as Fridge McDonald)", "Caleb Neely"},
+		{"Unknown (as Kyle Mayers)", "Kyle Mayers"},
+		{"Ra&#39;arsh Jar&#39;shir", "Ra'arsh Jar'shir"},
+		{"Mime", ""},
+		{"Security Officer", ""},
+		{"Syndicate Operative", ""},
+		{"Pi Scientist", ""},
+		{"Eta Agent", ""},
+		{"Shade", ""},
+		{"Harvester (197)", ""},
+	}
+	for _, tc := range extractCases {
+		if got := wrapped.ExtractCharacterName(tc.raw); got != tc.want {
+			t.Errorf("ExtractCharacterName(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	makeSet := func(ids ...int32) map[int32]struct{} {
+		m := make(map[int32]struct{}, len(ids))
+		for _, id := range ids {
+			m[id] = struct{}{}
+		}
+		return m
+	}
+	makeSrcs := func(src string, ids ...int32) map[int32]map[string]struct{} {
+		m := make(map[int32]map[string]struct{}, len(ids))
+		for _, id := range ids {
+			m[id] = map[string]struct{}{src: {}}
+		}
+		return m
+	}
+
+	// 2. Stolen ID card (1 score round vs real owner's 5 rounds) -> excluded
+	t.Run("stolen ID rejected by cross-table exclusivity", func(t *testing.T) {
+		roundYear := map[int32]int{1: 2026, 2: 2026, 3: 2026, 4: 2026, 5: 2026, 6: 2026}
+		got := wrapped.ResolveDiscoveredCharacters(
+			2026, "kristalniiork",
+			map[string]string{"basia belova": "Basia Belova", "john sheets": "John Sheets"},
+			map[string]map[int32]struct{}{
+				"basia belova": makeSet(1, 2, 3, 4, 5, 6),
+				"john sheets":  makeSet(1, 2, 3),
+			},
+			roundYear,
+			map[string]map[string]map[int32]struct{}{
+				"basia belova": {
+					"basiandia":     makeSet(1, 2, 3, 4, 5),
+					"kristalniiork": makeSet(6),
+				},
+				"john sheets": {
+					"kristalniiork": makeSet(1, 2, 3),
+				},
+			},
+			map[string]map[int32]map[string]struct{}{
+				"basia belova": makeSrcs("score", 6),
+				"john sheets":  makeSrcs("role", 1, 2, 3),
+			},
+		)
+		if len(got) != 1 || got[0].Name != "John Sheets" {
+			t.Fatalf("expected only John Sheets, got %+v", got)
+		}
+	})
+
+	// 3. Same-round self-conflict on 0-antag peaceful victim (Basia Belova + Binah in round 10) -> Binah excluded
+	t.Run("same-round self-conflict drops stolen peaceful ID", func(t *testing.T) {
+		roundYear := map[int32]int{1: 2026, 2: 2026, 3: 2026, 10: 2026, 11: 2026}
+		got := wrapped.ResolveDiscoveredCharacters(
+			2026, "basiandia",
+			map[string]string{"basia belova": "Basia Belova", "binah": "Binah"},
+			map[string]map[int32]struct{}{
+				"basia belova": makeSet(1, 2, 3, 10),
+				"binah":        makeSet(10, 11),
+			},
+			roundYear,
+			map[string]map[string]map[int32]struct{}{
+				"basia belova": {"basiandia": makeSet(1, 2, 3)},
+				"binah":        {"basiandia": makeSet(10)},
+			},
+			map[string]map[int32]map[string]struct{}{
+				"basia belova": makeSrcs("role", 1, 2, 3),
+				"binah":        makeSrcs("score", 10),
+			},
+		)
+		if len(got) != 1 || got[0].Name != "Basia Belova" {
+			t.Fatalf("expected only Basia Belova after same-round conflict removal, got %+v", got)
+		}
+	})
+
+	// 4. Cross-round coworker co-occurrence (3 of 10 shifts) -> excluded, while 0-cooccur peaceful alt is kept
+	t.Run("cross-round co-occurrence filters coworker while keeping peaceful alt", func(t *testing.T) {
+		roundYear := make(map[int32]int)
+		for i := int32(1); i <= 30; i++ {
+			roundYear[i] = 2026
+		}
+		got := wrapped.ResolveDiscoveredCharacters(
+			2026, "westnow",
+			map[string]string{
+				"linton simmons": "Linton Simmons",
+				"chaarakitaak":   "Chaarakitaak",
+				"peaceful alt":   "Peaceful Alt",
+			},
+			map[string]map[int32]struct{}{
+				"linton simmons": makeSet(1, 2, 3, 4, 5, 6),
+				"chaarakitaak":   makeSet(1, 2, 3, 10, 11, 12, 13, 14, 15, 16), // 3/10 = 30% co-occur with Linton Simmons
+				"peaceful alt":   makeSet(20, 21, 22, 23, 24, 25),             // 0 co-occur
+			},
+			roundYear,
+			map[string]map[string]map[int32]struct{}{
+				"linton simmons": {"westnow": makeSet(1, 2, 3, 4)},
+				"chaarakitaak":   {"westnow": makeSet(10)},
+				"peaceful alt":   {"westnow": makeSet(20)},
+			},
+			map[string]map[int32]map[string]struct{}{
+				"linton simmons": makeSrcs("role", 1, 2, 3, 4),
+				"chaarakitaak":   makeSrcs("score", 10),
+				"peaceful alt":   makeSrcs("score", 20),
+			},
+		)
+		if len(got) != 2 {
+			t.Fatalf("expected 2 characters (Linton Simmons + Peaceful Alt), got %+v", got)
+		}
+		for _, ch := range got {
+			if ch.Name == "Chaarakitaak" {
+				t.Fatalf("Chaarakitaak should have been excluded by co-occurrence, got %+v", got)
+			}
+		}
+	})
+
+	// 5. Account migration across years (steklianniiork 2023 -> kristalniiork 2026)
+	t.Run("account migration scoped by year", func(t *testing.T) {
+		roundYear := map[int32]int{
+			1: 2023, 2: 2023, 3: 2023, 4: 2023,
+			10: 2026, 11: 2026, 12: 2026,
+		}
+		manifest := map[string]map[int32]struct{}{
+			"lim al-kuds": makeSet(1, 2, 3, 4, 10, 11, 12),
+		}
+		owners := map[string]map[string]map[int32]struct{}{
+			"lim al-kuds": {
+				"steklianniiork": makeSet(1, 2, 3, 4),
+				"kristalniiork":  makeSet(10, 11, 12),
+			},
+		}
+		display := map[string]string{"lim al-kuds": "Lim Al-Kuds"}
+
+		k2026 := wrapped.ResolveDiscoveredCharacters(2026, "kristalniiork", display, manifest, roundYear, owners,
+			map[string]map[int32]map[string]struct{}{"lim al-kuds": makeSrcs("role", 10, 11, 12)})
+		if len(k2026) != 1 || !k2026[0].SelectedByDefault || k2026[0].ShiftsInYear != 3 {
+			t.Fatalf("expected kristalniiork to own Lim Al-Kuds in 2026, got %+v", k2026)
+		}
+
+		s2026 := wrapped.ResolveDiscoveredCharacters(2026, "steklianniiork", display, manifest, roundYear, owners,
+			map[string]map[int32]map[string]struct{}{"lim al-kuds": makeSrcs("role", 1, 2, 3, 4)})
+		if len(s2026) != 0 {
+			t.Fatalf("expected steklianniiork NOT to own Lim Al-Kuds in 2026, got %+v", s2026)
+		}
+
+		s2023 := wrapped.ResolveDiscoveredCharacters(2023, "steklianniiork", display, manifest, roundYear, owners,
+			map[string]map[int32]map[string]struct{}{"lim al-kuds": makeSrcs("role", 1, 2, 3, 4)})
+		if len(s2023) != 1 || !s2023[0].SelectedByDefault || s2023[0].ShiftsInYear != 4 {
+			t.Fatalf("expected steklianniiork to own Lim Al-Kuds in 2023, got %+v", s2023)
+		}
+	})
 }

@@ -44,17 +44,38 @@ func buildPlayerCacheKey(year int, rawCkey string, explicitChars []string) strin
 var offStationAntagRoles = []string{
 	"Abductor Scientist",
 	"Abductor Agent",
+	"Abductor Assistant",
 	"Cortical Borer",
 	"Replicator",
 	"Malf Drone",
 	"Emergency Responder",
 	"Death Commando",
+	"Syndicate Commando",
 	"Nuclear Operative",
+	"Nuclear Operative Leader",
+	"Solo Nuclear Operative",
+	"Vox Raider",
 	"Wizard",
 	"Space Ninja",
 	"Xenomorph",
 	"Spider",
 	"Zombie",
+	"Slave",
+	"Blob Overmind",
+	"Blobbernaut",
+	"Blob Cerebrate",
+	"Marine",
+	"USSP Soldier",
+	"Pirate",
+	"Space Trader",
+	"Clown That Emags Things",
+	"Prop",
+	"Cyberpsycho",
+	"Sith",
+	"Sith Leader",
+	"Jedi",
+	"Jedi Leader",
+	"Gangster Dealer",
 }
 
 // SearchCharactersInYear searches manifest_entries in a given year for peaceful character lookup.
@@ -148,6 +169,14 @@ func SearchOmnibox(year int, query string) (*OmniboxResponse, error) {
 						SELECT ckey FROM players WHERE ckey LIKE ? OR similarity(ckey, ?) > 0.35
 						UNION
 						SELECT mind_ckey AS ckey FROM roles WHERE mind_ckey <> '' AND (mind_ckey LIKE ? OR similarity(mind_ckey, ?) > 0.35)
+						UNION
+						SELECT regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') AS ckey FROM scores WHERE regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') = ?
+						UNION
+						SELECT regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') AS ckey FROM scores WHERE regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') = ?
+						UNION
+						SELECT regexp_replace(lower(key), '[^a-z0-9]', '', 'g') AS ckey FROM achievements WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ?
+						UNION
+						SELECT regexp_replace(lower(key), '[^a-z0-9]', '', 'g') AS ckey FROM medals WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ?
 					) u
 				),
 				antag_yr AS (
@@ -168,7 +197,7 @@ func SearchOmnibox(year int, query string) (*OmniboxResponse, error) {
 				ORDER BY (CASE WHEN m.ckey = ? THEN 0 WHEN m.ckey LIKE ? THEN 1 ELSE 2 END),
 				         antag_rounds DESC, mmr DESC
 				LIMIT 6;
-			`, prefix, ck, prefix, ck, dateFrom, dateTo, ck, prefix).Scan(&ckeys)
+			`, prefix, ck, prefix, ck, ck, ck, ck, ck, dateFrom, dateTo, ck, prefix).Scan(&ckeys)
 			if ckeys != nil {
 				resp.Ckeys = ckeys
 			}
@@ -189,16 +218,17 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 		Characters: []DiscoveredCharacter{},
 	}
 
-	// 1. Try exact match in players, roles, achievements, medals
+	// 1. Try exact match in players, roles, achievements, medals, scores
 	var exactCount int
 	r.Database.Raw(`
 		SELECT (
 			(SELECT COUNT(*) FROM players WHERE ckey = ?) +
 			(SELECT COUNT(*) FROM roles WHERE mind_ckey = ?) +
 			(SELECT COUNT(*) FROM achievements WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ?) +
-			(SELECT COUNT(*) FROM medals WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ?)
+			(SELECT COUNT(*) FROM medals WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ?) +
+			(SELECT COUNT(*) FROM scores WHERE regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') = ? OR regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') = ?)
 		)::int;
-	`, ckey, ckey, ckey, ckey).Scan(&exactCount)
+	`, ckey, ckey, ckey, ckey, ckey, ckey).Scan(&exactCount)
 
 	if exactCount == 0 {
 		if eb := GetErroYearBundle(year); eb != nil {
@@ -233,169 +263,387 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 	resolved := resp.ResolvedCkey
 	r.Database.Raw(`SELECT COALESCE(MAX(mmr), 0)::int FROM players WHERE ckey = ?;`, resolved).Scan(&resp.MMR)
 
-	type charAcc struct {
-		DisplayName    string
-		Sources        map[string]struct{}
-		AntagRounds    int
-		ExclusivityPct int
-		TrustedSource  bool
-	}
-	candidates := make(map[string]*charAcc)
-	addCandidate := func(rawName, source string, antagRounds, exclusivity int, trusted bool) {
-		clean := CleanText(rawName)
-		if isStationMobOrJunk(clean) {
-			return
-		}
-		key := strings.ToLower(clean)
-		acc, ok := candidates[key]
-		if !ok {
-			acc = &charAcc{
-				DisplayName:    clean,
-				Sources:        make(map[string]struct{}),
-				ExclusivityPct: exclusivity,
-			}
-			candidates[key] = acc
-		}
-		acc.Sources[source] = struct{}{}
-		if antagRounds > acc.AntagRounds {
-			acc.AntagRounds = antagRounds
-		}
-		if exclusivity > acc.ExclusivityPct {
-			acc.ExclusivityPct = exclusivity
-		}
-		if trusted {
-			acc.TrustedSource = true
-		}
-	}
-
-	// From roles (with exclusivity check across all ckeys)
-	var roleChars []struct {
-		MindName    string
-		AntagRounds int
-		TotalOwners int
+	// 2. Collect raw (root_id, raw_name, source) observations for resolved ckey across all evidence tables
+	var myRawRows []struct {
+		RootID  int32
+		RawName string
+		Src     string
 	}
 	r.Database.Raw(`
-		WITH player_names AS (
-			SELECT mind_name, COUNT(*)::int AS my_cnt
-			FROM roles
-			WHERE mind_ckey = ?
-			  AND role_name NOT IN ?
-			  AND mind_name <> ''
-			GROUP BY mind_name
-		),
-		all_owners AS (
-			SELECT mind_name, COUNT(*)::int AS total_cnt
-			FROM roles
-			WHERE mind_name IN (SELECT mind_name FROM player_names)
-			  AND mind_ckey <> ''
-			GROUP BY mind_name
-		)
-		SELECT p.mind_name, p.my_cnt AS antag_rounds, GREATEST(a.total_cnt, p.my_cnt)::int AS total_owners
-		FROM player_names p
-		LEFT JOIN all_owners a ON a.mind_name = p.mind_name
-		ORDER BY p.my_cnt DESC;
-	`, resolved, offStationAntagRoles).Scan(&roleChars)
+		SELECT f.root_id, rl.mind_name AS raw_name, 'role' AS src
+		FROM roles rl
+		JOIN factions f ON f.id = rl.owner_id
+		WHERE rl.mind_ckey = ?
+		  AND rl.mind_name <> ''
+		  AND rl.role_name NOT IN ?
+		UNION ALL
+		SELECT root_id, name AS raw_name, 'achievement' AS src
+		FROM achievements
+		WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ? AND name <> ''
+		UNION ALL
+		SELECT root_id, target_name AS raw_name, 'medal' AS src
+		FROM medals
+		WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ? AND target_name <> ''
+		UNION ALL
+		SELECT root_id, richestname AS raw_name, 'score' AS src
+		FROM scores
+		WHERE regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') = ? AND richestname <> ''
+		UNION ALL
+		SELECT root_id, dmgestname AS raw_name, 'score' AS src
+		FROM scores
+		WHERE regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') = ? AND dmgestname <> '';
+	`, resolved, offStationAntagRoles, resolved, resolved, resolved, resolved).Scan(&myRawRows)
 
-	for _, rc := range roleChars {
-		excl := 100
-		if rc.TotalOwners > 0 {
-			excl = rc.AntagRounds * 100 / rc.TotalOwners
-		}
-		if excl < 30 {
+	type rawCharObs struct {
+		rootID int32
+		key    string
+		src    string
+	}
+	displayByKey := make(map[string]string)
+	myObs := make([]rawCharObs, 0, len(myRawRows))
+	for _, row := range myRawRows {
+		clean := ExtractCharacterName(row.RawName)
+		if clean == "" {
 			continue
 		}
-		addCandidate(rc.MindName, "role", rc.AntagRounds, excl, excl >= 60)
+		k := strings.ToLower(clean)
+		if _, exists := displayByKey[k]; !exists {
+			displayByKey[k] = clean
+		}
+		myObs = append(myObs, rawCharObs{rootID: row.RootID, key: k, src: row.Src})
 	}
-
-	// From achievements
-	var achNames []string
-	r.Database.Raw(`
-		SELECT DISTINCT name
-		FROM achievements
-		WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ? AND name <> '';
-	`, resolved).Scan(&achNames)
-	for _, n := range achNames {
-		addCandidate(n, "achievement", 0, 100, true)
-	}
-
-	// From medals
-	var medalNames []string
-	r.Database.Raw(`
-		SELECT DISTINCT target_name
-		FROM medals
-		WHERE regexp_replace(lower(key), '[^a-z0-9]', '', 'g') = ? AND target_name <> '';
-	`, resolved).Scan(&medalNames)
-	for _, n := range medalNames {
-		addCandidate(n, "medal", 0, 100, true)
-	}
-
-	// From scores (richest & most damaged)
-	var scoreNames []string
-	r.Database.Raw(`
-		SELECT DISTINCT name FROM (
-			SELECT richestname AS name FROM scores WHERE regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') = ? AND richestname <> ''
-			UNION
-			SELECT dmgestname AS name FROM scores WHERE regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') = ? AND dmgestname <> ''
-		) t;
-	`, resolved, resolved).Scan(&scoreNames)
-	for _, n := range scoreNames {
-		addCandidate(n, "score", 0, 100, true)
-	}
-
-	if len(candidates) == 0 {
+	if len(displayByKey) == 0 {
 		return resp, nil
 	}
 
-	// Count manifest shifts in selected year and all-time for all candidates in one query
-	rawNames := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		rawNames = append(rawNames, c.DisplayName)
+	// 3. Fetch crew manifest entries for all candidate character names to verify per-round crew presence,
+	// count shifts accurately, and detect same-round / cross-round co-occurrence conflicts.
+	candNames := make([]string, 0, len(displayByKey))
+	for _, dn := range displayByKey {
+		candNames = append(candNames, dn)
 	}
-	variants := BuildNameVariants(rawNames)
-	dateFrom, dateTo, _ := YearDateRange(year)
+	variants := BuildNameVariants(candNames)
+	crewPos := CrewPositions()
 
-	var shiftRows []struct {
-		LowName      string
-		ShiftsInYear int
-		TotalShifts  int
+	var manifestRows []struct {
+		RootID  int32
+		Yr      int
+		CharKey string
 	}
 	r.Database.Raw(`
-		SELECT replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"') AS low_name,
-		       COUNT(DISTINCT CASE WHEN r.date BETWEEN ? AND ? THEN m.root_id END)::int AS shifts_in_year,
-		       COUNT(DISTINCT m.root_id)::int AS total_shifts
+		SELECT DISTINCT m.root_id,
+		       EXTRACT(YEAR FROM r.date)::int AS yr,
+		       replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') AS char_key
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
 		WHERE lower(m.name) IN ?
-		GROUP BY low_name;
-	`, dateFrom, dateTo, variants).Scan(&shiftRows)
+		  AND m.assigned_role IN ?;
+	`, variants, crewPos).Scan(&manifestRows)
 
-	shiftMap := make(map[string]struct{ Year, Total int }, len(shiftRows))
-	for _, sr := range shiftRows {
-		shiftMap[sr.LowName] = struct{ Year, Total int }{sr.ShiftsInYear, sr.TotalShifts}
+	manifestRounds := make(map[string]map[int32]struct{}, len(displayByKey))
+	roundYear := make(map[int32]int, len(manifestRows))
+	for _, mr := range manifestRows {
+		roundYear[mr.RootID] = mr.Yr
+		rset := manifestRounds[mr.CharKey]
+		if rset == nil {
+			rset = make(map[int32]struct{})
+			manifestRounds[mr.CharKey] = rset
+		}
+		rset[mr.RootID] = struct{}{}
 	}
 
-	for key, c := range candidates {
-		sc := shiftMap[key]
-		srcList := make([]string, 0, len(c.Sources))
-		for s := range c.Sources {
+	ownersByKey := make(map[string]map[string]map[int32]struct{})
+	mySourcesByKey := make(map[string]map[int32]map[string]struct{})
+	verifiedKeys := make(map[string]struct{})
+
+	addOwnerRound := func(charKey, ownerCkey string, rootID int32) {
+		if ownersByKey[charKey] == nil {
+			ownersByKey[charKey] = make(map[string]map[int32]struct{})
+		}
+		if ownersByKey[charKey][ownerCkey] == nil {
+			ownersByKey[charKey][ownerCkey] = make(map[int32]struct{})
+		}
+		ownersByKey[charKey][ownerCkey][rootID] = struct{}{}
+	}
+
+	for _, obs := range myObs {
+		if _, inCrew := manifestRounds[obs.key][obs.rootID]; !inCrew {
+			continue
+		}
+		verifiedKeys[obs.key] = struct{}{}
+		addOwnerRound(obs.key, resolved, obs.rootID)
+		if mySourcesByKey[obs.key] == nil {
+			mySourcesByKey[obs.key] = make(map[int32]map[string]struct{})
+		}
+		if mySourcesByKey[obs.key][obs.rootID] == nil {
+			mySourcesByKey[obs.key][obs.rootID] = make(map[string]struct{})
+		}
+		mySourcesByKey[obs.key][obs.rootID][obs.src] = struct{}{}
+	}
+	if len(verifiedKeys) == 0 {
+		return resp, nil
+	}
+
+	// 4. Query all ckey owners for verified candidate characters across roles, achievements, medals, scores
+	verNames := make([]string, 0, len(verifiedKeys))
+	for k := range verifiedKeys {
+		verNames = append(verNames, displayByKey[k])
+	}
+	verVariants := BuildNameVariants(verNames)
+
+	var ownerRows []struct {
+		RootID    int32
+		RawName   string
+		OwnerCkey string
+	}
+	r.Database.Raw(`
+		SELECT f.root_id, rl.mind_name AS raw_name, regexp_replace(lower(rl.mind_ckey), '[^a-z0-9]', '', 'g') AS owner_ckey
+		FROM roles rl
+		JOIN factions f ON f.id = rl.owner_id
+		WHERE lower(rl.mind_name) IN ?
+		  AND rl.mind_ckey <> ''
+		  AND rl.role_name NOT IN ?
+		UNION ALL
+		SELECT root_id, name AS raw_name, regexp_replace(lower(key), '[^a-z0-9]', '', 'g') AS owner_ckey
+		FROM achievements
+		WHERE key <> '' AND name <> ''
+		UNION ALL
+		SELECT root_id, target_name AS raw_name, regexp_replace(lower(key), '[^a-z0-9]', '', 'g') AS owner_ckey
+		FROM medals
+		WHERE key <> '' AND target_name <> ''
+		UNION ALL
+		SELECT root_id, richestname AS raw_name, regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') AS owner_ckey
+		FROM scores
+		WHERE (lower(richestname) IN ? OR richestname ILIKE '%(as %') AND richestkey <> ''
+		UNION ALL
+		SELECT root_id, dmgestname AS raw_name, regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') AS owner_ckey
+		FROM scores
+		WHERE (lower(dmgestname) IN ? OR dmgestname ILIKE '%(as %') AND dmgestkey <> '';
+	`, verVariants, offStationAntagRoles, verVariants, verVariants).Scan(&ownerRows)
+
+	for _, row := range ownerRows {
+		if row.OwnerCkey == "" {
+			continue
+		}
+		clean := ExtractCharacterName(row.RawName)
+		if clean == "" {
+			continue
+		}
+		k := strings.ToLower(clean)
+		if _, ok := verifiedKeys[k]; !ok {
+			continue
+		}
+		if _, inCrew := manifestRounds[k][row.RootID]; !inCrew {
+			continue
+		}
+		addOwnerRound(k, row.OwnerCkey, row.RootID)
+	}
+
+	resp.Characters = ResolveDiscoveredCharacters(year, resolved, displayByKey, manifestRounds, roundYear, ownersByKey, mySourcesByKey)
+	return resp, nil
+}
+
+// ResolveDiscoveredCharacters filters and scores crew-manifest-verified candidate characters for a ckey
+// using unified cross-table exclusivity, year-scoped account migration handling, same-round self-conflict
+// removal, and cross-round manifest co-occurrence checks against confirmed anchor characters.
+func ResolveDiscoveredCharacters(
+	year int,
+	resolvedCkey string,
+	displayByKey map[string]string,
+	manifestRounds map[string]map[int32]struct{},
+	roundYear map[int32]int,
+	ownersByKey map[string]map[string]map[int32]struct{},
+	mySourcesByKey map[string]map[int32]map[string]struct{},
+) []DiscoveredCharacter {
+	if len(ownersByKey) == 0 {
+		return []DiscoveredCharacter{}
+	}
+
+	calcStats := func(k string, myRids map[int32]struct{}) (myAll, totAll, exclAll, myYr, totYr, exclYr int) {
+		myAll = len(myRids)
+		for rid := range myRids {
+			if roundYear[rid] == year {
+				myYr++
+			}
+		}
+		totAll = myAll
+		totYr = myYr
+		for ock, rset := range ownersByKey[k] {
+			if ock == resolvedCkey {
+				continue
+			}
+			totAll += len(rset)
+			for rid := range rset {
+				if roundYear[rid] == year {
+					totYr++
+				}
+			}
+		}
+		if totAll > 0 {
+			exclAll = myAll * 100 / totAll
+		}
+		if totYr > 0 {
+			exclYr = myYr * 100 / totYr
+		}
+		return
+	}
+
+	prelimCounts := make(map[string]int, len(ownersByKey))
+	anchors := make(map[string]struct{})
+	for k := range ownersByKey {
+		myRids := ownersByKey[k][resolvedCkey]
+		if len(myRids) == 0 {
+			continue
+		}
+		prelimCounts[k] = len(myRids)
+		myAll, _, exclAll, myYr, _, exclYr := calcStats(k, myRids)
+		hasNonScore := false
+		for _, srcs := range mySourcesByKey[k] {
+			if _, ok := srcs["role"]; ok {
+				hasNonScore = true
+				break
+			}
+			if _, ok := srcs["achievement"]; ok {
+				hasNonScore = true
+				break
+			}
+			if _, ok := srcs["medal"]; ok {
+				hasNonScore = true
+				break
+			}
+		}
+		if (myAll >= 3 && exclAll >= 60) || (myYr >= 3 && exclYr >= 60) || (myAll >= 2 && hasNonScore && exclAll >= 75) {
+			anchors[k] = struct{}{}
+		}
+	}
+
+	out := make([]DiscoveredCharacter, 0, len(ownersByKey))
+	for k := range ownersByKey {
+		rawMyRids := ownersByKey[k][resolvedCkey]
+		if len(rawMyRids) == 0 {
+			continue
+		}
+
+		// Same-round self-conflict removal: drop rounds where a stronger character of this ckey
+		// was already in the crew manifest or had a verified observation in the same round.
+		cleanRids := make(map[int32]struct{}, len(rawMyRids))
+		myPrelim := prelimCounts[k]
+		for rid := range rawMyRids {
+			conflict := false
+			for ak := range anchors {
+				if ak == k {
+					continue
+				}
+				if prelimCounts[ak] > myPrelim {
+					if _, inManifest := manifestRounds[ak][rid]; inManifest {
+						conflict = true
+						break
+					}
+				}
+			}
+			if !conflict {
+				for ok := range ownersByKey {
+					if ok == k {
+						continue
+					}
+					if prelimCounts[ok] > myPrelim {
+						if _, hasObs := ownersByKey[ok][resolvedCkey][rid]; hasObs {
+							conflict = true
+							break
+						}
+					}
+				}
+			}
+			if !conflict {
+				cleanRids[rid] = struct{}{}
+			}
+		}
+		if len(cleanRids) == 0 {
+			continue
+		}
+
+		myAll, _, exclAll, myYr, totYr, exclYr := calcStats(k, cleanRids)
+		mRounds := manifestRounds[k]
+		totalShifts := len(mRounds)
+		shiftsInYear := 0
+		for rid := range mRounds {
+			if roundYear[rid] == year {
+				shiftsInYear++
+			}
+		}
+
+		// Cross-round manifest co-occurrence filter for weak links (<= 2 verified rounds)
+		_, isAnchor := anchors[k]
+		if !isAnchor && myAll <= 2 && totalShifts >= 5 && len(anchors) > 0 {
+			cooccur := 0
+			for rid := range mRounds {
+				for ak := range anchors {
+					if ak == k {
+						continue
+					}
+					if _, present := manifestRounds[ak][rid]; present {
+						cooccur++
+						break
+					}
+				}
+			}
+			if cooccur >= 2 && cooccur*100 >= totalShifts*5 {
+				continue
+			}
+		}
+
+		// Year-scoped account migration check: exclude if another ckey dominates this character in the requested year
+		if totYr > 0 {
+			if (myYr == 0 && totYr >= 2) || (totYr >= 3 && exclYr < 40) {
+				continue
+			}
+		}
+
+		// Unified ownership threshold
+		owned := exclAll >= 60 || (myYr >= 3 && exclYr >= 60)
+		if !owned {
+			continue
+		}
+
+		effExcl := exclAll
+		if myYr >= 3 && exclYr > effExcl {
+			effExcl = exclYr
+		}
+
+		srcSet := make(map[string]struct{})
+		antagRounds := 0
+		for rid := range cleanRids {
+			srcs := mySourcesByKey[k][rid]
+			for s := range srcs {
+				srcSet[s] = struct{}{}
+			}
+			if _, ok := srcs["role"]; ok {
+				antagRounds++
+			}
+		}
+		srcList := make([]string, 0, len(srcSet))
+		for s := range srcSet {
 			srcList = append(srcList, s)
 		}
 		sort.Strings(srcList)
 
-		selected := c.TrustedSource && (sc.Year > 0 || sc.Total > 0 || c.AntagRounds > 0)
-		resp.Characters = append(resp.Characters, DiscoveredCharacter{
-			Name:              c.DisplayName,
+		displayName := displayByKey[k]
+		if displayName == "" {
+			displayName = k
+		}
+		out = append(out, DiscoveredCharacter{
+			Name:              displayName,
 			Source:            strings.Join(srcList, ", "),
-			AntagRounds:       c.AntagRounds,
-			ShiftsInYear:      sc.Year,
-			TotalShifts:       sc.Total,
-			ExclusivityPct:    c.ExclusivityPct,
-			SelectedByDefault: selected,
+			AntagRounds:       antagRounds,
+			ShiftsInYear:      shiftsInYear,
+			TotalShifts:       totalShifts,
+			ExclusivityPct:    effExcl,
+			SelectedByDefault: shiftsInYear > 0,
 		})
 	}
 
-	sort.Slice(resp.Characters, func(i, j int) bool {
-		a, b := resp.Characters[i], resp.Characters[j]
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		if a.SelectedByDefault != b.SelectedByDefault {
 			return a.SelectedByDefault
 		}
@@ -405,10 +653,13 @@ func DiscoverPlayerCharacters(year int, rawCkey string) (*PlayerCharactersRespon
 		if a.TotalShifts != b.TotalShifts {
 			return a.TotalShifts > b.TotalShifts
 		}
-		return a.AntagRounds > b.AntagRounds
+		if a.AntagRounds != b.AntagRounds {
+			return a.AntagRounds > b.AntagRounds
+		}
+		return a.Name < b.Name
 	})
 
-	return resp, nil
+	return out
 }
 
 // GetPlayerWrapped compiles personal year-in-review statistics for a ckey and/or explicit character list.
@@ -958,10 +1209,10 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 				ORDER BY root_id, id DESC
 			)
 			SELECT
-				COUNT(*) FILTER (WHERE regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR lower(s.richestname) IN ?)::int AS richest_count,
-				COALESCE(MAX(s.richestcash) FILTER (WHERE regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR lower(s.richestname) IN ?), 0) AS best_cash,
-				COUNT(*) FILTER (WHERE (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR lower(s.dmgestname) IN ?) AND s.dmgestdamage > 0)::int AS most_damaged_count,
-				COALESCE(MAX(s.dmgestdamage) FILTER (WHERE regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR lower(s.dmgestname) IN ?), 0)::int AS worst_damage
+				COUNT(*) FILTER (WHERE regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.richestname) IN ?))::int AS richest_count,
+				COALESCE(MAX(s.richestcash) FILTER (WHERE regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.richestname) IN ?)), 0) AS best_cash,
+				COUNT(*) FILTER (WHERE (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.dmgestname) IN ?)) AND s.dmgestdamage > 0)::int AS most_damaged_count,
+				COALESCE(MAX(s.dmgestdamage) FILTER (WHERE regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.dmgestname) IN ?)), 0)::int AS worst_damage
 			FROM dedup_scores s
 			JOIN roots r ON r.round_id = s.root_id
 			WHERE r.date BETWEEN ? AND ?;
@@ -1430,7 +1681,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			FROM medals m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
-			  AND (regexp_replace(lower(m.key), '[^a-z0-9]', '', 'g') = ? OR lower(m.target_name) IN ?)
+			  AND (regexp_replace(lower(m.key), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(m.key), '[^a-z0-9]', '', 'g') = '' AND lower(m.target_name) IN ?))
 			ORDER BY m.root_id DESC;
 		`, dateFrom, dateTo, resp.Ckey, variants).Scan(&medalRows)
 	} else if resp.Ckey != "" {
@@ -1481,7 +1732,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
 			WHERE r.date BETWEEN ? AND ?
-			  AND (regexp_replace(lower(a.key), '[^a-z0-9]', '', 'g') = ? OR lower(a.name) IN ?)
+			  AND (regexp_replace(lower(a.key), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(a.key), '[^a-z0-9]', '', 'g') = '' AND lower(a.name) IN ?))
 			ORDER BY a.root_id DESC;
 		`, dateFrom, dateTo, resp.Ckey, variants).Scan(&achRows)
 	} else if resp.Ckey != "" {
