@@ -1,5 +1,7 @@
 package wrapped
 
+import "ssstatistics/internal/errodb"
+
 // YearOption represents an available calendar year with round counts.
 type YearOption struct {
 	Year   int `json:"year"`
@@ -8,11 +10,12 @@ type YearOption struct {
 
 // NameCount is a generic label-count pair with optional inline peer ranking metadata.
 type NameCount struct {
-	Name   string `json:"name"`
-	Count  int    `json:"count"`
-	Rank   int    `json:"rank,omitempty"`
-	TopPct int    `json:"top_pct,omitempty"`
-	Peers  int    `json:"peers,omitempty"`
+	Name       string `json:"name"`
+	Count      int    `json:"count"`
+	Rank       int    `json:"rank,omitempty"`
+	TopPct     int    `json:"top_pct,omitempty"`
+	Peers      int    `json:"peers,omitempty"`
+	SharedWith int    `json:"shared_with,omitempty"`
 }
 
 // MonthlyStat represents monthly round/crew activity.
@@ -151,13 +154,14 @@ type ShiftHazardProfile struct {
 
 // AntagStat represents winrate & counts for a faction or solo role.
 type AntagStat struct {
-	Name    string  `json:"name"`
-	Count   int     `json:"count"`
-	Wins    int     `json:"wins"`
-	Winrate float64 `json:"winrate"`
-	Rank    int     `json:"rank,omitempty"`
-	TopPct  int     `json:"top_pct,omitempty"`
-	Peers   int     `json:"peers,omitempty"`
+	Name       string  `json:"name"`
+	Count      int     `json:"count"`
+	Wins       int     `json:"wins"`
+	Winrate    float64 `json:"winrate"`
+	Rank       int     `json:"rank,omitempty"`
+	TopPct     int     `json:"top_pct,omitempty"`
+	Peers      int     `json:"peers,omitempty"`
+	SharedWith int     `json:"shared_with,omitempty"`
 }
 
 // PurchaseStat represents popularity and winrate of uplink/ling/wizard purchases.
@@ -374,6 +378,7 @@ type JobDangerStat struct {
 
 // ServerHallOfFame aggregates leaderboards, records, and memorable moments.
 type ServerHallOfFame struct {
+	JobLeaders       []JobLeaderboard    `json:"job_leaders,omitempty"`
 	TopWorkaholics   []NameCount         `json:"top_workaholics"`
 	TopVictims       []NameCount         `json:"top_victims"`
 	TopKillers       []NameCount         `json:"top_killers"`
@@ -506,6 +511,7 @@ type ServerTelemetry struct {
 
 // ServerWrappedResponse is the complete payload for the server year-in-review.
 type ServerWrappedResponse struct {
+	Community       *errodb.CommunityStats `json:"community,omitempty"`
 	Year            int                    `json:"year"`
 	GeneratedAt     string                 `json:"generated_at"`
 	Overview        ServerOverview         `json:"overview"`
@@ -574,31 +580,34 @@ type CharacterBio struct {
 
 // PercentileBadge highlights how a player ranks against peers in the same year.
 type PercentileBadge struct {
-	Label  string `json:"label"`
-	TopPct int    `json:"top_pct"`
-	Icon   string `json:"icon"`
-	Rank   int    `json:"rank,omitempty"`
-	Peers  int    `json:"peers,omitempty"`
-	Theme  string `json:"theme,omitempty"`
+	Label      string `json:"label"`
+	TopPct     int    `json:"top_pct"`
+	Icon       string `json:"icon"`
+	Rank       int    `json:"rank,omitempty"`
+	Peers      int    `json:"peers,omitempty"`
+	Theme      string `json:"theme,omitempty"`
+	SharedWith int    `json:"shared_with,omitempty"`
 }
 
 // PlayerRankingItem represents a comparative leaderboard standing against all peers in the year.
 type PlayerRankingItem struct {
-	Category    string  `json:"category"`     // "job", "dept", "crew", "combat", "social", "antag"
-	Title       string  `json:"title"`        // e.g. "Должность: Капитан"
-	Icon        string  `json:"icon"`
-	Theme       string  `json:"theme"`        // "gold", "nt", "medbay", "syndicate"
-	ValueLabel  string  `json:"value_label"`  // e.g. "50 смен"
-	Rank        int     `json:"rank"`         // 1-based rank
-	TotalPeers  int     `json:"total_peers"`  // qualified peer count
-	TopPct      int     `json:"top_pct"`      // 1..100 ("Топ-X%")
-	BeatPct     int     `json:"beat_pct"`     // 0..100 ("Обошёл X% игроков")
-	LeaderLabel string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Лидер: 50 (Vladimir Lazarev)"
+	Citation     string  `json:"citation,omitempty"`
+	Category     string  `json:"category"` // "job", "dept", "crew", "combat", "social", "antag"
+	Title        string  `json:"title"`    // e.g. "Должность: Капитан"
+	Icon         string  `json:"icon"`
+	Theme        string  `json:"theme"`        // "gold", "nt", "medbay", "syndicate"
+	ValueLabel   string  `json:"value_label"`  // e.g. "50 смен"
+	Rank         int     `json:"rank"`         // 1-based rank
+	TotalPeers   int     `json:"total_peers"`  // qualified peer count
+	TopPct       int     `json:"top_pct"`      // 1..100 ("Топ-X%")
+	BeatPct      int     `json:"beat_pct"`     // 0..100 ("Обошёл X% игроков")
+	LeaderLabel  string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Лидер: 50 (Vladimir Lazarev)"
 	Score        float64 `json:"-"`            // internal sorting priority
 	ShortTitle   string  `json:"-"`            // concise label for badges & archetypes
 	RawValue     int     `json:"-"`            // numeric value for threshold checks
 	SubKey       string  `json:"-"`            // raw job/role key if applicable
 	IsSoleLeader bool    `json:"-"`            // true iff uniquely #1 in the underlying distribution
+	SharedWith   int     `json:"shared_with,omitempty"`
 }
 
 // PeerBenchmark compares the player's metric against the station average and #1 record.
@@ -633,13 +642,13 @@ type PlayerMonthlyStat struct {
 
 // LeaveProfile breaks down how a player's shifts end.
 type LeaveProfile struct {
-	TotalLeaves       int `json:"total_leaves"`
-	Cryopod           int `json:"cryopod"`
-	GhostedInCryo     int `json:"ghosted_in_cryo"`
-	Ghosted           int `json:"ghosted"`
-	Disconnected      int `json:"disconnected"`
-	EarlyLeaverCount  int `json:"early_leaver_count"`
-	StayedUntilEnd    int `json:"stayed_until_end"`
+	TotalLeaves      int `json:"total_leaves"`
+	Cryopod          int `json:"cryopod"`
+	GhostedInCryo    int `json:"ghosted_in_cryo"`
+	Ghosted          int `json:"ghosted"`
+	Disconnected     int `json:"disconnected"`
+	EarlyLeaverCount int `json:"early_leaver_count"`
+	StayedUntilEnd   int `json:"stayed_until_end"`
 }
 
 // PlayerCrewDossier holds regular crew shift statistics.
@@ -737,15 +746,16 @@ type PlayerAntagDossier struct {
 
 // PlayerArenaDossier holds personal post-round EORG Deathmatch Arena stats keyed by ckey.
 type PlayerArenaDossier struct {
-	Kills       int         `json:"kills"`
-	Deaths      int         `json:"deaths"`
-	SelfKills   int         `json:"self_kills"`
-	KDRatio     float64     `json:"kd_ratio"`
-	KillsRank   int         `json:"kills_rank,omitempty"`
-	KillsTopPct int         `json:"kills_top_pct,omitempty"`
-	KillsPeers  int         `json:"kills_peers,omitempty"`
-	TopNemesis  []NameCount `json:"top_nemesis"`
-	TopVictims  []NameCount `json:"top_victims"`
+	Kills           int         `json:"kills"`
+	Deaths          int         `json:"deaths"`
+	SelfKills       int         `json:"self_kills"`
+	KDRatio         float64     `json:"kd_ratio"`
+	KillsSharedWith int         `json:"kills_shared_with,omitempty"`
+	KillsRank       int         `json:"kills_rank,omitempty"`
+	KillsTopPct     int         `json:"kills_top_pct,omitempty"`
+	KillsPeers      int         `json:"kills_peers,omitempty"`
+	TopNemesis      []NameCount `json:"top_nemesis"`
+	TopVictims      []NameCount `json:"top_victims"`
 }
 
 // PlayerWrappedResponse is the complete payload for the personal year-in-review.

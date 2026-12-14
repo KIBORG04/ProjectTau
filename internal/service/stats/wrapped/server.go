@@ -1,6 +1,7 @@
 package wrapped
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"sort"
@@ -23,50 +24,46 @@ type RankedDist struct {
 	LeaderVal  int
 }
 
-// EvalInt computes (rank, totalPeers, topPct, beatPct) for val against a descending integer distribution.
-func (d *RankedDist) EvalInt(val int) (rank, total, topPct, beatPct int) {
-	if d == nil || len(d.ValuesDesc) == 0 || val <= 0 {
-		return 0, 0, 100, 0
-	}
-	n := len(d.ValuesDesc)
-	strictlyGreater := sort.Search(n, func(i int) bool { return d.ValuesDesc[i] <= val })
-	rank = strictlyGreater + 1
-	total = n
-	if rank > total {
-		total = rank
-	}
-	topPct = int(math.Ceil(float64(rank) * 100.0 / float64(total)))
-	if topPct < 1 {
-		topPct = 1
-	} else if topPct > 100 {
-		topPct = 100
-	}
-
-	firstLess := sort.Search(n, func(i int) bool { return d.ValuesDesc[i] < val })
-	strictlyLess := n - firstLess
-	denom := n - 1
-	if denom < 1 {
-		denom = 1
-	}
-	beatPct = (strictlyLess * 100) / denom
-	if beatPct < 0 {
-		beatPct = 0
-	}
-	if beatPct >= 100 && !(rank == 1 && firstLess == 1) {
-		beatPct = 99
-	}
-	if beatPct > 100 {
-		beatPct = 100
-	}
-	return rank, total, topPct, beatPct
+// A tie occupies [first, end) in the sorted distribution. Only strictly lower
+// values count towards beatPct. SharedWith excludes the subject of the dossier.
+type standing struct {
+	rank, total, topPct, beatPct, sharedWith int
 }
 
-// IsSoleLeaderInt returns true iff val uniquely matches the #1 value in the distribution.
-func (d *RankedDist) IsSoleLeaderInt(val int) bool {
-	if d == nil || len(d.ValuesDesc) == 0 || val != d.ValuesDesc[0] {
-		return false
+func evaluate(n int, compare func(int) int) standing {
+	if n == 0 {
+		return standing{topPct: 100}
 	}
-	return len(d.ValuesDesc) < 2 || d.ValuesDesc[1] < val
+	first := sort.Search(n, func(i int) bool { return compare(i) <= 0 })
+	end := sort.Search(n, func(i int) bool { return compare(i) < 0 })
+	rank := first + 1
+	total := max(n, rank)
+	beat := (n - end) * 100 / max(1, n-1)
+	if first != 0 || end != 1 {
+		beat = min(beat, 99)
+	}
+	return standing{
+		rank: rank, total: total,
+		topPct:     (rank*100 + total - 1) / total,
+		beatPct:    beat,
+		sharedWith: max(0, end-first-1),
+	}
+}
+
+func (d *RankedDist) standing(val int) standing {
+	if d == nil || val <= 0 {
+		return standing{topPct: 100}
+	}
+	return evaluate(len(d.ValuesDesc), func(i int) int { return cmp.Compare(d.ValuesDesc[i], val) })
+}
+
+func (d *RankedDist) EvalInt(val int) (rank, total, topPct, beatPct int) {
+	s := d.standing(val)
+	return s.rank, s.total, s.topPct, s.beatPct
+}
+
+func (d *RankedDist) IsSoleLeaderInt(val int) bool {
+	return d != nil && len(d.ValuesDesc) > 0 && val == d.ValuesDesc[0] && (len(d.ValuesDesc) == 1 || d.ValuesDesc[1] < val)
 }
 
 // RankedFloatDist holds a descending-sorted float64 distribution plus peer summary metrics.
@@ -78,119 +75,46 @@ type RankedFloatDist struct {
 	LeaderVal   float64
 }
 
-// EvalFloat computes (rank, totalPeers, topPct, beatPct) for val against a descending float64 distribution.
+func (d *RankedFloatDist) standing(val float64, tieVal int, breakTies bool) standing {
+	if d == nil || val <= 0 {
+		return standing{topPct: 100}
+	}
+	return evaluate(len(d.ValuesDesc), func(i int) int {
+		if math.Abs(d.ValuesDesc[i]-val) > 1e-6 {
+			return cmp.Compare(d.ValuesDesc[i], val)
+		}
+		if breakTies && len(d.TieValsDesc) == len(d.ValuesDesc) {
+			return cmp.Compare(d.TieValsDesc[i], tieVal)
+		}
+		return 0
+	})
+}
+
 func (d *RankedFloatDist) EvalFloat(val float64) (rank, total, topPct, beatPct int) {
-	if d == nil || len(d.ValuesDesc) == 0 || val <= 0 {
-		return 0, 0, 100, 0
-	}
-	const eps = 1e-6
-	n := len(d.ValuesDesc)
-	strictlyGreater := sort.Search(n, func(i int) bool { return d.ValuesDesc[i] <= val+eps })
-	rank = strictlyGreater + 1
-	total = n
-	if rank > total {
-		total = rank
-	}
-	topPct = int(math.Ceil(float64(rank) * 100.0 / float64(total)))
-	if topPct < 1 {
-		topPct = 1
-	} else if topPct > 100 {
-		topPct = 100
-	}
-
-	firstLess := sort.Search(n, func(i int) bool { return d.ValuesDesc[i] < val-eps })
-	strictlyLess := n - firstLess
-	denom := n - 1
-	if denom < 1 {
-		denom = 1
-	}
-	beatPct = (strictlyLess * 100) / denom
-	if beatPct < 0 {
-		beatPct = 0
-	}
-	if beatPct >= 100 && !(rank == 1 && firstLess == 1) {
-		beatPct = 99
-	}
-	if beatPct > 100 {
-		beatPct = 100
-	}
-	return rank, total, topPct, beatPct
+	s := d.standing(val, 0, false)
+	return s.rank, s.total, s.topPct, s.beatPct
 }
 
-// EvalFloatWithTie computes (rank, totalPeers, topPct, beatPct) using TieValsDesc as a secondary descending tie-breaker.
 func (d *RankedFloatDist) EvalFloatWithTie(val float64, tieVal int) (rank, total, topPct, beatPct int) {
-	if d == nil || len(d.ValuesDesc) == 0 || val <= 0 {
-		return 0, 0, 100, 0
-	}
-	if len(d.TieValsDesc) != len(d.ValuesDesc) {
-		return d.EvalFloat(val)
-	}
-	const eps = 1e-6
-	n := len(d.ValuesDesc)
-	strictlyGreater := sort.Search(n, func(i int) bool {
-		if d.ValuesDesc[i] > val+eps {
-			return false
-		}
-		if d.ValuesDesc[i] < val-eps {
-			return true
-		}
-		return d.TieValsDesc[i] <= tieVal
-	})
-	rank = strictlyGreater + 1
-	total = n
-	if rank > total {
-		total = rank
-	}
-	topPct = int(math.Ceil(float64(rank) * 100.0 / float64(total)))
-	if topPct < 1 {
-		topPct = 1
-	} else if topPct > 100 {
-		topPct = 100
-	}
-
-	firstLess := sort.Search(n, func(i int) bool {
-		if d.ValuesDesc[i] < val-eps {
-			return true
-		}
-		if d.ValuesDesc[i] > val+eps {
-			return false
-		}
-		return d.TieValsDesc[i] < tieVal
-	})
-	strictlyLess := n - firstLess
-	denom := n - 1
-	if denom < 1 {
-		denom = 1
-	}
-	beatPct = (strictlyLess * 100) / denom
-	if beatPct < 0 {
-		beatPct = 0
-	}
-	if beatPct >= 100 && !(rank == 1 && firstLess == 1) {
-		beatPct = 99
-	}
-	if beatPct > 100 {
-		beatPct = 100
-	}
-	return rank, total, topPct, beatPct
+	s := d.standing(val, tieVal, true)
+	return s.rank, s.total, s.topPct, s.beatPct
 }
 
-// IsSoleLeaderFloat returns true iff (val, tieVal) uniquely matches the #1 entry in the distribution.
 func (d *RankedFloatDist) IsSoleLeaderFloat(val float64, tieVal int) bool {
-	if d == nil || len(d.ValuesDesc) == 0 {
+	if d == nil || len(d.ValuesDesc) == 0 || math.Abs(val-d.ValuesDesc[0]) > 1e-6 {
 		return false
 	}
-	const eps = 1e-6
-	if math.Abs(val-d.ValuesDesc[0]) > eps {
+	if len(d.TieValsDesc) == len(d.ValuesDesc) && tieVal != d.TieValsDesc[0] {
 		return false
 	}
-	if len(d.TieValsDesc) == len(d.ValuesDesc) {
-		if tieVal != d.TieValsDesc[0] {
-			return false
-		}
-		return len(d.ValuesDesc) < 2 || d.ValuesDesc[1] < val-eps || d.TieValsDesc[1] < tieVal
+	return d.standing(val, tieVal, true).sharedWith == 0
+}
+
+func (d *RankedFloatDist) leaderTie() int {
+	if len(d.TieValsDesc) > 0 {
+		return d.TieValsDesc[0]
 	}
-	return len(d.ValuesDesc) < 2 || d.ValuesDesc[1] < val-eps
+	return 0
 }
 
 // CrewDistSet holds crew/character-table peer distributions for a single entity scope (player or character).
@@ -364,12 +288,13 @@ func GetServerWrapped(year int) (*ServerWrappedResponse, error) {
 		return nil, err
 	}
 	erroBundle := GetErroYearBundle(year)
+	resp.Community = stationCommunity(erroBundle, year)
 	fillServerDistributions(resp, dateFrom, dateTo, nextYear)
 	fillServerHeatmap(resp, dateFrom, dateTo, erroBundle)
 	fillServerAntagMeta(resp, dateFrom, dateTo)
 	fillServerDemocracy(resp, dateFrom, dateTo)
 	fillServerHallOfFame(resp, year, dateFrom, dateTo)
-	fillPercentileDistributions(year, dateFrom, dateTo, dists)
+	fillPercentileDistributions(year, dateFrom, dateTo, dists, &resp.HallOfFame)
 	if erroBundle != nil && erroBundle.Telemetry.Available {
 		resp.Telemetry = erroBundle.Telemetry
 		dists.ArenaKills = erroBundle.ArenaKillsDist
@@ -2933,7 +2858,7 @@ func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]
 	return charOwner
 }
 
-func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearDistributions) {
+func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearDistributions, hall *ServerHallOfFame) {
 	if dists == nil {
 		return
 	}
@@ -3353,8 +3278,12 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		uniqEntries := make([]peerIntEntry, 0, len(acc.jobCounts))
 		for key, jmap := range acc.jobCounts {
 			disp := acc.display[key]
-			for job, cnt := range jmap {
-				byJob[job] = append(byJob[job], peerIntEntry{name: disp, val: cnt})
+			// Use the same confirmed owners as the station job podium. Unlinked
+			// characters still participate in character-only comparisons.
+			if acc == charAcc || strings.HasPrefix(key, "ckey:") {
+				for job, cnt := range jmap {
+					byJob[job] = append(byJob[job], peerIntEntry{name: disp, val: cnt})
+				}
 			}
 			if len(acc.crewRounds[key]) >= 5 {
 				uniqEntries = append(uniqEntries, peerIntEntry{name: disp, val: len(jmap)})
@@ -3427,6 +3356,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 
 	finalizeCrewScope(charAcc, dists.CharCrew)
 	finalizeCrewScope(playerAcc, dists.PlayerCrew)
+	hall.JobLeaders = buildJobLeaders(crewPos, charOwner, charAcc.display, charAcc.jobCounts)
 
 	// 8. Best cash & Worst damage per character/ckey
 	richMinDate := dateFrom

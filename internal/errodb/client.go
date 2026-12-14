@@ -344,6 +344,8 @@ ORDER BY id ASC;`
 			return fmt.Errorf("erro_death read failed: %w", err)
 		}
 
+		out.Community = fetchCommunity(ctx, db, year)
+
 		log.Printf("[errodb] Fetched year %d from MySQL: %d rounds, %d feedback, %d deaths\n",
 			year, len(out.Rounds), len(out.Feedback), len(out.Deaths))
 		return nil

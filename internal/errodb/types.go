@@ -55,9 +55,10 @@ type DeathRow struct {
 
 // YearRawData contains all erro_* records for a single calendar year.
 type YearRawData struct {
-	Year     int
-	Source   string // "csv" or "mysql"
-	Rounds   []RoundRow
-	Feedback []FeedbackRow
-	Deaths   []DeathRow
+	Community CommunityStats
+	Year      int
+	Source    string // "csv" or "mysql"
+	Rounds    []RoundRow
+	Feedback  []FeedbackRow
+	Deaths    []DeathRow
 }

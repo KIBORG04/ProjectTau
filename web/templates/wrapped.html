@@ -1,6 +1,6 @@
 {{ template "header.html" . }}
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261209.7">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261214.1">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -198,6 +198,8 @@
             </div>
         </div>
 
+        <div id="srv-community-activity" class="row g-3 mt-1 d-none"></div>
+
         <!-- Servers, Maps, Modes, Chronicles -->
         <div class="row g-3 mt-1">
             <div class="col-md-4" id="srv-col-maps">
@@ -230,6 +232,8 @@
         </div>
         <div class="row gx-2 gy-3" id="srv-chaos-grid"></div>
         <div class="gold-card mt-3" id="srv-rich-dmg-records"></div>
+
+        <div id="srv-community-records" class="row g-3 mt-1 d-none"></div>
 
         <!-- Democracy, Ratings & Verdicts -->
         <div class="section-heading">
@@ -577,6 +581,13 @@
             </div>
         </div>
 
+        <div class="gold-card mt-3 d-none" id="srv-job-leaders">
+            <h5><i class="fa-solid fa-trophy me-1"></i> Лидеры профессий по числу смен</h5>
+            <p class="small text-muted mb-3">Для каждого ckey указан самый частый персонаж на должности.
+                Топ-3 откроется при наведении на ckey или нажатии на число смен.</p>
+            <div class="job-groups"></div>
+        </div>
+
         <div class="row g-3 mt-1">
             <div class="col-lg-6">
                 <div class="medbay-card">
@@ -918,4 +929,4 @@
 
 {{ template "footer.html" . }}
 
-<script src="/web/static/scripts/wrapped.js?v=20261209.8" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261214.1" defer></script>

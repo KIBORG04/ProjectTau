@@ -102,8 +102,9 @@ func LoadYearDataFromCSVDir(dir string, year int) (*YearRawData, error) {
 	}
 
 	out := &YearRawData{
-		Year:   year,
-		Source: "csv",
+		Year:      year,
+		Source:    "csv",
+		Community: LoadCommunityCSV(dir, year),
 	}
 
 	// 1. erro_round

@@ -1014,6 +1014,100 @@
     height: 270px;
 }
 
+.community-table :is(th, td):not(:first-child) {
+    text-align: right;
+}
+
+.community-total {
+    font: 700 1.6rem var(--archive-mono);
+    color: var(--ink);
+}
+
+.community-total small {
+    font: 500 .88rem var(--bs-font-sans-serif);
+}
+
+.job-groups {
+    columns: 2 26rem;
+    column-gap: 2rem;
+}
+
+.job-groups section {
+    break-inside: avoid;
+    padding-bottom: 1rem;
+}
+
+.job-groups h6 {
+    border-bottom: 2px solid #baa370;
+    padding-bottom: .3rem;
+    margin: 0;
+}
+
+.job-entry {
+    display: grid;
+    grid-template-columns: 44% minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .25rem .5rem;
+    padding: .4rem 0;
+    font-size: .85rem;
+    border-bottom: 1px dashed #baa37099;
+    overflow-wrap: anywhere;
+}
+
+.job-title { font-weight: 600; }
+.job-title i, .job-podium summary { color: #79530d; }
+.job-winner + .job-winner { margin-top: .35rem; }
+
+.job-winner button {
+    display: block;
+    border: 0;
+    background: none;
+    padding: 0;
+    text-align: left;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.job-winner .wrapped-char-trigger {
+    font-size: .8rem;
+    font-weight: 400;
+    color: var(--ink);
+}
+
+.job-podium summary {
+    font-family: var(--archive-mono);
+    text-align: right;
+    list-style: none;
+    padding-block: .3rem;
+}
+
+.job-podium[open] { display: contents; }
+.job-podium::details-content { grid-column: 1 / -1; }
+.job-podium div, .job-tooltip .tooltip-inner {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-align: left;
+    line-height: 1.65;
+}
+
+.job-podium div {
+    grid-column: 1 / -1;
+    background: #fff9;
+    padding: .4rem .6rem;
+}
+
+.job-tooltip .tooltip-inner {
+    max-width: min(23rem, 90vw);
+    background: #172d40;
+    padding: .45rem .75rem;
+}
+
+@media (max-width: 575px) {
+    .job-entry { grid-template-columns: 1fr auto; }
+    .job-title { grid-column: 1 / -1; }
+    .job-winners { padding-left: 1.4rem; }
+}
+
 /* ==================== TABLES & LINKS ==================== */
 .wrapped-table {
     width: 100%;
@@ -2153,6 +2247,8 @@
     font-weight: 700;
     white-space: nowrap;
 }
+
+.rank-card .rank-medal { white-space: normal; }
 
 .rank-medal.rank-1 {
     background: linear-gradient(135deg, #fde047, #d97706);

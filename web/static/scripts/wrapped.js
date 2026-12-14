@@ -331,7 +331,7 @@
 
         // Clickable Hall of Fame / Buddies / Nemesis / Victims triggers
         $(document).on("click", ".wrapped-char-trigger", async function () {
-            const name = $(this).data("char");
+            const name = this.dataset.char;
             if (!name) return;
             state.mode = "player";
             syncModeButtons();
@@ -341,7 +341,7 @@
         });
 
         $(document).on("click", ".wrapped-ckey-trigger", async function () {
-            const ckey = $(this).data("ckey");
+            const ckey = this.dataset.ckey;
             if (!ckey) return;
             state.mode = "player";
             syncModeButtons();
@@ -952,6 +952,7 @@
 
         // Blackbox Telemetry & EORG Arena
         renderServerTelemetry(d.telemetry);
+        renderCommunity(d.community || {});
 
         // Syndicate & Cult Meta
         renderAntagTable("#srv-factions-table", "Фракция", d.antag_meta.team_factions || []);
@@ -1007,6 +1008,7 @@
 
         // Hall of Fame (clickable names/ckeys)
         const hof = d.hall_of_fame;
+        renderJobLeaders(hof.job_leaders || []);
         renderSimpleRankTable("#srv-hof-workaholics", ["Персонаж", "Смен"], hof.top_workaholics || [], "char");
         renderSimpleRankTable("#srv-hof-victims", ["Персонаж", "Смертей"], hof.top_victims || [], "char");
         renderSimpleRankTable("#srv-hof-killers", ["Убийца", "Жертв"], hof.top_killers || [], "char");
@@ -1047,6 +1049,128 @@
         // Quotes & Medals/Achievements
         renderServerQuotes();
         renderServerMedalsAchievements();
+    }
+
+    function renderCommunity({ monthly = [], cohorts = [], bans, whitelist, library }) {
+        const activity = [];
+        const records = [];
+        const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
+        const card = (title, content) => `<div class="col"><div class="nt-card">
+            <h6>${esc(title)}</h6>${content}</div></div>`;
+        const table = (headers, rows) => `<table class="wrapped-table community-table">
+            <thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+            <tbody>${rows.map(row => `<tr>${row.map(cell =>
+                `<td>${typeof cell === "number" ? fmtNum(cell) : esc(cell)}</td>`).join("")}</tr>`).join("")}</tbody>
+        </table>`;
+        const panel = (selector, cards, columns) => $(selector)
+            .toggleClass("d-none", !cards.length)
+            .addClass(`row-cols-1 row-cols-lg-${columns}`).html(cards.join(""));
+        destroyChart("chart-srv-online");
+        if (monthly.length) {
+            const logins = sum(monthly, "logins");
+            const night = sum(monthly, "night");
+            const share = logins ? ` (${fmtNum(Math.round(night * 1000 / logins) / 10)}%)` : "";
+            activity.push(card("Игроки по месяцам", `
+                <div class="small mb-2"><b>${fmtNum(logins)}</b> входов, из них ночью <b>${fmtNum(night)}${share}</b></div>
+                <div class="chart-box"><canvas id="chart-srv-online"></canvas></div>`));
+        }
+        if (cohorts.length) {
+            const active = sum(cohorts, "active");
+            const main = cohorts.reduce((best, c) => c.logins > best.logins ? c : best);
+            const thresholds = ["retained", "veterans", "hardcore"].map(k => sum(cohorts, k));
+            activity.push(card("Экипаж по году первого входа", `
+                <div class="community-total">${fmtNum(active)} <small>активных за год</small></div>
+                <p class="small">Чаще всего заходили игроки набора ${main.joined} года.
+                    На их счету <b>${fmtNum(main.logins)}</b> входов.</p>
+                ${table(["Наиграно", "Игроков"], ["1 000+ мин", "10 000+ мин", "50 000+ мин"].map((name, i) => [name, thresholds[i]]))}
+                <details class="mt-2 small"><summary>Все годы первого входа</summary>
+                    ${table(["Год", "Игроков", "Входов"], cohorts.map(c => [c.joined, c.active, c.logins]))}
+                </details>`));
+        }
+        panel("#srv-community-activity", activity, 2);
+        if (monthly.length) {
+            makeChart("chart-srv-online", {
+                type: "bar",
+                data: {
+                    labels: monthly.map(m => MONTHS_RU[m.month - 1]),
+                    datasets: [
+                        { label: "Уникальные", data: monthly.map(m => m.unique), backgroundColor: "#366887" },
+                        { label: "Новые", data: monthly.map(m => m.new), backgroundColor: "#a66b1e" },
+                    ],
+                },
+                options: paperSingleChartOptions(),
+            });
+        }
+        if (bans) {
+            const types = { PERMABAN: "Бан навсегда", TEMPBAN: "Временный бан", JOB_PERMABAN: "Постоянный джоббан",
+                JOB_TEMPBAN: "Временный джоббан", CHAT_TEMPBAN: "Мут чата" };
+            const jobs = Object.entries(bans.by_job).sort((a, b) => b[1] - a[1]);
+            records.push(card("Архив блокировок", `
+                ${table(["Тип", "Записей"], Object.entries(bans.by_type).map(([k, v]) => [types[k] || k, v]))}
+                <p class="small mt-2 mb-1">Снято блокировок — <b>${fmtNum(bans.unbanned)}</b>.
+                    Общий срок — <b>${fmtNum(Math.round(bans.minutes / 60))} ч</b>.</p>
+                <div class="small text-muted">Стаж до 1 000 мин — ${fmtNum(bans.rookies)} записей,
+                    свыше 10 000 мин — ${fmtNum(bans.veterans)}.</div>
+                ${jobs.length ? `<details class="small mt-2"><summary>Блокировки по ролям</summary>
+                    ${table(["Роль", "Записей"], jobs)}</details>` : ""}`));
+        }
+        if (whitelist) {
+            const roles = Object.entries(whitelist).sort((a, b) => b[1].granted - a[1].granted);
+            records.push(card("Допуски в вайтлисте", `
+                ${table(["Роль", "Выдано", "Отозвано"], roles.map(([k, v]) => [k, v.granted, v.revoked]))}
+                <p class="small text-muted mt-2">Учитываются изменения за год. Один игрок мог получить несколько допусков.</p>`));
+        }
+        if (library) {
+            const names = { Fiction: "Проза", "Non-Fiction": "Нон-фикшн", Reference: "Справочники", Religion: "Религия" };
+            const categories = Object.entries(library).sort((a, b) => b[1].books - a[1].books);
+            const books = sum(Object.values(library), "books");
+            const chars = sum(Object.values(library), "chars");
+            records.push(card("Библиотека за всё время", `
+                <div class="community-total">${pluralRu(books, "книга", "книги", "книг")}</div>
+                <p class="small">${fmtNum(chars)} знаков${books ? `, в среднем ${fmtNum(Math.round(chars / books))} на книгу` : ""}.</p>
+                ${table(["Раздел", "Книг"], categories.map(([k, v]) => [names[k] || k, v.books]))}`));
+        }
+        panel("#srv-community-records", records, 3);
+    }
+
+    function renderJobLeaders(boards) {
+        const panel = document.getElementById("srv-job-leaders");
+        panel.querySelectorAll("[data-podium]").forEach(el => bootstrap.Tooltip.getInstance(el)?.dispose());
+        panel.classList.toggle("d-none", !boards.length);
+        const departments = new Map();
+        for (const board of boards) {
+            if (!departments.has(board.department)) departments.set(board.department, []);
+            departments.get(board.department).push(board);
+        }
+        const row = board => {
+            const first = board.leaders.filter(l => l.rank === 1);
+            const podium = board.leaders.map(l =>
+                `#${l.rank}  ${l.ckey} · ${l.character} — ${pluralRu(l.shifts, "смена", "смены", "смен")}`
+            ).join("\n");
+            const leaders = first.map(l => `<div class="job-winner">
+                <button type="button" class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(l.ckey)}"
+                    data-podium title="${esc(podium)}">${esc(l.ckey)}</button>
+                <button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(l.character)}">${esc(l.character)}</button>
+            </div>`).join("");
+            return `<div class="job-entry">
+                <div class="job-title"><i class="fa-solid ${esc(board.icon)} fa-fw"></i> ${esc(board.title)}</div>
+                <div class="job-winners">${leaders}</div>
+                <details class="job-podium">
+                    <summary aria-label="Топ-3 · ${esc(board.title)}"><b>${fmtNum(first[0].shifts)}</b> <i class="fa-solid fa-ranking-star"></i></summary>
+                    <div>${esc(podium)}</div>
+                </details>
+            </div>`;
+        };
+        panel.querySelector(".job-groups").innerHTML = [...departments].map(([dept, jobs]) =>
+            `<section><h6>${esc(dept)}</h6>${jobs.map(row).join("")}</section>`
+        ).join("");
+        panel.querySelectorAll("[data-podium]").forEach(el => {
+            const tip = new bootstrap.Tooltip(el, {
+                customClass: "job-tooltip", placement: "top", animation: false, html: false,
+            });
+            el.addEventListener("click", () => tip.hide());
+            el.addEventListener("keydown", event => { if (event.key === "Escape") tip.hide(); });
+        });
     }
 
     function renderServerTelemetry(tel) {
@@ -3018,7 +3142,7 @@
         // Personal EORG Deathmatch Arena
         if (d.has_arena_data && d.arena) {
             const ar = d.arena;
-            const rankBadge = ar.kills_rank > 0 ? formatRankBadge(ar.kills_rank, ar.kills_peers, ar.kills_top_pct, true) : "";
+            const rankBadge = ar.kills_rank > 0 ? formatRankBadge(ar.kills_rank, ar.kills_peers, ar.kills_top_pct, true, ar.kills_shared_with) : "";
             $("#plr-arena-summary").html(`
                 <div class="mb-2">Фрагов на арене: <b class="fs-5 text-warning">${fmtNum(ar.kills)}</b> ${rankBadge}</div>
                 <div class="mb-2">Смертей на арене: <b class="text-danger">${fmtNum(ar.deaths)}</b>${ar.self_kills > 0 ? ` <span class="text-muted">(самоподрывов: ${ar.self_kills})</span>` : ""}</div>
@@ -3066,7 +3190,7 @@
         }
     }
 
-    function formatRankBadge(rank, totalPeers, topPct, isInline) {
+    function formatRankBadge(rank, totalPeers, topPct, isInline, sharedWith) {
         if (!rank || rank <= 0) return "";
         if (isInline && rank > 10 && topPct > 25) return "";
 
@@ -3086,8 +3210,10 @@
         } else {
             text = isInline ? `Топ-${topPct}%` : `№ ${rank} из ${fmtNum(totalPeers)}`;
         }
+        const shared = sharedWith > 0 ? ` · место делят ${fmtNum(sharedWith + 1)}` : "";
+        if (shared) text += isInline ? ` · ещё ${fmtNum(sharedWith)}` : shared;
         const baseCls = isInline ? "inline-rank-badge rank-medal" : "rank-medal";
-        return `<span class="${baseCls} ${medalCls}" title="#${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%">${text}</span>`;
+        return `<span class="${baseCls} ${medalCls}" title="#${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%${shared}">${text}</span>`;
     }
 
     function renderPlayerRankingsAndBenchmarks(d) {
@@ -3122,14 +3248,15 @@
                             </div>
                         </div>
                         <div class="fs-5 fw-bold text-white">${esc(r.value_label)}</div>
-                        ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false)}
+                        ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false, r.shared_with)}
                         <div class="progress wrapped-progress my-1" style="height:5px;">
                             <div class="progress-bar ${barColor}" style="width:${fillPct}%"></div>
                         </div>
                         <div class="d-flex justify-content-between text-muted" style="font-size:0.72rem;">
                             <span>Обошёл ${r.beat_pct}% ${peerWord}</span>
                         </div>
-                        <div class="text-muted text-truncate" style="font-size:0.72rem;" title="${esc(r.leader_label)}">${esc(r.leader_label)}</div>
+                        <div class="text-muted" style="font-size:0.72rem;">${esc(r.leader_label)}</div>
+                        ${r.citation && r.citation !== d.archetype?.description ? `<div class="small mt-2 fst-italic">${esc(r.citation)}</div>` : ""}
                     </div>
                 </div>`;
             }
@@ -3533,6 +3660,7 @@
             const favJob = (d.crew.top_jobs || [])[0];
             const jobRankNote = favJob && favJob.rank > 0 && (favJob.rank <= 10 || favJob.top_pct <= 25)
                 ? (favJob.rank <= 3 ? ` · #${favJob.rank} на станции` : ` · Топ-${favJob.top_pct}%`)
+                    + (favJob.shared_with ? ` · ещё ${favJob.shared_with}` : "")
                 : "";
             const buddy = (d.crew.combat_buddies || [])[0];
             const nemesis = (d.deaths.top_nemesis || [])[0];
@@ -3751,10 +3879,10 @@
         for (const r of top) {
             const sharePct = Math.round((r.count * 1000) / total) / 10;
             const barPct = Math.max(4, Math.round((r.count * 100) / maxCnt));
-            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true, r.shared_with);
             html += `<div class="mb-2">
                 <div class="d-flex justify-content-between small">
-                    <span class="text-truncate me-2">${esc(r.name)}${rankBadge}</span>
+                    <span class="me-2 text-break">${esc(r.name)}${rankBadge}</span>
                     <span class="text-nowrap"><b>${fmtNum(r.count)}${esc(unit)}</b> <span class="text-muted">(${sharePct}%)</span></span>
                 </div>
                 <div class="progress wrapped-progress" style="height:7px;">
@@ -3771,15 +3899,17 @@
             return;
         }
         let html = `<thead><tr><th>#</th><th>${esc(headers[0])}</th><th class="text-end">${esc(headers[1])}</th></tr></thead><tbody>`;
+        let place = 1;
         rows.forEach((r, idx) => {
+            if (idx && r.count !== rows[idx - 1].count) place = idx + 1;
             let nameHtml = esc(r.name);
             if (clickMode === "char") {
                 nameHtml = `<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(r.name)}">${esc(r.name)}</span>`;
             } else if (clickMode === "ckey") {
                 nameHtml = `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(r.name)}">${esc(r.name)}</span>`;
             }
-            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
-            html += `<tr><td class="text-muted">${idx + 1}</td><td>${nameHtml}${rankBadge}</td><td class="text-end fw-bold">${fmtNum(r.count)}</td></tr>`;
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true, r.shared_with);
+            html += `<tr><td class="text-muted">${place}</td><td>${nameHtml}${rankBadge}</td><td class="text-end fw-bold">${fmtNum(r.count)}</td></tr>`;
         });
         html += "</tbody>";
         $(sel).html(html);
@@ -3796,7 +3926,7 @@
             const nameHtml = clickMode === "ckey"
                 ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(r.name)}">${esc(r.name)}</span>`
                 : esc(r.name);
-            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true);
+            const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true, r.shared_with);
             html += `<tr>
                 <td>${nameHtml}${rankBadge}</td>
                 <td class="text-end">${fmtNum(r.count)}</td>

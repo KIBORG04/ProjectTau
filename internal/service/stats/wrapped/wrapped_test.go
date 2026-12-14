@@ -472,6 +472,22 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		t.Fatalf("GetServerWrapped(2026) failed: %v", err)
 	}
 	t.Logf("GetServerWrapped(2026) computed in %v", time.Since(t0))
+	if len(srv.HallOfFame.JobLeaders) == 0 {
+		t.Fatal("expected linked character / ckey job leaders")
+	}
+	t.Logf("Job leaderboards: %d", len(srv.HallOfFame.JobLeaders))
+	for _, board := range srv.HallOfFame.JobLeaders {
+		if len(board.Leaders) == 0 || board.Leaders[0].Rank != 1 {
+			t.Errorf("missing first place for %q", board.Title)
+		}
+		seen := map[string]bool{}
+		for _, leader := range board.Leaders {
+			if leader.Ckey == "" || leader.Character == "" || leader.Rank < 1 || leader.Rank > 3 || leader.Shifts < 1 || seen[leader.Ckey] {
+				t.Errorf("invalid podium for %q: %+v", board.Title, leader)
+			}
+			seen[leader.Ckey] = true
+		}
+	}
 
 	if srv.Overview.TotalRounds <= 1000 {
 		t.Errorf("expected TotalRounds > 1000, got %d", srv.Overview.TotalRounds)

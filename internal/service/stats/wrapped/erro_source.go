@@ -15,6 +15,45 @@ import (
 	"ssstatistics/internal/errodb"
 )
 
+// An explicit aggregate directory takes precedence. The local fallback
+// supplements missing views without replacing any available MySQL reports.
+func stationCommunity(bundle *ErroYearBundle, year int) *errodb.CommunityStats {
+	var data errodb.CommunityStats
+	if bundle != nil {
+		data = bundle.Community
+	}
+	dir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_STATS_DIR"))
+	override := dir != ""
+	if !override {
+		dir = "config/erro_stats"
+	}
+	if dirExists(dir) {
+		fallback := errodb.LoadCommunityCSV(dir, year)
+		if override {
+			data, fallback = fallback, data
+		}
+		if data.Monthly == nil {
+			data.Monthly = fallback.Monthly
+		}
+		if data.Cohorts == nil {
+			data.Cohorts = fallback.Cohorts
+		}
+		if data.Bans == nil {
+			data.Bans = fallback.Bans
+		}
+		if data.Whitelist == nil {
+			data.Whitelist = fallback.Whitelist
+		}
+		if data.Library == nil {
+			data.Library = fallback.Library
+		}
+	}
+	if data.Empty() {
+		return nil
+	}
+	return &data
+}
+
 const localDevErroCSVDir = `C:\Users\Alexey\Downloads\results`
 
 var (
@@ -51,6 +90,7 @@ type ErroCoordLabel struct {
 // ErroYearBundle holds cached server telemetry and O(1) per-player/per-character lookups
 // derived from erro_round, erro_feedback, and erro_death for a single calendar year.
 type ErroYearBundle struct {
+	Community       errodb.CommunityStats
 	Telemetry       ServerTelemetry
 	CharDeathRooms  map[string]map[string]int
 	ArenaPlayers    map[string]*arenaPlayerAgg
@@ -61,7 +101,7 @@ type ErroYearBundle struct {
 }
 
 type cachedErroBundle struct {
-	bundle    *ErroYearBundle
+	bundle     *ErroYearBundle
 	retryAfter time.Time
 }
 
@@ -185,7 +225,7 @@ func GetErroYearBundle(year int) *ErroYearBundle {
 		return nil
 	}
 
-	if raw == nil || (len(raw.Rounds) == 0 && len(raw.Feedback) == 0 && len(raw.Deaths) == 0) {
+	if raw == nil || (raw.Community.Empty() && len(raw.Rounds) == 0 && len(raw.Feedback) == 0 && len(raw.Deaths) == 0) {
 		return nil
 	}
 
@@ -285,6 +325,7 @@ func parseErroCoord(coord string) (x, y, z int, ok bool) {
 
 func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 	b := &ErroYearBundle{
+		Community:      raw.Community,
 		CharDeathRooms: make(map[string]map[string]int),
 		ArenaPlayers:   make(map[string]*arenaPlayerAgg),
 		MapRooms:       make(map[string][]ErroRoomAgg),

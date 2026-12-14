@@ -2087,6 +2087,17 @@ func prestigeScore(rank, total, topPct int) float64 {
 	return score
 }
 
+func qualifiesForRoleRank(d *RankedDist) bool {
+	return d != nil && len(d.ValuesDesc) > 1 && d.ValuesDesc[0] >= 4
+}
+
+func leaderLabel(mean, value, leader string, shared int) string {
+	if shared > 0 {
+		return fmt.Sprintf("Среднее: %s · Рекорд: %s (на первом месте %d)", mean, value, shared+1)
+	}
+	return fmt.Sprintf("Среднее: %s · Лидер: %s (%s)", mean, value, TruncateRunes(leader, 18))
+}
+
 func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool) {
 	dists := GetYearDistributions(year)
 	if dists == nil {
@@ -2104,37 +2115,26 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		minWrGames = 5
 	}
 
-	// 1. Annotate inline ranks on TopJobs, Departments, and Antag TopRoles
+	// Suppress rankings for roles barely played even by the leader.
 	if crewDists != nil {
-		for i := range resp.Crew.TopJobs {
-			if d := crewDists.JobShifts[resp.Crew.TopJobs[i].Name]; d != nil {
-				rank, total, topPct, _ := d.EvalInt(resp.Crew.TopJobs[i].Count)
-				if rank > 0 {
-					resp.Crew.TopJobs[i].Rank = rank
-					resp.Crew.TopJobs[i].TopPct = topPct
-					resp.Crew.TopJobs[i].Peers = total
-				}
-			}
-		}
-		for i := range resp.Crew.Departments {
-			if d := crewDists.DeptShifts[resp.Crew.Departments[i].Name]; d != nil {
-				rank, total, topPct, _ := d.EvalInt(resp.Crew.Departments[i].Count)
-				if rank > 0 {
-					resp.Crew.Departments[i].Rank = rank
-					resp.Crew.Departments[i].TopPct = topPct
-					resp.Crew.Departments[i].Peers = total
+		for _, group := range []struct {
+			rows  []NameCount
+			dists map[string]*RankedDist
+		}{{resp.Crew.TopJobs, crewDists.JobShifts}, {resp.Crew.Departments, crewDists.DeptShifts}} {
+			for i := range group.rows {
+				row := &group.rows[i]
+				if d := group.dists[row.Name]; qualifiesForRoleRank(d) {
+					pos := d.standing(row.Count)
+					row.Rank, row.TopPct, row.Peers, row.SharedWith = pos.rank, pos.topPct, pos.total, pos.sharedWith
 				}
 			}
 		}
 	}
 	for i := range resp.Antag.TopRoles {
-		if d := dists.AntagRoleCounts[resp.Antag.TopRoles[i].Name]; d != nil {
-			rank, total, topPct, _ := d.EvalInt(resp.Antag.TopRoles[i].Count)
-			if rank > 0 {
-				resp.Antag.TopRoles[i].Rank = rank
-				resp.Antag.TopRoles[i].TopPct = topPct
-				resp.Antag.TopRoles[i].Peers = total
-			}
+		row := &resp.Antag.TopRoles[i]
+		if d := dists.AntagRoleCounts[row.Name]; qualifiesForRoleRank(d) {
+			pos := d.standing(row.Count)
+			row.Rank, row.TopPct, row.Peers, row.SharedWith = pos.rank, pos.topPct, pos.total, pos.sharedWith
 		}
 	}
 
@@ -2144,7 +2144,8 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		if d == nil || val < minVal {
 			return nil
 		}
-		rank, total, topPct, beatPct := d.EvalInt(val)
+		pos := d.standing(val)
+		rank, total, topPct, beatPct := pos.rank, pos.total, pos.topPct, pos.beatPct
 		if rank == 0 || total < 2 {
 			return nil
 		}
@@ -2162,7 +2163,8 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			TotalPeers:   total,
 			TopPct:       topPct,
 			BeatPct:      beatPct,
-			LeaderLabel:  fmt.Sprintf("Среднее: %.1f · Лидер: %d (%s)", d.Mean, d.LeaderVal, TruncateRunes(d.LeaderName, 18)),
+			SharedWith:   pos.sharedWith,
+			LeaderLabel:  leaderLabel(fmt.Sprintf("%.1f", d.Mean), fmt.Sprint(d.LeaderVal), d.LeaderName, d.standing(d.LeaderVal).sharedWith),
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     val,
 			SubKey:       subKey,
@@ -2173,7 +2175,8 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		if d == nil || val <= 0 {
 			return nil
 		}
-		rank, total, topPct, beatPct := d.EvalFloatWithTie(val, tieVal)
+		pos := d.standing(val, tieVal, true)
+		rank, total, topPct, beatPct := pos.rank, pos.total, pos.topPct, pos.beatPct
 		if rank == 0 || total < 2 {
 			return nil
 		}
@@ -2191,7 +2194,8 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			TotalPeers:   total,
 			TopPct:       topPct,
 			BeatPct:      beatPct,
-			LeaderLabel:  fmt.Sprintf("Среднее: %s · Лидер: %s (%s)", fmtLeader(d.Mean), fmtLeader(d.LeaderVal), TruncateRunes(d.LeaderName, 18)),
+			SharedWith:   pos.sharedWith,
+			LeaderLabel:  leaderLabel(fmtLeader(d.Mean), fmtLeader(d.LeaderVal), d.LeaderName, d.standing(d.LeaderVal, d.leaderTie(), true).sharedWith),
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     int(math.Round(val)),
 			IsSoleLeader: allowCrown && d.IsSoleLeaderFloat(val, tieVal),
@@ -2203,7 +2207,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		jobCards := make([]PlayerRankingItem, 0)
 		for _, jr := range resp.Crew.AllJobs {
 			d := crewDists.JobShifts[jr.Name]
-			if d == nil {
+			if !qualifiesForRoleRank(d) {
 				continue
 			}
 			minReq := 3
@@ -2213,6 +2217,9 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			ruTitle, icon, theme := TranslateJobMeta(jr.Name)
 			valLbl := PluralRu(jr.Count, "смена", "смены", "смен")
 			if item := addIntRank("job", fmt.Sprintf("Должность: %s", ruTitle), ruTitle, icon, theme, valLbl, jr.Count, minReq, d, jr.Name, allowCrewCrown); item != nil {
+				if item.Rank == 1 && allowCrewCrown {
+					item.Citation = jobCitation(jr.Name)
+				}
 				jobCards = append(jobCards, *item)
 			}
 		}
@@ -2280,7 +2287,9 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		}
 	}
 	if resp.HasArenaData && resp.Arena.Kills > 0 && dists.ArenaKills != nil {
-		rank, total, topPct, _ := dists.ArenaKills.EvalInt(resp.Arena.Kills)
+		pos := dists.ArenaKills.standing(resp.Arena.Kills)
+		rank, total, topPct := pos.rank, pos.total, pos.topPct
+		resp.Arena.KillsSharedWith = pos.sharedWith
 		if rank > 0 {
 			resp.Arena.KillsRank = rank
 			resp.Arena.KillsTopPct = topPct
@@ -2326,7 +2335,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		}
 		antagRoleCards := make([]PlayerRankingItem, 0)
 		for _, ar := range resp.Antag.TopRoles {
-			if ar.Count < 2 {
+			if ar.Count < 2 || !qualifiesForRoleRank(dists.AntagRoleCounts[ar.Name]) {
 				continue
 			}
 			ruRole, icon := TranslateAntagRoleMeta(ar.Name)
@@ -2389,13 +2398,17 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		} else {
 			label = fmt.Sprintf("Топ-%d%% · %s", item.TopPct, item.ShortTitle)
 		}
+		if item.SharedWith > 0 {
+			label += fmt.Sprintf(" · место делят %d", item.SharedWith+1)
+		}
 		resp.Percentiles = append(resp.Percentiles, PercentileBadge{
-			Label:  label,
-			TopPct: item.TopPct,
-			Icon:   item.Icon,
-			Rank:   item.Rank,
-			Peers:  item.TotalPeers,
-			Theme:  item.Theme,
+			SharedWith: item.SharedWith,
+			Label:      label,
+			TopPct:     item.TopPct,
+			Icon:       item.Icon,
+			Rank:       item.Rank,
+			Peers:      item.TotalPeers,
+			Theme:      item.Theme,
 		})
 	}
 
@@ -2586,16 +2599,16 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 				return PlayerArchetype{
 					Title:       "Король Грейтайда (#1 в году)",
 					Subtitle:    fmt.Sprintf("Абсолютный лидер года среди %d коллег (%s)", rnk.TotalPeers, rnk.ValueLabel),
-					Description: "Изолированные перчатки, тулбокс и хаос в техах — никто не носил серый комбинезон чаще вас.",
+					Description: jobCitation("Assistant"),
 					Theme:       "gold",
 					Icon:        "fa-toolbox",
 				}
 			}
 			ruJob, icon, theme := TranslateJobMeta(rnk.SubKey)
 			return PlayerArchetype{
-				Title:       fmt.Sprintf("Главный %s Станции (#1)", ruJob),
+				Title:       fmt.Sprintf("%s года (#1)", ruJob),
 				Subtitle:    fmt.Sprintf("Абсолютный лидер года среди %d коллег (%s)", rnk.TotalPeers, rnk.ValueLabel),
-				Description: fmt.Sprintf("Никто на Tau Ceti не выходил на должность «%s» чаще вас в %d году.", ruJob, resp.Year),
+				Description: jobCitation(rnk.SubKey),
 				Theme:       theme,
 				Icon:        icon,
 			}
