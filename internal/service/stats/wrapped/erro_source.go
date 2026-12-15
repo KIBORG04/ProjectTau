@@ -15,37 +15,76 @@ import (
 	"ssstatistics/internal/errodb"
 )
 
-// An explicit aggregate directory takes precedence. The local fallback
-// supplements missing views without replacing any available MySQL reports.
+// An explicit aggregate directory (WRAPPED_ERRO_STATS_DIR) or local config/erro_stats
+// preview directory takes precedence over local dev CSVs, while live MySQL remains
+// authoritative and is only supplemented for missing views.
 func stationCommunity(bundle *ErroYearBundle, year int) *errodb.CommunityStats {
 	var data errodb.CommunityStats
+	source := ""
 	if bundle != nil {
 		data = bundle.Community
+		source = bundle.Telemetry.Source
 	}
+
+	erroCfgMu.RLock()
+	csvOverride := erroCSVDirOverride
+	erroCfgMu.RUnlock()
+
 	dir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_STATS_DIR"))
-	override := dir != ""
-	if !override {
+	statsOverride := dir != ""
+	if !statsOverride {
 		dir = "config/erro_stats"
 	}
 	if dirExists(dir) {
 		fallback := errodb.LoadCommunityCSV(dir, year)
-		if override {
+		preferFallback := statsOverride || (source != "mysql" && csvOverride == "")
+		if preferFallback {
 			data, fallback = fallback, data
 		}
 		if data.Monthly == nil {
 			data.Monthly = fallback.Monthly
 		}
+		if data.PrevYearNewPlayers == 0 {
+			data.PrevYearNewPlayers = fallback.PrevYearNewPlayers
+		}
 		if data.Cohorts == nil {
 			data.Cohorts = fallback.Cohorts
 		}
+		if data.PrevYearActivePlayers == 0 {
+			data.PrevYearActivePlayers = fallback.PrevYearActivePlayers
+		}
 		if data.Bans == nil {
 			data.Bans = fallback.Bans
+		} else if fallback.Bans != nil {
+			if len(data.Bans.ByType) == 0 && len(fallback.Bans.ByType) > 0 {
+				data.Bans.ByType = fallback.Bans.ByType
+				data.Bans.RawRows = fallback.Bans.RawRows
+				data.Bans.Unbanned = fallback.Bans.Unbanned
+				data.Bans.Minutes = fallback.Bans.Minutes
+				data.Bans.Rookies = fallback.Bans.Rookies
+				data.Bans.Veterans = fallback.Bans.Veterans
+			}
+			if len(data.Bans.ByJobDetail) == 0 && len(fallback.Bans.ByJobDetail) > 0 {
+				data.Bans.ByJobDetail = fallback.Bans.ByJobDetail
+				data.Bans.ByJob = make(map[string]int, len(fallback.Bans.ByJobDetail))
+				for job, st := range fallback.Bans.ByJobDetail {
+					data.Bans.ByJob[job] = st.Total
+				}
+			} else if len(data.Bans.ByJob) == 0 && len(fallback.Bans.ByJob) > 0 {
+				data.Bans.ByJob = fallback.Bans.ByJob
+			}
 		}
 		if data.Whitelist == nil {
 			data.Whitelist = fallback.Whitelist
 		}
 		if data.Library == nil {
 			data.Library = fallback.Library
+		}
+		if len(data.FeaturedBooks) == 0 {
+			data.FeaturedBooks = fallback.FeaturedBooks
+		}
+		if len(data.RecentBooks) == 0 {
+			data.RecentBooks = fallback.RecentBooks
 		}
 	}
 	if data.Empty() {

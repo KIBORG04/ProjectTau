@@ -26,6 +26,8 @@
         lastQuote: null,
         srvAwardsFilter: "all",
         srvAwardsQuery: "",
+        banJobsMode: "single",
+        libBooksTab: "featured",
         plrPhraseOffset: 0,
         recalcTimer: null,
     };
@@ -586,6 +588,32 @@
             renderServerMedalsAchievements();
         });
 
+        $(document).on("click", ".brig-jobs-mode-btn", function () {
+            const mode = $(this).data("mode");
+            if (!mode || mode === state.banJobsMode) return;
+            state.banJobsMode = mode;
+            const bans = state.serverData?.community?.bans;
+            if (!bans) return;
+            $(".brig-jobs-mode-btn").each(function () {
+                $(this).toggleClass("active", $(this).data("mode") === mode);
+            });
+            const { html, countLabel } = buildBanJobsListHtml(bans);
+            $("#brig-jobs-body").html(html);
+            $("#brig-jobs-count").text(countLabel);
+        });
+
+        $(document).on("click", ".lib-books-tab-btn", function () {
+            const tab = $(this).data("tab");
+            if (!tab || tab === state.libBooksTab) return;
+            state.libBooksTab = tab;
+            const comm = state.serverData?.community;
+            if (!comm) return;
+            $(".lib-books-tab-btn").each(function () {
+                $(this).toggleClass("active", $(this).data("tab") === tab);
+            });
+            $("#lib-books-body").html(buildLibraryBooksHtml(comm));
+        });
+
         $("#btn-shuffle-plr-phrases").on("click", () => {
             if (!state.playerData) return;
             const list = state.playerData.deaths.last_phrases || [];
@@ -1131,12 +1159,195 @@
         renderServerMedalsAchievements();
     }
 
+    const BAN_JOB_RU = {
+        "Command": "Командование (отдел)",
+        "Security": "Служба безопасности (отдел)",
+        "Head of Security": "Глава службы безопасности",
+        "Security Officer": "Офицер СБ",
+        "Warden": "Смотритель",
+        "Detective": "Детектив",
+        "Forensic Technician": "Криминалист",
+        "Security Cadet": "Кадет СБ",
+        "Blueshield Officer": "Офицер «Синий щит»",
+        "Captain": "Капитан",
+        "Head of Personnel": "Глава персонала",
+        "Chief Engineer": "Старший инженер",
+        "Chief Medical Officer": "Главный врач",
+        "Research Director": "Научный руководитель",
+        "Station Engineer": "Инженер",
+        "Atmospheric Technician": "Атмосферный техник",
+        "Technical Assistant": "Технический ассистент",
+        "Medical Doctor": "Врач",
+        "Paramedic": "Парамедик",
+        "Chemist": "Химик",
+        "Geneticist": "Генетик",
+        "Virologist": "Вирусолог",
+        "Psychiatrist": "Психиатр",
+        "Medical Intern": "Интерн",
+        "Scientist": "Учёный",
+        "Roboticist": "Робототехник",
+        "Xenobiologist": "Ксенобиолог",
+        "Xenoarchaeologist": "Ксеноархеолог",
+        "Research Assistant": "Лаборант",
+        "Quartermaster": "Квартирмейстер",
+        "Cargo Technician": "Грузчик",
+        "Shaft Miner": "Шахтёр",
+        "Recycler": "Утилизатор",
+        "Chaplain": "Священник",
+        "Internal Affairs Agent": "Агент ВД",
+        "Bartender": "Бармен",
+        "Chef": "Повар",
+        "Botanist": "Ботаник",
+        "Janitor": "Уборщик",
+        "Librarian": "Библиотекарь",
+        "Clown": "Клоун",
+        "Mime": "Мим",
+        "Assistant": "Ассистент",
+        "AI": "ИИ",
+        "Cyborg": "Киборг",
+        "pAI": "pAI",
+        "Maintenance Drone": "Дрон техобслуживания",
+        "Traitor": "Предатель",
+        "Syndicate": "Синдикат",
+        "Changeling": "Генокрад",
+        "Cultist": "Культист",
+        "Wizard": "Маг",
+        "Revolutionary": "Революционер",
+        "Abductor": "Абдуктор",
+        "Blob": "Блоб",
+        "Shadowling": "Тенеморф",
+        "Ninja": "Ниндзя",
+        "Operative": "Ядерный оперативник",
+        "Raider": "Рейдер Воксов",
+        "Replicator": "Репликатор",
+        "Families": "Семьи",
+        "Malf AI": "Сбойный ИИ",
+        "Emergency Response Team": "ОБР",
+        "Ghostly Roles": "Призрачные роли",
+        "Mouse": "Мышь",
+        "Imposter": "Самозванец",
+    };
+
+    const WHITELIST_ROLE_RU = {
+        unathi: "Унатхи",
+        skrell: "Скреллы",
+        tajaran: "Таяры",
+        machine: "IPC / Синтетики",
+        ipc: "IPC / Синтетики",
+        vox: "Воксы",
+        diona: "Дионы",
+        pluvian: "Плювиане",
+        ian: "Иан",
+        abductor: "Абдукторы",
+        command: "Главы отделов",
+    };
+
+    function translateBanJob(role) {
+        return BAN_JOB_RU[role] || role;
+    }
+
+    function translateWhitelistRole(role) {
+        const key = String(role || "").trim().toLowerCase();
+        return WHITELIST_ROLE_RU[key] || role;
+    }
+
+    function formatBanDuration(minutes) {
+        const mins = Number(minutes || 0);
+        if (mins >= 525600) {
+            return `${(mins / 525600).toFixed(1).replace(".", ",")} г.`;
+        }
+        if (mins >= 2880) {
+            return pluralRu(Math.round(mins / 1440), "день", "дня", "дней");
+        }
+        return `${fmtNum(Math.round(mins / 60))} ч`;
+    }
+
+    function buildBanJobsListHtml(bans) {
+        const detail = bans.by_job_detail || {};
+        const detailEntries = Object.entries(detail);
+        const hasSingle = detailEntries.some(([, st]) => (st.single || 0) > 0);
+        const mode = (state.banJobsMode === "single" && hasSingle) ? "single" : "all";
+
+        let items = [];
+        if (detailEntries.length > 0) {
+            items = detailEntries
+                .map(([role, st]) => ({
+                    role,
+                    ru: translateBanJob(role),
+                    count: mode === "single" ? (st.single || 0) : (st.total || 0),
+                    single: st.single || 0,
+                    batch: st.batch || 0,
+                }))
+                .filter(x => x.count > 0);
+        } else {
+            items = Object.entries(bans.by_job || {})
+                .map(([role, count]) => ({
+                    role,
+                    ru: translateBanJob(role),
+                    count: Number(count || 0),
+                    single: 0,
+                    batch: 0,
+                }))
+                .filter(x => x.count > 0);
+        }
+
+        items.sort((a, b) => b.count - a.count || a.ru.localeCompare(b.ru, "ru"));
+        if (!items.length) {
+            return {
+                html: `<div class="small text-muted py-2">Нет данных по ролям в этом режиме.</div>`,
+                countLabel: "0 ролей",
+            };
+        }
+
+        const totalHits = items.reduce((acc, it) => acc + it.count, 0);
+        const maxHits = Math.max(1, items[0].count);
+        let place = 1;
+        const html = items.map((it, i) => {
+            if (i && items[i - 1].count !== it.count) place = i + 1;
+            const sharePct = totalHits > 0 ? ((it.count * 100) / totalHits).toFixed(1).replace(".", ",") : "0";
+            const meta = (mode === "all" && detailEntries.length > 0 && it.batch > 0)
+                ? ` <span class="brig-job-meta">(${fmtNum(it.single)} точ. / ${fmtNum(it.batch)} пак.)</span>`
+                : "";
+            return `<div class="brig-job">
+                <span>#${place}</span>
+                <div>
+                    <div class="brig-job-name">${esc(it.ru)}${meta}</div>
+                    <div class="brig-track"><div style="width:${(100 * it.count / maxHits).toFixed(1)}%"></div></div>
+                </div>
+                <b>${fmtNum(it.count)} <small>${sharePct}%</small></b>
+            </div>`;
+        }).join("");
+
+        return {
+            html,
+            countLabel: pluralRu(items.length, "роль", "роли", "ролей"),
+        };
+    }
+
+    function buildLibraryBooksHtml({ featured_books = [], recent_books = [] }) {
+        const libCatRu = { Fiction: "Проза", "Non-Fiction": "Нон-фикшн", Reference: "Справочники", Religion: "Религия", Other: "Другое" };
+        const hasFeatured = featured_books.length > 0;
+        const hasRecent = recent_books.length > 0;
+        if (!hasFeatured && !hasRecent) return "";
+        const useRecent = state.libBooksTab === "recent" && hasRecent;
+        const books = useRecent ? recent_books : (hasFeatured ? featured_books : recent_books);
+        return books.map(b => `<div class="lib-book-item">
+            <div class="lib-book-title">«${esc(b.title)}»</div>
+            <div class="lib-book-meta">
+                <span>${esc(b.author || "Неизвестный автор")}</span>
+                <span>${esc(libCatRu[b.category] || b.category)} · ${fmtNum(b.chars)} зн.</span>
+            </div>
+        </div>`).join("");
+    }
+
     const communityBarLabels = {
         id: "communityBarLabels",
         afterDatasetsDraw(chart) {
+            const ds = chart.data?.datasets?.[0];
+            if (!ds) return;
             const {ctx} = chart;
             const horizontal = chart.options.indexAxis === "y";
-            const values = chart.data.datasets[0].data;
+            const values = ds.data;
             ctx.save();
             ctx.fillStyle = "#1d2732";
             ctx.font = "bold 12px monospace";
@@ -1151,11 +1362,21 @@
         }
     };
 
-    function renderCommunity({ monthly = [], cohorts = [], bans, whitelist, library }) {
+    function renderCommunity({
+        monthly = [],
+        cohorts = [],
+        bans,
+        whitelist,
+        library,
+        prev_year_new_players = 0,
+        prev_year_active_players = 0,
+        featured_books = [],
+        recent_books = [],
+    } = {}) {
         const activity = [];
         const records = [];
-        const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
-        const card = (title, content) => `<div class="col"><div class="nt-card">
+        const sum = (rows, key) => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
+        const card = (title, content) => `<div class="col"><div class="nt-card h-100">
             <h6>${esc(title)}</h6>${content}</div></div>`;
         const table = (headers, rows) => `<table class="wrapped-table community-table">
             <thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
@@ -1165,113 +1386,358 @@
         const panel = (selector, cards, columns) => $(selector)
             .toggleClass("d-none", !cards.length)
             .removeClass("row-cols-lg-1 row-cols-lg-2").addClass(`row-cols-1 row-cols-lg-${columns || 1}`).html(cards.join(""));
+
         destroyChart("chart-srv-newcomers");
         destroyChart("chart-srv-playtime");
-        if (monthly.length) {
-            const newcomers = sum(monthly, "new");
-            const joined = cohorts.find(c => c.joined === state.year);
-            const tenure = joined && joined.active === newcomers
-                ? `Из них 1 000 минут набрали <b>${fmtNum(joined.retained)}</b>, 10 000 минут — <b>${fmtNum(joined.veterans)}</b>.`
-                : "";
-            activity.push(card("Новые аккаунты по месяцам", `
-                <div class="community-total">${pluralRu(newcomers, "новый аккаунт", "новых аккаунта", "новых аккаунтов")} <small>за год</small></div>
-                <div class="small">По данным ERRO о первом входе на станцию. Один человек может иметь несколько аккаунтов. ${tenure}</div>
-                <div class="chart-box"><canvas id="chart-srv-newcomers" role="img"></canvas></div>`));
-        }
+
+        // 1. Cohorts & Generation Pyramid
         if (cohorts.length) {
-            const active = sum(cohorts, "active");
-            activity.push(card("Стаж активных игроков", `
-                <div class="community-total">${fmtNum(active)} <small>активных за год</small></div>
-                <div class="small">Сколько игроков достигло каждого порога за всё время. Игрок с 50 000 минутами входит во все три группы.</div>
-                <div class="chart-box"><canvas id="chart-srv-playtime" role="img"></canvas></div>
-                <details class="mt-2 small"><summary>Игроки по году знакомства со станцией</summary>
-                    ${table(["Год", "Игроков"], cohorts.map(c => [c.joined, c.active]))}
+            const totalActive = sum(cohorts, "active");
+            const totalLogins = sum(cohorts, "logins");
+            const currentCohort = cohorts.find(c => c.joined === state.year);
+            const newcomersCount = currentCohort ? currentCohort.active : sum(monthly, "new");
+            const hasActive5d = cohorts.some(c => (c.active_5d || 0) > 0);
+            const hasRegular20d = cohorts.some(c => (c.regular_20d || 0) > 0);
+
+            let deltaBadge = "";
+            if (prev_year_new_players > 0 && newcomersCount > 0) {
+                const diffPct = Math.round(((newcomersCount - prev_year_new_players) * 100) / prev_year_new_players);
+                const sign = diffPct > 0 ? "+" : (diffPct < 0 ? "−" : "");
+                const cls = diffPct >= 0 ? "is-up" : "is-down";
+                deltaBadge = `<span class="community-delta ${cls}" title="По сравнению с ${state.year - 1} годом (${fmtNum(prev_year_new_players)})">${sign}${Math.abs(diffPct)}%</span>`;
+            }
+
+            let retVal = "—";
+            let retLabel = "Остались";
+            let retSub = "Нет данных";
+            if (currentCohort && currentCohort.active > 0) {
+                if (hasActive5d) {
+                    const cnt = currentCohort.active_5d || 0;
+                    retVal = `${((100 * cnt) / currentCohort.active).toFixed(1).replace(".", ",")}%`;
+                    retLabel = "Остались (≥5 дн.)";
+                    retSub = `${fmtNum(cnt)} из ${fmtNum(currentCohort.active)}`;
+                } else {
+                    const cnt = currentCohort.retained || 0;
+                    retVal = `${((100 * cnt) / currentCohort.active).toFixed(1).replace(".", ",")}%`;
+                    retLabel = "Набрали 1 000+ мин";
+                    retSub = `${fmtNum(cnt)} из ${fmtNum(currentCohort.active)}`;
+                }
+            }
+
+            const weightedTenure = cohorts.reduce((acc, c) => acc + Math.max(0, state.year - c.joined) * (c.active || 0), 0);
+            const avgTenure = totalActive > 0 ? `${(weightedTenure / totalActive).toFixed(1).replace(".", ",")} г.` : "—";
+
+            const eraDefs = [
+                { key: "dino", name: "Динозавры Тау", color: "#1b5f7a", match: y => y <= 2017 },
+                { key: "vets", name: "Ветераны", color: "#227769", match: y => y >= 2018 && y <= 2020 },
+                { key: "core", name: "Основной костяк", color: "#366887", match: y => y >= 2021 && y <= 2023 && y < state.year },
+                { key: "wave", name: "Новая волна", color: "#8c6d2f", match: y => y >= 2024 && y < state.year },
+                { key: "rookies", name: "Новички года", color: "#aa6418", match: y => y === state.year },
+            ];
+            const eras = eraDefs.map(def => {
+                const grp = cohorts.filter(c => def.match(c.joined));
+                if (!grp.length) return null;
+                const years = grp.map(c => c.joined);
+                const minY = Math.min(...years);
+                const maxY = Math.max(...years);
+                return {
+                    ...def,
+                    range: minY === maxY ? String(minY) : `${minY}–${maxY}`,
+                    active: sum(grp, "active"),
+                    logins: sum(grp, "logins"),
+                };
+            }).filter(Boolean);
+            const maxEraActive = Math.max(1, ...eras.map(e => e.active));
+
+            const pyramidHtml = eras.map(e => {
+                const sharePct = totalActive > 0 ? ((100 * e.active) / totalActive).toFixed(1).replace(".", ",") : "0";
+                const loginPct = totalLogins > 0 ? ((100 * e.logins) / totalLogins).toFixed(1).replace(".", ",") : "0";
+                const barW = ((100 * e.active) / maxEraActive).toFixed(1);
+                return `<div class="community-pyramid-row">
+                    <div class="community-pyramid-head">
+                        <span><b>${esc(e.range)}</b> · ${esc(e.name)}</span>
+                        <span class="community-pyramid-val"><b>${fmtNum(e.active)}</b> (${sharePct}%) <small>· ${loginPct}% входов</small></span>
+                    </div>
+                    <div class="community-pyramid-track"><div style="width:${barW}%;background:${e.color}"></div></div>
+                </div>`;
+            }).join("");
+
+            let activeDelta = "";
+            if (prev_year_active_players > 0 && totalActive > 0) {
+                const diffPct = Math.round(((totalActive - prev_year_active_players) * 100) / prev_year_active_players);
+                const sign = diffPct > 0 ? "+" : (diffPct < 0 ? "−" : "");
+                activeDelta = ` (${sign}${Math.abs(diffPct)}% к ${state.year - 1})`;
+            }
+            let tenureLine = `Всего активных за год: <b>${fmtNum(totalActive)}</b>${esc(activeDelta)}`;
+            if (hasRegular20d) {
+                const reg20 = sum(cohorts, "regular_20d");
+                const regPct = totalActive > 0 ? ((100 * reg20) / totalActive).toFixed(1).replace(".", ",") : "0";
+                tenureLine += ` · Ядро года (20+ дн.): <b>${fmtNum(reg20)}</b> (${regPct}%)`;
+            } else {
+                tenureLine += ` · 1 000+ м: <b>${fmtNum(sum(cohorts, "retained"))}</b> · 10 000+ м: <b>${fmtNum(sum(cohorts, "veterans"))}</b> · 50 000+ м: <b>${fmtNum(sum(cohorts, "hardcore"))}</b>`;
+            }
+
+            const detailHeaders = hasActive5d
+                ? ["Год", "Игроков", "Входов", "5+ дн.", "20+ дн."]
+                : ["Год", "Игроков", "Входов", "1 000+ мин"];
+            const detailRows = cohorts.map(c => hasActive5d
+                ? [String(c.joined), c.active, c.logins, c.active_5d || 0, c.regular_20d || 0]
+                : [String(c.joined), c.active, c.logins, c.retained]);
+
+            activity.push(card("Когорты, ветераны и новички", `
+                <div class="community-kpi-grid">
+                    <div class="community-kpi">
+                        <div class="community-kpi-val is-blue">+${fmtNum(newcomersCount)} ${deltaBadge}</div>
+                        <div class="community-kpi-label">Новичков за год</div>
+                    </div>
+                    <div class="community-kpi">
+                        <div class="community-kpi-val is-teal">${retVal}</div>
+                        <div class="community-kpi-label">${esc(retLabel)}</div>
+                        <div class="community-kpi-sub">${esc(retSub)}</div>
+                    </div>
+                    <div class="community-kpi">
+                        <div class="community-kpi-val is-gold">${avgTenure}</div>
+                        <div class="community-kpi-label">Средний стаж</div>
+                    </div>
+                </div>
+                <div class="small text-muted mb-1">Пирамида поколений активных игроков:</div>
+                <div class="community-pyramid">${pyramidHtml}</div>
+                <div class="small text-muted mt-2">${tenureLine}</div>
+                <details class="mt-2 small"><summary>По годам знакомства со станцией</summary>
+                    ${table(detailHeaders, detailRows)}
                 </details>`));
         }
-        panel("#srv-community-activity", activity, Math.min(2, activity.length));
-        if (cohorts.length) {
-            const labels = ["1 000+ мин", "10 000+ мин", "50 000+ мин"];
-            const values = ["retained", "veterans", "hardcore"].map(k => sum(cohorts, k));
-            $("#chart-srv-playtime").attr("aria-label", labels.map((l,i) => `${l} — ${values[i]} игроков`).join(", "));
-            const options = paperSingleChartOptions();
-            options.plugins.legend.display = false;
-            options.indexAxis = "y";
-            options.scales.x.beginAtZero = true;
-            options.scales.x.ticks.precision = 0;
-            options.scales.y.grid.display = false;
-            options.layout = {padding: {right: 46}};
-            makeChart("chart-srv-playtime", {
-                type: "bar",
-                data: {labels, datasets: [{label: "Игроков", data: values, maxBarThickness: 38,
-                    backgroundColor: ["#325f81", "#227769", "#aa6418"]}]},
-                options,
-                plugins: [communityBarLabels],
-            });
+
+        // 2. Monthly Online & Newcomers
+        if (monthly.length) {
+            const newcomers = sum(monthly, "new");
+            const totalLogins = sum(monthly, "logins");
+            const totalNight = sum(monthly, "night");
+            const nightPct = totalLogins > 0 ? ((100 * totalNight) / totalLogins).toFixed(1).replace(".", ",") : "0";
+            const peakMonthRow = monthly.reduce((best, cur) => (cur.unique > best.unique ? cur : best), monthly[0]);
+            const peakMonthName = MONTHS_RU[(peakMonthRow.month || 1) - 1] || "";
+
+            activity.push(card("Активность и приток по месяцам", `
+                <div class="community-kpi-grid">
+                    <div class="community-kpi">
+                        <div class="community-kpi-val is-teal">${fmtNum(peakMonthRow.unique)}</div>
+                        <div class="community-kpi-label">Пик за месяц (${esc(peakMonthName)})</div>
+                    </div>
+                    <div class="community-kpi">
+                        <div class="community-kpi-val is-blue">${fmtNum(totalLogins)}</div>
+                        <div class="community-kpi-label">Всего входов</div>
+                    </div>
+                    <div class="community-kpi">
+                        <div class="community-kpi-val is-gold">${nightPct}%</div>
+                        <div class="community-kpi-label">Ночных (00–06)</div>
+                        <div class="community-kpi-sub">${fmtNum(totalNight)} входов</div>
+                    </div>
+                </div>
+                <div class="small text-muted mb-1">Приток новых (${pluralRu(newcomers, "аккаунт", "аккаунта", "аккаунтов")} за год) и уникальные активные игроки по месяцам.</div>
+                <div class="chart-box"><canvas id="chart-srv-newcomers" role="img"></canvas></div>`));
         }
+
+        panel("#srv-community-activity", activity, Math.min(2, activity.length));
+
         if (monthly.length) {
             const labels = monthly.map(m => MONTHS_RU[m.month - 1]);
-            const values = monthly.map(m => m.new);
-            const peak = Math.max(...values);
-            $("#chart-srv-newcomers").attr("aria-label", labels.map((l, i) => `${l} — ${values[i]}`).join(", "));
-            const options = paperSingleChartOptions();
-            options.plugins.legend.display = false;
+            const newValues = monthly.map(m => m.new);
+            const uniqueValues = monthly.map(m => m.unique);
+            const peakNew = Math.max(0, ...newValues);
+            $("#chart-srv-newcomers").attr("aria-label", labels.map((l, i) => `${l}: новых ${newValues[i]}, активных ${uniqueValues[i]}`).join(", "));
+            const options = paperDualAxisChartOptions("Новые игроки", "Активных за месяц");
+            options.interaction = { mode: "index", intersect: false };
             options.scales.y.ticks.precision = 0;
-            options.scales.y.grace = "12%";
+            options.scales.y.grace = "16%";
+            options.scales.y1.ticks.precision = 0;
+            options.scales.y1.grace = "10%";
+            options.scales.y1.title.color = "#1f5f5b";
+            options.scales.y1.ticks.color = "#1f5f5b";
+            options.plugins.tooltip = {
+                callbacks: {
+                    afterBody(items) {
+                        const idx = items?.[0]?.dataIndex;
+                        if (idx === undefined || !monthly[idx]) return [];
+                        const m = monthly[idx];
+                        const nPct = m.logins > 0 ? ((100 * m.night) / m.logins).toFixed(1).replace(".", ",") : "0";
+                        return [`Входов: ${fmtNum(m.logins)} (ночных ${nPct}%)`];
+                    }
+                }
+            };
             makeChart("chart-srv-newcomers", {
-                type: "bar",
-                data: { labels, datasets: [{ label: "Новые аккаунты", data: values,
-                    backgroundColor: values.map(n => n === peak ? "#aa6418" : "#366887") }] },
+                data: {
+                    labels,
+                    datasets: [
+                        {
+                            type: "bar",
+                            label: "Новые игроки",
+                            data: newValues,
+                            yAxisID: "y",
+                            backgroundColor: newValues.map(n => n === peakNew && peakNew > 0 ? "#aa6418" : "#366887"),
+                            order: 2,
+                        },
+                        {
+                            type: "line",
+                            label: "Активных за месяц",
+                            data: uniqueValues,
+                            yAxisID: "y1",
+                            borderColor: "#1f5f5b",
+                            backgroundColor: "rgba(31, 95, 91, 0.14)",
+                            pointBackgroundColor: "#1f5f5b",
+                            pointRadius: 3,
+                            borderWidth: 2,
+                            tension: 0.28,
+                            order: 1,
+                        }
+                    ]
+                },
                 options,
                 plugins: [communityBarLabels],
             });
         }
+
+        // 3. Bans ("Космолаг") & Job Bans
         if (bans) {
-            const types = { PERMABAN: "Бан навсегда", TEMPBAN: "Временный бан", JOB_PERMABAN: "Постоянный джоббан",
-                JOB_TEMPBAN: "Временный джоббан", CHAT_TEMPBAN: "Мут чата" };
-            const counts = Object.entries(bans.by_type).sort((a, b) => b[1] - a[1]);
+            const types = {
+                PERMABAN: "Пермабаны",
+                TEMPBAN: "Временные баны",
+                JOB_PERMABAN: "Вечные джоббаны",
+                JOB_TEMPBAN: "Врем. джоббаны",
+                CHAT_TEMPBAN: "Муты чата",
+                CHAT_PERMABAN: "Вечные муты",
+            };
+            const counts = Object.entries(bans.by_type || {}).sort((a, b) => b[1] - a[1]);
             const total = counts.reduce((n, [, count]) => n + count, 0);
+            const amnestyPct = total > 0 ? ((100 * (bans.unbanned || 0)) / total).toFixed(1).replace(".", ",") : "0";
+            const tenureTotal = (bans.rookies || 0) + (bans.veterans || 0);
+            const rookiePct = total > 0 ? ((100 * (bans.rookies || 0)) / total).toFixed(1).replace(".", ",") : "0";
+            const veteranPct = total > 0 ? ((100 * (bans.veterans || 0)) / total).toFixed(1).replace(".", ",") : "0";
+            const rawSub = bans.raw_rows > total ? `<div class="brig-kpi-sub">из ${fmtNum(bans.raw_rows)} строк</div>` : "";
+            const hoursTotal = Math.round((bans.minutes || 0) / 60);
+
             records.push(`<div class="col"><section class="brig-record">
-                <div class="brig-heading"><h3><i class="fa-solid fa-handcuffs"></i> Космо-ГУЛАГ</h3><span>СБ // ${state.year}</span></div>
-                <div class="brig-total"><strong>${fmtNum(total)}</strong> записей о блокировках</div>
-                <div class="brig-types">${counts.map(([type, count]) =>
-                    `<div><span>${esc(types[type] || type)}</span> <b>${fmtNum(count)}</b></div>`).join("")}</div>
-                <div class="brig-sentence"><span>Общий срок <b>${fmtNum(Math.round(bans.minutes / 60))} ч</b></span>
-                    <span>Снято блокировок <b>${fmtNum(bans.unbanned)}</b></span></div>
-                <div class="brig-tenure">Стаж до 1 000 мин — ${fmtNum(bans.rookies)} записей · Свыше 10 000 мин — ${fmtNum(bans.veterans)}</div>
-            </section></div>`);
-            const jobs = Object.entries(bans.by_job).sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-            if (jobs.length) {
-                let place = 1;
-                records.push(`<div class="col"><section class="brig-jobs">
-                    <div class="brig-heading"><h3><i class="fa-solid fa-user-lock"></i> Блокировки по ролям</h3>
-                        <span>${pluralRu(jobs.length, "роль", "роли", "ролей")}</span></div>
-                    <div class="brig-job-list" role="region" aria-label="Все блокировки по ролям" tabindex="0">
-                        ${jobs.map(([role, count], i) => {
-                            if (i && jobs[i-1][1] !== count) place = i + 1;
-                            return `<div class="brig-job"><span>#${place}</span>
-                                <div>${esc(role)}<div class="brig-track"><div style="width:${100*count / Math.max(1,jobs[0][1])}%"></div></div></div>
-                                <b>${fmtNum(count)}</b></div>`;
-                        }).join("")}
+                <div class="brig-heading"><h3><i class="fa-solid fa-gavel"></i> Космолаг</h3><span>СБ // ${state.year}</span></div>
+                <div class="brig-kpi-grid">
+                    <div class="brig-kpi">
+                        <strong>${fmtNum(total)}</strong>
+                        <span>Инцидентов</span>
+                        ${rawSub}
                     </div>
+                    <div class="brig-kpi" title="${esc(fmtNum(hoursTotal))} часов">
+                        <strong>${esc(formatBanDuration(bans.minutes))}</strong>
+                        <span>Срок Космолага</span>
+                    </div>
+                    <div class="brig-kpi">
+                        <strong>${amnestyPct}%</strong>
+                        <span>Амнистий</span>
+                        <div class="brig-kpi-sub">${fmtNum(bans.unbanned)} снято</div>
+                    </div>
+                </div>
+                <div class="brig-types">${counts.map(([type, count]) => {
+                    const p = total > 0 ? ((100 * count) / total).toFixed(1).replace(".", ",") : "0";
+                    return `<div><span>${esc(types[type] || type)}</span> <b>${fmtNum(count)} <small>${p}%</small></b></div>`;
+                }).join("")}</div>
+                <div class="brig-tenure mt-2">По стажу: <b>${rookiePct}%</b> (${fmtNum(bans.rookies)}) — новички (&lt;16,7 ч) vs <b>${veteranPct}%</b> (${fmtNum(bans.veterans)}) — ветераны (&gt;167 ч)${tenureTotal < total ? `, остальное — средний стаж` : ""}.</div>
+            </section></div>`);
+
+            const detailEntries = Object.entries(bans.by_job_detail || {});
+            const hasSingle = detailEntries.some(([, st]) => (st.single || 0) > 0);
+            const effectiveMode = (state.banJobsMode === "single" && hasSingle) ? "single" : "all";
+            const { html: jobsHtml, countLabel } = buildBanJobsListHtml(bans);
+            if (detailEntries.length || Object.keys(bans.by_job || {}).length) {
+                const switchHtml = hasSingle ? `<div class="btn-group btn-group-sm brig-mode-switch" role="group" aria-label="Фильтр джоббанов">
+                    <button type="button" class="btn brig-jobs-mode-btn ${effectiveMode === "single" ? "active" : ""}" data-mode="single" title="Только точечные баны конкретной роли">Точечные</button>
+                    <button type="button" class="btn brig-jobs-mode-btn ${effectiveMode === "all" ? "active" : ""}" data-mode="all" title="Включая пакетные баны отделов и антагов">Все</button>
+                </div>` : "";
+                records.push(`<div class="col"><section class="brig-jobs">
+                    <div class="brig-heading">
+                        <h3><i class="fa-solid fa-user-lock"></i> Блокировки по ролям</h3>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            ${switchHtml}
+                            <span id="brig-jobs-count">${esc(countLabel)}</span>
+                        </div>
+                    </div>
+                    <div id="brig-jobs-body" class="brig-job-list" role="region" aria-label="Блокировки по ролям" tabindex="0">${jobsHtml}</div>
                 </section></div>`);
             }
         }
-        if (whitelist) {
-            const roles = Object.entries(whitelist).sort((a, b) => b[1].granted - a[1].granted);
-            records.push(card("Допуски в вайтлисте", `
-                ${table(["Роль", "Выдано", "Отозвано"], roles.map(([k, v]) => [k, v.granted, v.revoked]))}
-                <p class="small text-muted mt-2">Учитываются изменения за год. Один игрок мог получить несколько допусков.</p>`));
-        }
+
+        // 4. Library
         if (library) {
-            const names = { Fiction: "Проза", "Non-Fiction": "Нон-фикшн", Reference: "Справочники", Religion: "Религия" };
+            const names = { Fiction: "Проза", "Non-Fiction": "Нон-фикшн", Reference: "Справочники", Religion: "Религия", Other: "Другое" };
             const categories = Object.entries(library).sort((a, b) => b[1].books - a[1].books);
             const books = sum(Object.values(library), "books");
             const chars = sum(Object.values(library), "chars");
-            records.push(card("Библиотека за всё время", `
-                <div class="community-total">${pluralRu(books, "книга", "книги", "книг")}</div>
-                <p class="small">${fmtNum(chars)} знаков${books ? `, в среднем ${fmtNum(Math.round(chars / books))} на книгу` : ""}.</p>
-                ${table(["Раздел", "Книг"], categories.map(([k, v]) => [names[k] || k, v.books]))}`));
+            const avgChars = books ? Math.round(chars / books) : 0;
+
+            const tagsHtml = categories.map(([k, v]) => {
+                const pct = books > 0 ? Math.round((100 * v.books) / books) : 0;
+                return `<span class="community-tag" title="${esc(fmtNum(v.chars))} знаков">${esc(names[k] || k)}: <b>${fmtNum(v.books)}</b> (${pct}%)</span>`;
+            }).join("");
+
+            const hasShowcase = featured_books.length > 0 || recent_books.length > 0;
+            let showcaseHtml = "";
+            if (hasShowcase) {
+                const useRecent = state.libBooksTab === "recent" && recent_books.length > 0;
+                const tabsHtml = (featured_books.length > 0 && recent_books.length > 0)
+                    ? `<div class="btn-group btn-group-sm lib-books-tabs" role="group" aria-label="Выборка книг">
+                        <button type="button" class="btn lib-books-tab-btn ${!useRecent ? "active" : ""}" data-tab="featured">Крупнейшие</button>
+                        <button type="button" class="btn lib-books-tab-btn ${useRecent ? "active" : ""}" data-tab="recent">Свежие</button>
+                    </div>`
+                    : "";
+                showcaseHtml = `<div class="lib-books-head mt-2">
+                        <span class="small fw-semibold">Яркие издания библиотеки:</span>
+                        ${tabsHtml}
+                    </div>
+                    <div id="lib-books-body" class="lib-books-list mt-1">${buildLibraryBooksHtml({ featured_books, recent_books })}</div>`;
+            }
+
+            records.push(card("Библиотека НТ за всё время", `
+                <div class="community-total">${pluralRu(books, "книга", "книги", "книг")} <small>· ${fmtNum(chars)} знаков</small></div>
+                <p class="small text-muted mb-2">${avgChars ? `В среднем ${fmtNum(avgChars)} зн. на издание.` : ""}</p>
+                <div class="community-tags">${tagsHtml}</div>
+                ${showcaseHtml}`));
         }
+
+        // 5. Xeno Whitelist
+        if (whitelist) {
+            const roles = Object.entries(whitelist).sort((a, b) =>
+                (b[1].granted - a[1].granted) || (b[1].revoked - a[1].revoked) || translateWhitelistRole(a[0]).localeCompare(translateWhitelistRole(b[0]), "ru")
+            );
+            const totalGranted = roles.reduce((acc, [, v]) => acc + (v.granted || 0), 0);
+            const totalRevoked = roles.reduce((acc, [, v]) => acc + (v.revoked || 0), 0);
+            const grantedRoles = roles.filter(([, v]) => (v.granted || 0) > 0);
+            const revokedOnlyRoles = roles.filter(([, v]) => (v.granted || 0) === 0 && (v.revoked || 0) > 0);
+            const maxGranted = Math.max(1, ...grantedRoles.map(([, v]) => v.granted || 0));
+
+            const barsHtml = grantedRoles.map(([k, v]) => {
+                const ru = translateWhitelistRole(k);
+                const pct = totalGranted > 0 ? ((100 * v.granted) / totalGranted).toFixed(1).replace(".", ",") : "0";
+                const w = ((100 * v.granted) / maxGranted).toFixed(1);
+                const revBadge = v.revoked > 0 ? ` <span class="wl-revoked-pill" title="Отозвано за год">−${fmtNum(v.revoked)}</span>` : "";
+                return `<div class="wl-bar-row">
+                    <div class="wl-bar-head">
+                        <span>${esc(ru)}${revBadge}</span>
+                        <b>${fmtNum(v.granted)} <small>(${pct}%)</small></b>
+                    </div>
+                    <div class="wl-bar-track"><div style="width:${w}%"></div></div>
+                </div>`;
+            }).join("");
+
+            const revokedOnlyHtml = revokedOnlyRoles.length
+                ? `<div class="wl-revoked-box mt-2">
+                    <span class="small text-muted">Только отзыв допуска:</span>
+                    ${revokedOnlyRoles.map(([k, v]) => `<span class="wl-revoked-pill">${esc(translateWhitelistRole(k))}: −${fmtNum(v.revoked)}</span>`).join(" ")}
+                </div>`
+                : "";
+
+            records.push(card("Ксено-вайтлисты", `
+                <div class="community-total">${fmtNum(totalGranted)} <small>выдано за год${totalRevoked > 0 ? ` · ${fmtNum(totalRevoked)} отозвано` : ""}</small></div>
+                <div class="mt-2">${barsHtml || `<div class="small text-muted">Новых выдач за ${state.year} год не зафиксировано.</div>`}</div>
+                ${revokedOnlyHtml}
+                <p class="small text-muted mt-2 mb-0">Учитываются изменения за год. Один игрок мог получить несколько допусков.</p>`));
+        }
+
         panel("#srv-community-records", records, Math.min(2, records.length));
     }
 
