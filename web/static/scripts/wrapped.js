@@ -177,38 +177,80 @@
         img.src = target;
     }
 
-    const stageLabels = {
-        overview: "Считаем раунды и ущерб. Бухгалтер уже вышел покурить.",
-        community: "Сверяем архив ERRO. Сколько народу пришло на станцию?",
-        shifts: "Раскладываем смены по месяцам. Где тут кнопка отпуска?",
-        map: "Наносим происшествия на карту. Красного карандаша хватит впритык.",
-        antags: "Изучаем отчёты антагов. СБ просит копию.",
-        votes: "Пересчитываем голоса. Даже за клоуна.",
-        hall: "Собираем рекорды и последние слова. Диктофон пережил всех.",
-        manifest: "Поднимаем манифесты за год. У ГП закончились скрепки.",
-        owners: "Сверяем архивы смен. ГП опять всё подшил задом наперёд.",
-        jobs: "Сводим топы профессий. Кто опять забрал все смены?",
-        ranks: "Сравниваем результаты антагов. Синдикат требует пересчёта.",
-        identity: "Ищем личное дело. Оно под папкой «Не открывать».",
-        crew: "Сверяем смены экипажа. Табель слегка обгорел.",
-        deaths: "Считаем смерти и покушения. Морг на второй линии.",
-        awards: "Проверяем награды и рольки. Медали звенят подозрительно.",
-        arena: "Читаем сводки ERRO. После шаттла тоже есть жизнь.",
-        compare: "Сверяем ваши места в топах. Печать уже наготове.",
-    };
+    const LOADING_PHRASE_INTERVAL_MS = 3500;
+    const LOADING_PHRASES_SHARED = [
+        "Считаем раунды и ущерб. Бухгалтер уже вышел покурить.",
+        "Раскладываем смены по месяцам. Где тут кнопка отпуска?",
+        "Наносим происшествия на карту. Красного карандаша хватит впритык.",
+        "Изучаем отчёты антагов. СБ просит копию.",
+        "Собираем рекорды и последние слова. Диктофон пережил всех.",
+        "Поднимаем манифесты за год. У ГП закончились скрепки.",
+        "Сверяем архивы смен. ГП опять всё подшил задом наперёд.",
+        "Сводим топы профессий. Кто опять забрал все смены?",
+        "Сравниваем результаты антагов. Синдикат требует пересчёта.",
+    ];
+    const LOADING_PHRASES_SERVER = [
+        ...LOADING_PHRASES_SHARED,
+        "Сверяем архив ERRO. Сколько народу пришло на станцию?",
+        "Пересчитываем голоса. Даже за клоуна.",
+    ];
+    const LOADING_PHRASES_PLAYER = [
+        "Ищем личное дело. Оно под папкой «Не открывать».",
+        "Сверяем смены экипажа. Табель слегка обгорел.",
+        "Считаем смерти и покушения. Морг на второй линии.",
+        "Проверяем награды и рольки. Медали звенят подозрительно.",
+        "Читаем сводки ERRO. После шаттла тоже есть жизнь.",
+        "Сверяем ваши места в топах. Печать уже наготове.",
+        ...LOADING_PHRASES_SHARED,
+    ];
     let reportId = 0;
     let stageTimer;
+    let phraseTimer;
 
-    function showStage(label, prefix = "") {
+    function shufflePhrases(list) {
+        const copy = list.slice();
+        for (let i = copy.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        return copy;
+    }
+
+    function showCount(prefix = "") {
         clearInterval(stageTimer);
         const started = performance.now();
-        $("#report-stage").text(label);
         const tick = () => {
             const seconds = Math.floor((performance.now() - started) / 1000);
             $("#report-count").text(prefix + "Прошло " + seconds + " с");
         };
         tick();
         stageTimer = setInterval(tick, 1000);
+    }
+
+    function stopPhraseRotation() {
+        clearInterval(phraseTimer);
+        phraseTimer = null;
+    }
+
+    function startPhraseRotation(mode) {
+        stopPhraseRotation();
+        const pool = mode === "player" ? LOADING_PHRASES_PLAYER : LOADING_PHRASES_SERVER;
+        let deck = shufflePhrases(pool);
+        let idx = 0;
+        let lastPhrase = "";
+        $("#report-stage").text("Запрашиваем архив ЦК. Дежурный ищет ключи…");
+        phraseTimer = setInterval(() => {
+            if (idx >= deck.length) {
+                deck = shufflePhrases(pool);
+                if (deck.length > 1 && deck[0] === lastPhrase) {
+                    [deck[0], deck[1]] = [deck[1], deck[0]];
+                }
+                idx = 0;
+            }
+            const nextPhrase = deck[idx++];
+            lastPhrase = nextPhrase;
+            $("#report-stage").text(nextPhrase);
+        }, LOADING_PHRASE_INTERVAL_MS);
     }
 
     async function requestReport(url, payload, id) {
@@ -232,11 +274,13 @@
                 const frame = JSON.parse(line);
                 if (frame.error) throw {responseJSON: frame};
                 if (frame.data) {
+                    stopPhraseRotation();
                     $("#report-progress").attr({max: 1, value: 1});
-                    showStage("Сводка получена. Раскладываем улики по столу…");
+                    $("#report-stage").text("Сводка получена. Раскладываем улики по столу…");
+                    showCount("");
                     return frame.data;
                 }
-                showStage(stageLabels[frame.stage] || "Обрабатываем архив ЦК…", `Этап ${frame.done + 1} из ${frame.total} · `);
+                showCount(`Этап ${frame.done + 1} из ${frame.total} · `);
                 $("#report-progress").attr({max: frame.total, value: frame.done});
             }
         }
@@ -245,10 +289,12 @@
     function setLoading(loading, errMsg) {
         reportId++;
         clearInterval(stageTimer);
+        stopPhraseRotation();
         if (loading) {
             $("#dossier-toc").addClass("d-none");
             $("#report-progress").removeAttr("value");
-            showStage("Запрашиваем архив ЦК. Дежурный ищет ключи…");
+            startPhraseRotation(state.mode);
+            showCount("");
         }
         $("#wrapped-status").toggleClass("d-none", !loading);
         if (errMsg) {
