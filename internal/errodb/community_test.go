@@ -46,8 +46,8 @@ func TestCommunityNewFormatCSV(t *testing.T) {
 	dir := t.TempDir()
 	for table, data := range map[string]string{
 		"monthly_online": "active_year;active_month;unique_players;logins_count;new_players;night_logins\n2025;12;50;300;11;20\n2026;1;60;400;4;30",
-		"player_cohorts": "active_year;join_year;active_players;logins_count;active_5d_players;regular_20d_players;retained_1000m_players;veterans_10000m_players;hardcore_50000m_players\n2025;2021;100;500;60;25;90;70;30\n2025;2025;11;40;5;1;3;0;0\n2026;2026;4;30;2;1;1;0;0",
-		"ban_stats":      "ban_year;bantype;job;bans_count;raw_rows_count;unbanned_count;total_duration_min;rookie_lt_1000m_bans;veteran_gt_10000m_bans\n2026;JOB_TEMPBAN;;5;24;1;5000;0;4\n2026;PERMABAN;;3;3;0;0;3;0",
+		"player_cohorts": "active_year;join_year;active_players;logins_count;active_5d_players;regular_20d_players\n2025;2021;100;500;60;25\n2025;2025;11;40;5;1\n2026;2026;4;30;2;1",
+		"ban_stats":      "ban_year;bantype;bans_count;raw_rows_count;unbanned_count;total_duration_min;rookie_lt_1000m_bans;veteran_gt_10000m_bans\n2026;JOB_TEMPBAN;5;24;1;5000;0;4\n2026;PERMABAN;3;3;0;0;3;0",
 		"ban_job_stats":  "ban_year;bantype;job;bans_count;single_job_bans;batch_job_bans;unbanned_count;total_duration_min\n2026;JOB_TEMPBAN;Clown;2;2;0;0;1440\n2026;JOB_PERMABAN;Clown;1;1;0;1;0\n2026;JOB_TEMPBAN;Captain;4;1;3;1;2880",
 		"library_books":  "id;category;title;author;chars_count\n1;Fiction;Short;A;100\n2;Fiction;B2;B;2000\n3;Reference;B3;C;5000\n4;Religion;B4;D;3000\n5;Non-Fiction;B5;E;4000\n6;Fiction;B6;F;6000\n7;Reference;B7;G;1500",
 	} {

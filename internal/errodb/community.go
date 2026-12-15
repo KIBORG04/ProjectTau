@@ -101,14 +101,14 @@ var communityViews = []communityView{
 	{
 		table:           "erro_player_cohorts",
 		yearColumn:      "active_year",
-		columns:         "active_year, join_year, active_players, logins_count, active_5d_players, regular_20d_players, retained_1000m_players, veterans_10000m_players, hardcore_50000m_players",
+		columns:         "active_year, join_year, active_players, logins_count, active_5d_players, regular_20d_players",
 		fallbackColumns: "active_year, join_year, active_players, logins_count, retained_1000m_players, veterans_10000m_players, hardcore_50000m_players",
 		includePrevYear: true,
 	},
 	{
 		table:           "erro_ban_stats",
 		yearColumn:      "ban_year",
-		columns:         "bantype, job, bans_count, raw_rows_count, unbanned_count, total_duration_min, rookie_lt_1000m_bans, veteran_gt_10000m_bans",
+		columns:         "bantype, bans_count, raw_rows_count, unbanned_count, total_duration_min, rookie_lt_1000m_bans, veteran_gt_10000m_bans",
 		fallbackColumns: "bantype, job, bans_count, unbanned_count, total_duration_min, rookie_lt_1000m_bans, veteran_gt_10000m_bans",
 	},
 	{
