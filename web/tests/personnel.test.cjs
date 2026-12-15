@@ -195,3 +195,13 @@ test("poster and dashboard identify character-only reports by character name", (
     assert.equal(identity({ckey:"account",characters:["Alex Doe"]}), "account");
     assert.equal(identity({characters:[]}), "Сотрудник станции");
 });
+
+test("each civilian species has distinct female geometry independent of uniform and eye lines", () => {
+    for (const species of ["tajaran","unathi","machine","pluvian","skrell","diona","vox"]) {
+        for (const seed of [0,1]) {
+            const shapes = female => api.personnelSpecies(species,seed,female).svg
+                .match(/<path d="[^"]+" fill="(?!none)[^"]+"/g);
+            assert.notDeepEqual(shapes(true), shapes(false), species);
+        }
+    }
+});
