@@ -742,7 +742,7 @@
 .sheet-header {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: 0.35rem 0.9rem;
     padding-bottom: 0.5rem;
@@ -753,19 +753,24 @@
 .sheet-header-left {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     gap: 0.55rem;
     min-width: 0;
 }
 
 .sheet-form-code {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
     font-family: var(--archive-mono);
     font-size: var(--fs-meta);
     font-weight: 700;
+    line-height: 1.2;
     letter-spacing: 0.08em;
     text-transform: uppercase;
+    white-space: nowrap;
     color: var(--steel);
-    padding: 0.08rem 0.36rem;
+    padding: 0.16rem 0.38rem;
     border: 1px solid var(--line);
     background: rgba(255, 252, 245, 0.55);
 }
@@ -775,6 +780,7 @@
     font-family: var(--archive-heading);
     font-size: 1.18rem;
     font-weight: 700;
+    line-height: 1.15;
     text-transform: uppercase;
     letter-spacing: 0.02em;
     color: var(--ink);
@@ -783,6 +789,7 @@
 .sheet-meta {
     font-family: var(--archive-mono);
     font-size: var(--fs-meta);
+    line-height: 1.2;
     color: var(--muted-ink);
 }
 
@@ -1349,14 +1356,14 @@
     overflow: hidden;
 }
 
-.wrapped-shell :is(.wrapped-progress > .progress-bar, .rating-bar-fill, .safety-tl-fill, .benchmark-fill, .wl-bar-track > div, .community-pyramid-track > div, .stacked-pencil-seg):not(.heatmap-console *, .syndie-crt *, .thunderdome-crt *) {
+.wrapped-shell :is(.wrapped-progress > .progress-bar, .rating-bar-fill, .safety-tl-fill, .benchmark-fill, .wl-bar-track > div, .community-pyramid-track > div, .stacked-pencil-seg, .leave-block-seg):not(.heatmap-console *, .syndie-crt *, .thunderdome-crt *) {
     --pencil-ink: var(--pencil-tone, #205677);
     position: relative;
     height: 100%;
     background: color-mix(in srgb, var(--pencil-ink) 32%, transparent);
 }
 
-.wrapped-shell :is(.wrapped-progress > .progress-bar, .rating-bar-fill, .safety-tl-fill, .benchmark-fill, .wl-bar-track > div, .community-pyramid-track > div, .stacked-pencil-seg):not(.heatmap-console *, .syndie-crt *, .thunderdome-crt *)::before {
+.wrapped-shell :is(.wrapped-progress > .progress-bar, .rating-bar-fill, .safety-tl-fill, .benchmark-fill, .wl-bar-track > div, .community-pyramid-track > div, .stacked-pencil-seg, .leave-block-seg):not(.heatmap-console *, .syndie-crt *, .thunderdome-crt *)::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -1405,6 +1412,39 @@
 .stacked-swatch.seg-steel { background: #5a6e7d; }
 .stacked-swatch.seg-amber { background: #916023; }
 .stacked-swatch.seg-stamp { background: #903e4c; }
+
+/* Leave Profile Pencil-Hatched Blocks (separated by paper gaps) */
+.leave-blocks-bar {
+    display: flex;
+    gap: 5px;
+    height: 12px;
+    margin: 0.35rem 0 0.5rem;
+}
+
+.leave-block-seg {
+    min-width: 6px;
+    border: 1px solid #61554965;
+    border-radius: 2px 4px 3px 1px / 3px 2px 3px 2px;
+    overflow: hidden;
+}
+
+.leave-block-seg.leave-tone-end { --pencil-tone: #2f6e49; }
+.leave-block-seg.leave-tone-cryo { --pencil-tone: #1b5e8a; }
+.leave-block-seg.leave-tone-ghost-cryo { --pencil-tone: #6d4d82; }
+.leave-block-seg.leave-tone-ghost { --pencil-tone: #a36518; }
+.leave-block-seg.leave-tone-dc { --pencil-tone: #9a3444; }
+
+.stacked-swatch.leave-tone-end { background: #2f6e49; }
+.stacked-swatch.leave-tone-cryo { background: #1b5e8a; }
+.stacked-swatch.leave-tone-ghost-cryo { background: #6d4d82; }
+.stacked-swatch.leave-tone-ghost { background: #a36518; }
+.stacked-swatch.leave-tone-dc { background: #9a3444; }
+
+.leave-early-ledger {
+    margin-top: 0.35rem;
+    padding-top: 0.3rem;
+    border-top: 1px dashed var(--line);
+}
 
 /* ==================== COMMUNITY COHORTS, LIBRARY, WHITELISTS, BRIG ==================== */
 .community-table :is(th, td):not(:first-child) {
