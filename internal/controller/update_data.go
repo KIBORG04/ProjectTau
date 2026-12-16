@@ -7,6 +7,7 @@ import (
 	"ssstatistics/internal/service/parser"
 	"ssstatistics/internal/service/stats/ckey_statistics/crawler"
 	"ssstatistics/internal/service/stats/ckey_statistics/mmr"
+	"ssstatistics/internal/service/stats/wrapped"
 	"ssstatistics/internal/service/tops"
 )
 
@@ -39,6 +40,7 @@ func InitializeDBUpdaters() {
 	DBUpdaters = append(DBUpdaters, cleaning.CleanAnnounces)
 	DBUpdaters = append(DBUpdaters, cleaning.CleanDuplicatedFlavors)
 	DBUpdaters = append(DBUpdaters, repository.RefreshMaterializedViews)
+	DBUpdaters = append(DBUpdaters, wrapped.RefreshCurrentYearSnapshots)
 	DBUpdaters = append(DBUpdaters, crawler.SecretlyUpdateSomePlayers)
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"ssstatistics/internal/domain"
 	r "ssstatistics/internal/repository"
 	"ssstatistics/internal/service/stats"
 )
@@ -165,9 +166,12 @@ type YearDistributions struct {
 }
 
 type cachedServerWrapped struct {
-	data      *ServerWrappedResponse
-	dists     *YearDistributions
-	expiresAt time.Time
+	data       *ServerWrappedResponse
+	dists      *YearDistributions
+	expiresAt  time.Time
+	maxRoundID int32
+	roundCount int
+	sourceTag  string
 }
 
 var (
@@ -284,15 +288,129 @@ func GetServerWrapped(year int) (*ServerWrappedResponse, error) {
 	return ServerWithProgress(year, nil)
 }
 
-func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, error) {
-	serverCacheMu.RLock()
-	if entry, ok := serverCache[year]; ok && time.Now().Before(entry.expiresAt) {
-		serverCacheMu.RUnlock()
-		return entry.data, nil
+type roundBounds struct {
+	MinID int32
+	MaxID int32
+	Count int
+}
+
+func getYearRoundBounds(dateFrom, dateTo string) roundBounds {
+	var b roundBounds
+	if r.Database == nil {
+		return roundBounds{MinID: 0, MaxID: -1}
 	}
+	r.Database.Raw(`
+		SELECT COALESCE(MIN(round_id), 0)::int AS min_id,
+		       COALESCE(MAX(round_id), 0)::int AS max_id,
+		       COUNT(*)::int AS count
+		FROM roots
+		WHERE date BETWEEN ? AND ?;
+	`, dateFrom, dateTo).Scan(&b)
+	if b.Count == 0 {
+		return roundBounds{MinID: 0, MaxID: -1}
+	}
+	return b
+}
+
+func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, error) {
+	dateFrom, dateTo, _ := YearDateRange(year)
+	now := time.Now()
+
+	serverCacheMu.RLock()
+	entry, hasCache := serverCache[year]
 	serverCacheMu.RUnlock()
 
+	if hasCache {
+		if now.Before(entry.expiresAt) {
+			return entry.data, nil
+		}
+		if entry.data != nil && entry.dists != nil {
+			bounds := getYearRoundBounds(dateFrom, dateTo)
+			tag := currentServerSourceTag(year)
+			if bounds.Count == entry.roundCount && bounds.MaxID == entry.maxRoundID && tag == entry.sourceTag {
+				serverCacheMu.Lock()
+				if cur, ok := serverCache[year]; ok && cur.roundCount == entry.roundCount && cur.maxRoundID == entry.maxRoundID && cur.sourceTag == entry.sourceTag {
+					cur.expiresAt = nextServerCacheExpiry(year)
+					serverCache[year] = cur
+				}
+				serverCacheMu.Unlock()
+				return entry.data, nil
+			}
+			triggerBackgroundServerRefresh(year)
+			return entry.data, nil
+		}
+	}
+
+	if persistentSnapshotsEnabled() {
+		bounds, snap := loadServerSnapshotWithBounds(year, dateFrom, dateTo)
+		if snap != nil && snap.SchemaVersion == serverSnapshotSchemaVersion {
+			var payload serverSnapshotPayload
+			if err := decodeGobGzip(snap.Payload, &payload); err == nil && payload.Data != nil && payload.Dists != nil {
+				normalizeServerWrappedResponse(payload.Data)
+				normalizeYearDistributions(payload.Dists)
+
+				tag := currentServerSourceTag(year)
+				isFresh := snap.SourceRoundCount == bounds.Count &&
+					snap.SourceMaxRoundID == bounds.MaxID &&
+					snap.SourceTag == tag
+
+				cached := cachedServerWrapped{
+					data:       payload.Data,
+					dists:      payload.Dists,
+					expiresAt:  nextServerCacheExpiry(year),
+					maxRoundID: snap.SourceMaxRoundID,
+					roundCount: snap.SourceRoundCount,
+					sourceTag:  snap.SourceTag,
+				}
+				serverCacheMu.Lock()
+				serverCache[year] = cached
+				serverCacheMu.Unlock()
+
+				if !isFresh {
+					triggerBackgroundServerRefresh(year)
+				}
+				return payload.Data, nil
+			}
+		}
+	}
+
+	computed, err, _ := serverFlight.Do(year, func() (cachedServerWrapped, error) {
+		return computeAndStoreServerWrapped(year, progress)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return computed.data, nil
+}
+
+func triggerBackgroundServerRefresh(year int) {
+	bgRefreshMu.Lock()
+	if bgRefreshActive[year] {
+		bgRefreshMu.Unlock()
+		return
+	}
+	bgRefreshActive[year] = true
+	bgRefreshMu.Unlock()
+
+	go func() {
+		defer func() {
+			bgRefreshMu.Lock()
+			delete(bgRefreshActive, year)
+			bgRefreshMu.Unlock()
+		}()
+		if _, err, _ := serverFlight.Do(year, func() (cachedServerWrapped, error) {
+			return computeAndStoreServerWrapped(year, nil)
+		}); err == nil {
+			invalidateYearPlayerCaches(year)
+		}
+	}()
+}
+
+func computeAndStoreServerWrapped(year int, progress Progress) (cachedServerWrapped, error) {
 	dateFrom, dateTo, nextYear := YearDateRange(year)
+	bounds := getYearRoundBounds(dateFrom, dateTo)
+	sourceTag := currentServerSourceTag(year)
+
 	resp := &ServerWrappedResponse{
 		Year:        year,
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
@@ -304,42 +422,62 @@ func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, er
 	}
 
 	progress.start(0, serverPhases, "overview")
-	if err := fillServerOverviewAndChaos(resp, year, dateFrom, dateTo); err != nil {
-		return nil, err
+	if err := fillServerOverviewAndChaos(resp, year, dateFrom, dateTo, bounds); err != nil {
+		return cachedServerWrapped{}, err
 	}
 	progress.start(1, serverPhases, "community")
 	erroBundle := GetErroYearBundle(year)
 	resp.Community = stationCommunity(erroBundle, year)
 	progress.start(2, serverPhases, "shifts")
-	fillServerDistributions(resp, dateFrom, dateTo, nextYear)
+	fillServerDistributions(resp, dateFrom, dateTo, nextYear, bounds)
 	progress.start(3, serverPhases, "map")
-	fillServerHeatmap(resp, dateFrom, dateTo, erroBundle)
+	fillServerHeatmap(resp, dateFrom, dateTo, bounds, erroBundle)
 	progress.start(4, serverPhases, "antags")
-	fillServerAntagMeta(resp, dateFrom, dateTo)
+	fillServerAntagMeta(resp, dateFrom, dateTo, bounds)
 	progress.start(5, serverPhases, "votes")
-	fillServerDemocracy(resp, dateFrom, dateTo)
+	fillServerDemocracy(resp, dateFrom, dateTo, bounds)
 	progress.start(6, serverPhases, "hall")
-	fillServerHallOfFame(resp, year, dateFrom, dateTo)
+	fillServerHallOfFame(resp, year, dateFrom, dateTo, bounds)
 	progress.start(7, serverPhases, "manifest")
-	fillPercentileDistributions(year, dateFrom, dateTo, dists, &resp.HallOfFame, progress)
+	fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &resp.HallOfFame, progress)
 	if erroBundle != nil && erroBundle.Telemetry.Available {
 		resp.Telemetry = erroBundle.Telemetry
 		dists.ArenaKills = erroBundle.ArenaKillsDist
 		dists.ArenaDeaths = erroBundle.ArenaDeathsDist
 	}
 
-	serverCacheMu.Lock()
-	serverCache[year] = cachedServerWrapped{
-		data:      resp,
-		dists:     dists,
-		expiresAt: time.Now().Add(serverCacheTTL),
+	entry := cachedServerWrapped{
+		data:       resp,
+		dists:      dists,
+		expiresAt:  nextServerCacheExpiry(year),
+		maxRoundID: bounds.MaxID,
+		roundCount: bounds.Count,
+		sourceTag:  sourceTag,
 	}
+
+	serverCacheMu.Lock()
+	serverCache[year] = entry
 	serverCacheMu.Unlock()
 
-	return resp, nil
+	if persistentSnapshotsEnabled() {
+		if encoded, err := encodeGobGzip(serverSnapshotPayload{Data: resp, Dists: dists}); err == nil {
+			saveWrappedSnapshot(domain.WrappedSnapshot{
+				Kind:             snapshotKindServer,
+				Year:             year,
+				SchemaVersion:    serverSnapshotSchemaVersion,
+				SourceMaxRoundID: bounds.MaxID,
+				SourceRoundCount: bounds.Count,
+				SourceTag:        sourceTag,
+				Payload:          encoded,
+				UpdatedAt:        time.Now().UTC(),
+			})
+		}
+	}
+
+	return entry, nil
 }
 
-func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom, dateTo string) error {
+func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom, dateTo string, bounds roundBounds) error {
 	var agg struct {
 		TotalRounds        int
 		TotalMinutes       int64
@@ -372,6 +510,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) *
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT
@@ -403,7 +542,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		FROM roots r
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 		WHERE r.date BETWEEN ? AND ?;
-	`, dateFrom, dateTo).Scan(&agg).Error
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&agg).Error
 	if err != nil {
 		return err
 	}
@@ -441,6 +580,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 
 	// Year-over-Year comparison with previous calendar year
 	prevFrom, prevTo, _ := YearDateRange(year - 1)
+	prevBounds := getYearRoundBounds(prevFrom, prevTo)
 	var prevAgg struct {
 		TotalRounds int
 		AvgCrew     int
@@ -449,6 +589,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, crew_total
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT COUNT(r.round_id)::int AS total_rounds,
@@ -456,7 +597,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		FROM roots r
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 		WHERE r.date BETWEEN ? AND ?;
-	`, prevFrom, prevTo).Scan(&prevAgg)
+	`, prevBounds.MinID, prevBounds.MaxID, prevFrom, prevTo).Scan(&prevAgg)
 	if prevAgg.TotalRounds > 0 {
 		prevAvg := prevAgg.AvgCrew
 		resp.Overview.HasPrevYear = true
@@ -474,11 +615,12 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND m.root_id BETWEEN ? AND ?
 		  AND m.assigned_role IN ?
 		  AND m.name <> ''
 		  AND m.name NOT LIKE 'maintenance drone%'
 		  AND m.name NOT LIKE 'syndicate drone%';
-	`, dateFrom, dateTo, crewPos).Scan(&resp.Overview.UniqueCharacters)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, crewPos).Scan(&resp.Overview.UniqueCharacters)
 
 	r.Database.Raw(`
 		SELECT COUNT(DISTINCT rl.mind_ckey)::int
@@ -486,9 +628,10 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?
 		  AND rl.mind_ckey <> ''
 		  AND f.faction_name NOT IN ?;
-	`, dateFrom, dateTo, NonAntagFactions()).Scan(&resp.Overview.UniqueAntagCkeys)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, NonAntagFactions()).Scan(&resp.Overview.UniqueAntagCkeys)
 
 	// Longest round
 	var longest struct {
@@ -529,6 +672,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, crew_total
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT r.round_id, r.date::text AS date, r.map, r.mode, s.crew_total
@@ -537,7 +681,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		WHERE r.date BETWEEN ? AND ?
 		ORDER BY s.crew_total DESC
 		LIMIT 1;
-	`, dateFrom, dateTo).Scan(&peakRow)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&peakRow)
 	resp.Overview.PeakCrewRound = RecordRound{
 		RoundID: peakRow.RoundID,
 		Date:    trimDate(peakRow.Date),
@@ -560,18 +704,63 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		StationAnnounces   int
 	}
 	r.Database.Raw(`
-		SELECT
-			(SELECT COUNT(*) FROM deaths d JOIN roots r ON r.round_id = d.root_id WHERE r.date BETWEEN ? AND ?)::int AS total_deaths,
-			(SELECT COUNT(*) FROM deaths d JOIN roots r ON r.round_id = d.root_id WHERE r.date BETWEEN ? AND ? AND d.from_suicide > 0)::int AS suicides_count,
-			(SELECT COUNT(*) FROM explosions e JOIN roots r ON r.round_id = e.root_id WHERE r.date BETWEEN ? AND ?)::int AS explosions_count,
-			(SELECT COUNT(*) FROM explosions e JOIN roots r ON r.round_id = e.root_id WHERE r.date BETWEEN ? AND ? AND e.devastation_range >= 3)::int AS big_explosions_count,
-			(SELECT COUNT(*) FROM emp_explosions e JOIN roots r ON r.round_id = e.root_id WHERE r.date BETWEEN ? AND ?)::int AS emps_count,
-			(SELECT COUNT(*) FROM medals m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ?)::int AS medals_awarded,
-			(SELECT COUNT(*) FROM achievements a JOIN roots r ON r.round_id = a.root_id WHERE r.date BETWEEN ? AND ?)::int AS achievements_got,
-			(SELECT COUNT(*) FROM communication_logs c JOIN roots r ON r.round_id = c.root_id WHERE r.date BETWEEN ? AND ? AND c.type = 'fax-station')::int AS faxes_sent,
-			(SELECT COUNT(*) FROM communication_logs c JOIN roots r ON r.round_id = c.root_id WHERE r.date BETWEEN ? AND ? AND c.type = 'fax-centcomm')::int AS faxes_answered,
-			(SELECT COUNT(*) FROM communication_logs c JOIN roots r ON r.round_id = c.root_id WHERE r.date BETWEEN ? AND ? AND c.type = 'station' AND c.author <> '')::int AS station_announces;
-	`, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo).Scan(&eventCounts)
+		WITH yr AS MATERIALIZED (
+			SELECT round_id FROM roots WHERE date BETWEEN ? AND ?
+		),
+		d AS (
+			SELECT COUNT(*)::int AS total_deaths,
+			       COUNT(*) FILTER (WHERE d.from_suicide > 0)::int AS suicides_count
+			FROM deaths d
+			JOIN yr ON yr.round_id = d.root_id
+			WHERE d.root_id BETWEEN ? AND ?
+		),
+		e AS (
+			SELECT COUNT(*)::int AS explosions_count,
+			       COUNT(*) FILTER (WHERE e.devastation_range >= 3)::int AS big_explosions_count
+			FROM explosions e
+			JOIN yr ON yr.round_id = e.root_id
+			WHERE e.root_id BETWEEN ? AND ?
+		),
+		emp AS (
+			SELECT COUNT(*)::int AS emps_count
+			FROM emp_explosions e
+			JOIN yr ON yr.round_id = e.root_id
+			WHERE e.root_id BETWEEN ? AND ?
+		),
+		m AS (
+			SELECT COUNT(*)::int AS medals_awarded
+			FROM medals m
+			JOIN yr ON yr.round_id = m.root_id
+			WHERE m.root_id BETWEEN ? AND ?
+		),
+		a AS (
+			SELECT COUNT(*)::int AS achievements_got
+			FROM achievements a
+			JOIN yr ON yr.round_id = a.root_id
+			WHERE a.root_id BETWEEN ? AND ?
+		),
+		c AS (
+			SELECT COUNT(*) FILTER (WHERE c.type = 'fax-station')::int AS faxes_sent,
+			       COUNT(*) FILTER (WHERE c.type = 'fax-centcomm')::int AS faxes_answered,
+			       COUNT(*) FILTER (WHERE c.type = 'station' AND c.author <> '')::int AS station_announces
+			FROM communication_logs c
+			JOIN yr ON yr.round_id = c.root_id
+			WHERE c.root_id BETWEEN ? AND ?
+		)
+		SELECT d.total_deaths, d.suicides_count,
+		       e.explosions_count, e.big_explosions_count,
+		       emp.emps_count,
+		       m.medals_awarded,
+		       a.achievements_got,
+		       c.faxes_sent, c.faxes_answered, c.station_announces
+		FROM d, e, emp, m, a, c;
+	`, dateFrom, dateTo,
+		bounds.MinID, bounds.MaxID,
+		bounds.MinID, bounds.MaxID,
+		bounds.MinID, bounds.MaxID,
+		bounds.MinID, bounds.MaxID,
+		bounds.MinID, bounds.MaxID,
+		bounds.MinID, bounds.MaxID).Scan(&eventCounts)
 
 	resp.ChaosEconomy.TotalDeaths = eventCounts.TotalDeaths
 	resp.ChaosEconomy.SuicidesCount = eventCounts.SuicidesCount
@@ -598,6 +787,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND d.root_id BETWEEN ? AND ?
 		  AND d.mind_name <> ''
 		  AND lower(d.mind_name) <> 'unknown'
 		  AND d.special_role NOT ILIKE '%zombie%'
@@ -609,7 +799,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		GROUP BY r.round_id, r.date, r.map, r.mode
 		ORDER BY deaths DESC, r.round_id DESC
 		LIMIT 1;
-	`, dateFrom, dateTo).Scan(&bloodRow)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&bloodRow)
 	if bloodRow.RoundID > 0 {
 		resp.ChaosEconomy.BloodiestRound = RecordRound{
 			RoundID: bloodRow.RoundID,
@@ -638,9 +828,10 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		FROM explosions e
 		JOIN roots r ON r.round_id = e.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND e.root_id BETWEEN ? AND ?
 		ORDER BY e.devastation_range DESC, e.heavy_impact_range DESC, e.light_impact_range DESC
 		LIMIT 1;
-	`, dateFrom, dateTo).Scan(&expRow)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&expRow)
 	if expRow.RoundID > 0 {
 		resp.ChaosEconomy.BiggestExplosion = RecordRound{
 			RoundID: expRow.RoundID,
@@ -654,13 +845,14 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 	return nil
 }
 
-func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, nextYear string) {
+func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, nextYear string, bounds roundBounds) {
 	// Monthly activity (1..12)
 	var monthRows []MonthlyStat
 	r.Database.Raw(`
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, crew_total
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT
@@ -673,7 +865,7 @@ func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, next
 		WHERE r.date BETWEEN ? AND ?
 		GROUP BY month
 		ORDER BY month;
-	`, dateFrom, dateTo).Scan(&monthRows)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&monthRows)
 
 	monthMap := make(map[int]MonthlyStat, 12)
 	for _, m := range monthRows {
@@ -694,6 +886,7 @@ func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, next
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, crew_total
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT
@@ -705,7 +898,7 @@ func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, next
 		WHERE r.date BETWEEN ? AND ? AND r.end_time ~ '^\d{2}:\d{2}'
 		GROUP BY hour
 		ORDER BY hour;
-	`, dateFrom, dateTo).Scan(&hourRows)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&hourRows)
 	hourMap := make(map[int]HourlyStat, 12)
 	for _, h := range hourRows {
 		hourMap[h.Hour] = h
@@ -1037,7 +1230,7 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 	return chosen
 }
 
-func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, erroBundle *ErroYearBundle) {
+func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, bounds roundBounds, erroBundle *ErroYearBundle) {
 	resp.Heatmap.MapName = "Box Station (Z=2)"
 
 	supportedOrder := supportedStationMaps()
@@ -1075,49 +1268,36 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 		}
 	}
 
-	// Per-map total rounds & nuked rounds for exact shift-level safety probabilities
+	// Per-map total rounds, round IDs, & nuked rounds for exact shift-level safety probabilities
 	var mapRoundRows []struct {
-		MapName     string
-		Rounds      int
-		NukedRounds int
+		RoundID int32
+		MapName string
+		Nuked   int
 	}
 	r.Database.Raw(`
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, nuked
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
-		SELECT r.map AS map_name,
-		       COUNT(r.round_id)::int AS rounds,
-		       COALESCE(SUM(CASE WHEN s.nuked > 0 THEN 1 ELSE 0 END), 0)::int AS nuked_rounds
+		SELECT r.round_id,
+		       r.map AS map_name,
+		       COALESCE(s.nuked, 0)::int AS nuked
 		FROM roots r
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 		WHERE r.date BETWEEN ? AND ?
-		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
-		GROUP BY r.map;
-	`, dateFrom, dateTo).Scan(&mapRoundRows)
+		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%');
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&mapRoundRows)
 	totalSupportedRounds := 0
 	for _, mr := range mapRoundRows {
 		if acc, ok := accByMap[NormalizeMapName(mr.MapName)]; ok {
-			acc.totalRounds += mr.Rounds
-			acc.nukedRounds += mr.NukedRounds
-			totalSupportedRounds += mr.Rounds
-		}
-	}
-
-	var mapRoundIDRows []struct {
-		MapName string
-		RoundID int32
-	}
-	r.Database.Raw(`
-		SELECT r.map AS map_name, r.round_id
-		FROM roots r
-		WHERE r.date BETWEEN ? AND ?
-		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%');
-	`, dateFrom, dateTo).Scan(&mapRoundIDRows)
-	for _, mr := range mapRoundIDRows {
-		if acc, ok := accByMap[NormalizeMapName(mr.MapName)]; ok {
 			acc.validRounds[mr.RoundID] = struct{}{}
+			acc.totalRounds++
+			if mr.Nuked > 0 {
+				acc.nukedRounds++
+			}
+			totalSupportedRounds++
 		}
 	}
 
@@ -1142,11 +1322,12 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND d.root_id BETWEEN ? AND ?
 		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 		  AND d.death_z = 2
 		  AND d.death_x BETWEEN 1 AND 255
 		  AND d.death_y BETWEEN 1 AND 255;
-	`, dateFrom, dateTo).Scan(&deathRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&deathRows)
 	for _, row := range deathRows {
 		acc, ok := accByMap[NormalizeMapName(row.MapName)]
 		if !ok {
@@ -1192,6 +1373,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND d.root_id BETWEEN ? AND ?
 		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 		  AND d.death_z = 2
 		  AND d.death_x BETWEEN 1 AND 255
@@ -1201,7 +1383,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 		  AND lower(d.mind_name) <> 'unknown'
 		ORDER BY md5(d.id::text)
 		LIMIT 400;
-	`, dateFrom, dateTo).Scan(&phraseRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&phraseRows)
 	for _, row := range phraseRows {
 		if acc, ok := accByMap[NormalizeMapName(row.MapName)]; ok {
 			acc.phrases = append(acc.phrases, HeatmapPhraseSample{
@@ -1233,11 +1415,12 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 		FROM explosions e
 		JOIN roots r ON r.round_id = e.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND e.root_id BETWEEN ? AND ?
 		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 		  AND e.epicenter_z = 2
 		  AND e.epicenter_x BETWEEN 1 AND 255
 		  AND e.epicenter_y BETWEEN 1 AND 255;
-	`, dateFrom, dateTo).Scan(&expRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&expRows)
 	for _, row := range expRows {
 		acc, ok := accByMap[NormalizeMapName(row.MapName)]
 		if !ok {
@@ -1291,11 +1474,12 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 		FROM emp_explosions e
 		JOIN roots r ON r.round_id = e.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND e.root_id BETWEEN ? AND ?
 		  AND (r.map LIKE 'Box Station%' OR r.map LIKE 'Gamma Station%' OR r.map LIKE 'Falcon Station%' OR r.map LIKE 'Prometheus Station%')
 		  AND e.epicenter_z = 2
 		  AND e.epicenter_x BETWEEN 1 AND 255
 		  AND e.epicenter_y BETWEEN 1 AND 255;
-	`, dateFrom, dateTo).Scan(&empRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&empRows)
 	for _, row := range empRows {
 		if acc, ok := accByMap[NormalizeMapName(row.MapName)]; ok {
 			acc.emps[coordKey{row.X, row.Y}]++
@@ -1477,7 +1661,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, err
 	resp.Heatmap.ShiftTimeline = BuildShiftHazardProfile(timelineRounds, deathMinutesByRound, expMinutesByRound, empMinutes)
 }
 
-func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
+func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string, bounds roundBounds) {
 	teamFactions := TeamAntagFactions()
 
 	// Total rounds that had at least one antagonist faction/role
@@ -1486,8 +1670,9 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		FROM factions f
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?
 		  AND f.faction_name NOT IN ?;
-	`, dateFrom, dateTo, NonAntagFactions()).Scan(&resp.AntagMeta.TotalAntagRounds)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, NonAntagFactions()).Scan(&resp.AntagMeta.TotalAntagRounds)
 
 	// Team Factions winrates
 	var rawFactions []struct {
@@ -1500,10 +1685,11 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		FROM factions f
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?
 		  AND f.faction_name IN ?
 		GROUP BY f.faction_name
 		ORDER BY count DESC;
-	`, dateFrom, dateTo, teamFactions).Scan(&rawFactions)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, teamFactions).Scan(&rawFactions)
 
 	for _, rf := range rawFactions {
 		resp.AntagMeta.TeamFactions = append(resp.AntagMeta.TeamFactions, AntagStat{
@@ -1529,10 +1715,11 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?
 		  AND rl.role_name IN ?
 		GROUP BY rl.role_name
 		ORDER BY count DESC;
-	`, dateFrom, dateTo, soloRoles).Scan(&rawSolo)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, soloRoles).Scan(&rawSolo)
 
 	for _, rs := range rawSolo {
 		resp.AntagMeta.SoloRoles = append(resp.AntagMeta.SoloRoles, AntagStat{
@@ -1568,13 +1755,14 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
 			  AND up.bundlename <> ''
 			ORDER BY f.root_id, rl.id, up.bundlename, up.id
 		) t
 		GROUP BY bundlename
 		ORDER BY count DESC
 		LIMIT 10;
-	`, teamFactions, soloRoles, dateFrom, dateTo).Scan(&uplinkRows)
+	`, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&uplinkRows)
 	for _, u := range uplinkRows {
 		resp.AntagMeta.TopUplinkItems = append(resp.AntagMeta.TopUplinkItems, PurchaseStat{
 			Name:      CleanText(u.Name),
@@ -1607,13 +1795,13 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			JOIN roles rl ON rl.id = ci.role_id
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ? AND cp.power_name <> ''
+			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND cp.power_name <> ''
 			ORDER BY f.root_id, rl.id, cp.power_name, cp.id
 		) t
 		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 6;
-	`, dateFrom, dateTo).Scan(&lingRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&lingRows)
 	for _, l := range lingRows {
 		resp.AntagMeta.TopLingPowers = append(resp.AntagMeta.TopLingPowers, PurchaseStat{
 			Name:      CleanText(l.Name),
@@ -1646,13 +1834,13 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			JOIN roles rl ON rl.id = wi.role_id
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ? AND wp.power_name <> ''
+			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND wp.power_name <> ''
 			ORDER BY f.root_id, rl.id, wp.power_name, wp.id
 		) t
 		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 6;
-	`, dateFrom, dateTo).Scan(&wizRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&wizRows)
 	for _, w := range wizRows {
 		resp.AntagMeta.TopWizardSpells = append(resp.AntagMeta.TopWizardSpells, PurchaseStat{
 			Name:      CleanText(w.Name),
@@ -1739,8 +1927,9 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		JOIN roots r ON r.round_id = f.root_id
 		LEFT JOIN ritename_by_counts rbc ON rbc.cult_info_id = ci.id
 		LEFT JOIN aspects asp ON asp.cult_info_id = ci.id
-		WHERE r.date BETWEEN ? AND ?;
-	`, dateFrom, dateTo).Scan(&cultAgg)
+		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?;
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&cultAgg)
 
 	resp.ChaosEconomy.NarsieCount = cultAgg.Narsie
 	resp.AntagMeta.Cult.Rounds = cultAgg.Rounds
@@ -1794,15 +1983,20 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		Completed       string
 	}
 	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id
+			FROM roles rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+		)
 		SELECT ro.explanation_text, ro.completed
 		FROM role_objectives ro
-		JOIN roles rl ON rl.id = ro.owner_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND ro.type ILIKE '%steal%'
+		JOIN yr_roles rl ON rl.id = ro.owner_id
+		WHERE ro.type ILIKE '%steal%'
 		  AND ro.explanation_text <> '';
-	`, dateFrom, dateTo).Scan(&stealRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&stealRows)
 
 	stealMap := make(map[string]*StealTargetStat)
 	for _, sr := range stealRows {
@@ -1841,7 +2035,7 @@ func fillServerAntagMeta(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 	resp.AntagMeta.TopStealTargets = stealList
 }
 
-func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
+func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string, bounds roundBounds) {
 	// Transfer votes ("Конец смены")
 	var tr struct {
 		Total    int
@@ -1855,8 +2049,9 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		FROM votes v
 		JOIN roots r ON r.round_id = v.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND v.root_id BETWEEN ? AND ?
 		  AND v.name = 'Конец смены';
-	`, dateFrom, dateTo).Scan(&tr)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&tr)
 	resp.Democracy.TransferTotal = tr.Total
 	resp.Democracy.TransferEnd = tr.EndVote
 	resp.Democracy.TransferContinue = tr.Continue
@@ -1868,12 +2063,13 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		FROM votes v
 		JOIN roots r ON r.round_id = v.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND v.root_id BETWEEN ? AND ?
 		  AND lower(v.name) IN ('режим игры', 'режим')
 		  AND v.winner <> ''
 		GROUP BY v.winner
 		ORDER BY count DESC
 		LIMIT 8;
-	`, dateFrom, dateTo).Scan(&resp.Democracy.ModeVotes)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&resp.Democracy.ModeVotes)
 
 	// Custom polls
 	var pollRows []struct {
@@ -1888,11 +2084,12 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		FROM votes v
 		JOIN roots r ON r.round_id = v.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND v.root_id BETWEEN ? AND ?
 		  AND v.name NOT IN ('Конец смены', 'Режим Игры', 'режим', 'Рестарт')
 		  AND v.winner <> ''
 		ORDER BY v.total_voters DESC, v.root_id DESC
 		LIMIT 8;
-	`, dateFrom, dateTo).Scan(&pollRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&pollRows)
 	for _, pr := range pollRows {
 		q := CleanText(pr.Name)
 		if q == "Заголовок пользовательского голосования" {
@@ -1929,9 +2126,10 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		JOIN ratings ra ON ra.id = rv.rating_id
 		JOIN roots r ON r.round_id = ra.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND ra.root_id BETWEEN ? AND ?
 		  AND rv.key IN ('roleplay_rating', 'generic_rating', 'mode_rating', 'map_rating', 'admin_rating')
 		GROUP BY rv.key;
-	`, dateFrom, dateTo).Scan(&rawRatings)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&rawRatings)
 	rMap := make(map[string]RatingStat, len(rawRatings))
 	for _, rr := range rawRatings {
 		rMap[rr.Key] = RatingStat{
@@ -1957,11 +2155,12 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		JOIN rating_values rv ON rv.rating_id = ra.id AND rv.key = 'generic_rating'
 		JOIN roots r ON r.round_id = ra.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND ra.root_id BETWEEN ? AND ?
 		  AND r.mode <> ''
 		GROUP BY r.mode
 		HAVING COUNT(*) >= 5
 		ORDER BY avg DESC, rounds DESC;
-	`, dateFrom, dateTo).Scan(&modeRatings)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&modeRatings)
 
 	if len(modeRatings) > 0 {
 		bestLimit := 4
@@ -1999,6 +2198,7 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, crew_total
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT r.round_id, r.date::text AS date, r.mode, r.map,
@@ -2011,16 +2211,18 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 		JOIN roots r ON r.round_id = ra.root_id
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND ra.root_id BETWEEN ? AND ?
 		GROUP BY r.round_id, r.date, r.mode, r.map, s.crew_total
 		HAVING COUNT(rv.id) >= 3 AND COALESCE(s.crew_total, 0) >= 20
 		ORDER BY val DESC, cats DESC, crew_total DESC, r.round_id DESC
 		LIMIT 4;
-	`, dateFrom, dateTo).Scan(&topRounds)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&topRounds)
 	if len(topRounds) == 0 {
 		r.Database.Raw(`
 			WITH dedup_scores AS (
 				SELECT DISTINCT ON (root_id) root_id, crew_total
 				FROM scores
+				WHERE root_id BETWEEN ? AND ?
 				ORDER BY root_id, id DESC
 			)
 			SELECT r.round_id, r.date::text AS date, r.mode, r.map,
@@ -2033,10 +2235,11 @@ func fillServerDemocracy(resp *ServerWrappedResponse, dateFrom, dateTo string) {
 			JOIN roots r ON r.round_id = ra.root_id
 			LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND ra.root_id BETWEEN ? AND ?
 			GROUP BY r.round_id, r.date, r.mode, r.map, s.crew_total
 			ORDER BY val DESC, cats DESC, crew_total DESC, r.round_id DESC
 			LIMIT 4;
-		`, dateFrom, dateTo).Scan(&topRounds)
+		`, bounds.MinID, bounds.MaxID, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&topRounds)
 	}
 	for _, tr := range topRounds {
 		resp.Democracy.TopRatedRounds = append(resp.Democracy.TopRatedRounds, RecordRound{
@@ -2096,7 +2299,7 @@ func mergeCanonicalNameCounts(rows []NameCount, filterMobs bool, limit int) []Na
 	return sortNameCountsDesc(out, limit)
 }
 
-func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateTo string) {
+func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateTo string, bounds roundBounds) {
 	crewPos := CrewPositions()
 	soloRoles := ScoredSoloRoles()
 	teamFactions := TeamAntagFactions()
@@ -2110,6 +2313,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND m.root_id BETWEEN ? AND ?
 			  AND m.assigned_role IN ?
 			  AND m.name <> ''
 			  AND m.name NOT LIKE 'maintenance drone%'
@@ -2119,7 +2323,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		GROUP BY name
 		ORDER BY count DESC
 		LIMIT 25;
-	`, dateFrom, dateTo, crewPos).Scan(&workRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, crewPos).Scan(&workRows)
 	resp.HallOfFame.TopWorkaholics = mergeCanonicalNameCounts(workRows, true, 5)
 
 	// Top 5 most killed characters (exclude mobs)
@@ -2131,6 +2335,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND d.root_id BETWEEN ? AND ?
 			  AND d.mind_name <> ''
 			  AND lower(d.mind_name) <> 'unknown'
 			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
@@ -2138,7 +2343,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		GROUP BY mind_name
 		ORDER BY count DESC
 		LIMIT 25;
-	`, dateFrom, dateTo).Scan(&victimRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&victimRows)
 	resp.HallOfFame.TopVictims = mergeCanonicalNameCounts(victimRows, true, 5)
 
 	// Top 5 deadliest killers (exclude self-kills and station mobs)
@@ -2150,6 +2355,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND d.root_id BETWEEN ? AND ?
 			  AND d.last_attacker_name <> ''
 			  AND lower(d.last_attacker_name) <> 'unknown'
 			  AND replace(replace(lower(d.last_attacker_name), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"')
@@ -2158,7 +2364,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		GROUP BY last_attacker_name
 		ORDER BY count DESC
 		LIMIT 25;
-	`, dateFrom, dateTo).Scan(&killerRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&killerRows)
 	resp.HallOfFame.TopKillers = mergeCanonicalNameCounts(killerRows, true, 5)
 
 	// Antag ckey leaderboards (most active & highest winrate with min 10 games, or 5 fallback)
@@ -2181,13 +2387,14 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
 			  AND rl.mind_ckey <> ''
 			  AND (f.faction_name IN ? OR rl.role_name IN ?)
 			ORDER BY f.root_id, rl.mind_ckey, rl.role_name, rl.id
 		) t
 		GROUP BY mind_ckey
 		ORDER BY count DESC;
-	`, teamFactions, soloRoles, dateFrom, dateTo, teamFactions, soloRoles).Scan(&ckeyRows)
+	`, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, teamFactions, soloRoles).Scan(&ckeyRows)
 
 	for i, row := range ckeyRows {
 		if i >= 5 {
@@ -2245,6 +2452,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, richestname, richestjob, richestkey, richestcash
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT r.round_id, r.date::text AS date, s.richestname, s.richestjob, s.richestkey, s.richestcash
@@ -2253,7 +2461,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		WHERE r.date BETWEEN ? AND ? AND s.richestcash > 0 AND s.richestkey <> ''
 		ORDER BY s.richestcash DESC
 		LIMIT 1;
-	`, richMinDate, dateTo).Scan(&richRow)
+	`, bounds.MinID, bounds.MaxID, richMinDate, dateTo).Scan(&richRow)
 	if richRow.RoundID > 0 {
 		resp.HallOfFame.RichestShift = RecordRound{
 			RoundID: richRow.RoundID,
@@ -2277,6 +2485,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, dmgestname, dmgestjob, dmgestkey, dmgestdamage
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT r.round_id, r.date::text AS date, s.dmgestname, s.dmgestjob, s.dmgestkey, s.dmgestdamage
@@ -2285,7 +2494,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		WHERE r.date BETWEEN ? AND ? AND s.dmgestdamage > 0
 		ORDER BY s.dmgestdamage DESC
 		LIMIT 1;
-	`, dateFrom, dateTo).Scan(&dmgRow)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&dmgRow)
 	if dmgRow.RoundID > 0 {
 		keyPart := ""
 		if dmgRow.Dmgestkey != "" {
@@ -2309,6 +2518,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND m.root_id BETWEEN ? AND ?
 			  AND m.assigned_role IN ?
 			  AND m.name <> ''
 			  AND m.species <> ''
@@ -2317,7 +2527,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		GROUP BY name
 		ORDER BY count DESC
 		LIMIT 8;
-	`, dateFrom, dateTo, crewPos).Scan(&rawSpecies)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, crewPos).Scan(&rawSpecies)
 	resp.HallOfFame.Species = rawSpecies
 
 	// Departments distribution
@@ -2329,11 +2539,12 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND m.root_id BETWEEN ? AND ?
 			  AND m.assigned_role IN ?
 			ORDER BY m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"'), m.id
 		) t
 		GROUP BY assigned_role;
-	`, dateFrom, dateTo, crewPos).Scan(&roleCounts)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, crewPos).Scan(&roleCounts)
 	deptMap := make(map[string]int)
 	for _, rc := range roleCounts {
 		deptMap[ClassifyDepartment(rc.Name)] += rc.Count
@@ -2349,6 +2560,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, rating
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT s.rating AS name, COUNT(*)::int AS count
@@ -2359,7 +2571,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		GROUP BY s.rating
 		ORDER BY count DESC
 		LIMIT 8;
-	`, dateFrom, dateTo).Scan(&resp.HallOfFame.CentcommVerdicts)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&resp.HallOfFame.CentcommVerdicts)
 
 	// Top Captains (scores.captain)
 	var capRows []NameCount
@@ -2367,6 +2579,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, captain
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT cap AS name, COUNT(*)::int AS count
@@ -2381,7 +2594,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		GROUP BY cap
 		ORDER BY count DESC
 		LIMIT 20;
-	`, dateFrom, dateTo).Scan(&capRows)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&capRows)
 	resp.HallOfFame.TopCaptains = mergeCanonicalNameCounts(capRows, true, 5)
 
 	// Deadliest jobs (deaths vs manifest shifts; exclude AI/pAI which never log deaths and maintenance drones counted as Cyborg)
@@ -2396,6 +2609,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND m.root_id BETWEEN ? AND ?
 			  AND m.assigned_role IN ?
 			  AND m.assigned_role NOT IN ('AI', 'pAI')
 			GROUP BY m.assigned_role
@@ -2405,6 +2619,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND d.root_id BETWEEN ? AND ?
 			  AND d.assigned_role IN ?
 			  AND d.assigned_role NOT IN ('AI', 'pAI')
 			  AND d.mob_type NOT ILIKE '%/drone/%'
@@ -2415,7 +2630,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		SELECT sh.job, sh.shifts, COALESCE(de.deaths, 0)::int AS deaths
 		FROM sh
 		LEFT JOIN de USING (job);
-	`, dateFrom, dateTo, crewPos, dateFrom, dateTo, crewPos).Scan(&jobDeathRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, crewPos, dateFrom, dateTo, bounds.MinID, bounds.MaxID, crewPos).Scan(&jobDeathRows)
 
 	buildJobStats := func(minShifts int, safestFirst bool, limit int) []JobDangerStat {
 		out := make([]JobDangerStat, 0)
@@ -2479,8 +2694,9 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		FROM medals m
 		JOIN roots r ON r.round_id = m.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND m.root_id BETWEEN ? AND ?
 		ORDER BY m.root_id DESC, m.id DESC;
-	`, dateFrom, dateTo).Scan(&medalRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&medalRows)
 	for _, md := range medalRows {
 		resp.HallOfFame.Medals = append(resp.HallOfFame.Medals, MedalShowcaseItem{
 			RoundID:    md.RoundID,
@@ -2507,8 +2723,9 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		FROM achievements a
 		JOIN roots r ON r.round_id = a.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND a.root_id BETWEEN ? AND ?
 		ORDER BY a.root_id DESC, a.id DESC;
-	`, dateFrom, dateTo).Scan(&achRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&achRows)
 	for _, ac := range achRows {
 		resp.HallOfFame.Achievements = append(resp.HallOfFame.Achievements, MedalShowcaseItem{
 			RoundID:    ac.RoundID,
@@ -2541,6 +2758,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND d.root_id BETWEEN ? AND ?
 			  AND btrim(d.last_phrase) <> ''
 			  AND d.mind_name <> ''
 			  AND lower(d.mind_name) <> 'unknown'
@@ -2548,7 +2766,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		) t
 		ORDER BY md5(round_id::text || last_phrase), round_id, last_phrase
 		LIMIT 160;
-	`, dateFrom, dateTo).Scan(&phraseRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&phraseRows)
 	if len(phraseRows) > 0 {
 		resp.HallOfFame.TotalLastPhrases = phraseRows[0].TotalPhrases
 	}
@@ -2763,6 +2981,7 @@ func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]
 		CharKey string
 		RawName string
 	}
+	neededVariants := BuildNameVariants(neededKeys)
 	r.Database.Raw(`
 		SELECT DISTINCT m.root_id,
 		       EXTRACT(YEAR FROM r.date)::int AS yr,
@@ -2770,9 +2989,9 @@ func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]
 		       m.name AS raw_name
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
-		WHERE replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') = ANY(?)
+		WHERE lower(m.name) = ANY(?)
 		  AND m.assigned_role IN ?;
-	`, pq.Array(neededKeys), crewPos).Scan(&manifestRows)
+	`, pq.Array(neededVariants), crewPos).Scan(&manifestRows)
 
 	manifestRounds := make(map[string]map[int32]struct{}, len(neededKeys))
 	roundYear := make(map[int32]int, len(manifestRows))
@@ -2885,7 +3104,7 @@ func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]
 	return charOwner
 }
 
-func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearDistributions, hall *ServerHallOfFame, progress Progress) {
+func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds roundBounds, dists *YearDistributions, hall *ServerHallOfFame, progress Progress) {
 	if dists == nil {
 		return
 	}
@@ -2918,13 +3137,14 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND m.root_id BETWEEN ? AND ?
 		  AND m.assigned_role <> ''
 		  AND m.assigned_role <> 'MODE'
 		  AND m.name <> ''
 		  AND m.name NOT LIKE 'maintenance drone%'
 		  AND m.name NOT LIKE 'syndicate drone%'
 		ORDER BY m.root_id, m.id;
-	`, dateFrom, dateTo).Scan(&manRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&manRows)
 
 	type cleanManRow struct {
 		rootID       int32
@@ -3066,6 +3286,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, captain
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT s.root_id, cap
@@ -3075,7 +3296,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		WHERE r.date BETWEEN ? AND ?
 		  AND cardinality(s.captain) > 0
 		  AND cap <> '';
-	`, dateFrom, dateTo).Scan(&capRows)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&capRows)
 	for _, cr := range capRows {
 		clean := CleanText(cr.Cap)
 		if isStationMobOrJunk(clean) {
@@ -3109,10 +3330,11 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND d.root_id BETWEEN ? AND ?
 		  AND d.mind_name <> ''
 		  AND lower(d.mind_name) <> 'unknown'
 		ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id;
-	`, dateFrom, dateTo).Scan(&deathRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&deathRows)
 
 	for _, dr := range deathRows {
 		cleanVic := CleanText(dr.MindName)
@@ -3165,9 +3387,10 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		FROM leave_stats l
 		JOIN roots r ON r.round_id = l.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND l.root_id BETWEEN ? AND ?
 		  AND l.name <> ''
 		ORDER BY l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'), l.id;
-	`, dateFrom, dateTo).Scan(&leaveRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&leaveRows)
 
 	for _, lr := range leaveRows {
 		clean := CleanText(lr.RawName)
@@ -3197,16 +3420,21 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		Cnt     int
 	}
 	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id
+			FROM roles rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+		)
 		SELECT ro.target_name AS raw_name, COUNT(*)::int AS cnt
 		FROM role_objectives ro
-		JOIN roles rl ON rl.id = ro.owner_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND ro.target_name <> ''
+		JOIN yr_roles rl ON rl.id = ro.owner_id
+		WHERE ro.target_name <> ''
 		  AND ro.type NOT ILIKE '%protect%'
 		GROUP BY ro.target_name;
-	`, dateFrom, dateTo).Scan(&targetRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&targetRows)
 	for _, tr := range targetRows {
 		clean := CleanText(tr.RawName)
 		if isStationMobOrJunk(clean) {
@@ -3233,10 +3461,11 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		FROM communication_logs c
 		JOIN roots r ON r.round_id = c.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND c.root_id BETWEEN ? AND ?
 		  AND c.author <> ''
 		  AND c.type IN ('station', 'fax-station')
 		GROUP BY c.author;
-	`, dateFrom, dateTo).Scan(&commRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&commRows)
 	for _, cr := range commRows {
 		clean := CleanText(cr.RawName)
 		if isStationMobOrJunk(clean) {
@@ -3400,6 +3629,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, richestkey, richestname, richestcash
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT COALESCE(NULLIF(regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g'), ''), lower(s.richestname)) AS name,
@@ -3410,7 +3640,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		  AND s.richestcash > 0
 		  AND (s.richestkey <> '' OR s.richestname <> '')
 		GROUP BY 1;
-	`, richMinDate, dateTo).Scan(&richPeerRows)
+	`, bounds.MinID, bounds.MaxID, richMinDate, dateTo).Scan(&richPeerRows)
 	richEntries := make([]peerFloatEntry, 0, len(richPeerRows))
 	for _, rr := range richPeerRows {
 		richEntries = append(richEntries, peerFloatEntry{name: CleanText(rr.Name), val: rr.Cash})
@@ -3425,6 +3655,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, dmgestkey, dmgestname, dmgestdamage
 			FROM scores
+			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT COALESCE(NULLIF(regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g'), ''), lower(s.dmgestname)) AS name,
@@ -3435,7 +3666,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		  AND s.dmgestdamage > 0
 		  AND (s.dmgestkey <> '' OR s.dmgestname <> '')
 		GROUP BY 1;
-	`, dateFrom, dateTo).Scan(&dmgPeerRows)
+	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&dmgPeerRows)
 	dmgEntries := make([]peerIntEntry, 0, len(dmgPeerRows))
 	for _, dr := range dmgPeerRows {
 		dmgEntries = append(dmgEntries, peerIntEntry{name: CleanText(dr.Name), val: dr.Dmg})
@@ -3454,6 +3685,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 			FROM medals m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND m.root_id BETWEEN ? AND ?
 			  AND (m.key <> '' OR m.target_name <> '')
 			GROUP BY 1
 			UNION ALL
@@ -3462,12 +3694,13 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
 			WHERE r.date BETWEEN ? AND ?
+			  AND a.root_id BETWEEN ? AND ?
 			  AND (a.key <> '' OR a.name <> '')
 			GROUP BY 1
 		) u
 		WHERE owner <> ''
 		GROUP BY owner;
-	`, dateFrom, dateTo, dateFrom, dateTo).Scan(&awardRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&awardRows)
 	awardEntries := make([]peerIntEntry, 0, len(awardRows))
 	for _, ar := range awardRows {
 		awardEntries = append(awardEntries, peerIntEntry{name: ar.Owner, val: ar.Cnt})
@@ -3501,10 +3734,11 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?
 		  AND rl.mind_ckey <> ''
 		  AND f.faction_name NOT IN ?
 		ORDER BY rl.mind_ckey, f.root_id, rl.role_name, f.faction_name, rl.id;
-	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, NonAntagFactions()).Scan(&antagRaw)
+	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, NonAntagFactions()).Scan(&antagRaw)
 
 	type rfKey struct{ roundID, factionID int32 }
 	type antagAcc struct {
@@ -3600,15 +3834,21 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		Val  int
 	}
 	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id, rl.mind_ckey
+			FROM roles rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+			  AND rl.mind_ckey <> ''
+		)
 		SELECT rl.mind_ckey AS ckey, COALESCE(SUM(ui.spent_tc), 0)::int AS val
 		FROM uplink_infos ui
-		JOIN roles rl ON rl.id = ui.role_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey <> ''
+		JOIN yr_roles rl ON rl.id = ui.role_id
 		GROUP BY rl.mind_ckey
 		HAVING COALESCE(SUM(ui.spent_tc), 0) > 0;
-	`, dateFrom, dateTo).Scan(&tcRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&tcRows)
 	tcEntries := make([]peerIntEntry, 0, len(tcRows))
 	for _, tr := range tcRows {
 		tcEntries = append(tcEntries, peerIntEntry{name: tr.Ckey, val: tr.Val})
@@ -3620,16 +3860,21 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		Val  int
 	}
 	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id, rl.mind_ckey
+			FROM roles rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+			  AND rl.mind_ckey <> ''
+		)
 		SELECT rl.mind_ckey AS ckey, COUNT(*)::int AS val
 		FROM role_objectives ro
-		JOIN roles rl ON rl.id = ro.owner_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND rl.mind_ckey <> ''
-		  AND ro.completed IN ?
+		JOIN yr_roles rl ON rl.id = ro.owner_id
+		WHERE ro.completed IN ?
 		GROUP BY rl.mind_ckey;
-	`, dateFrom, dateTo, stats.ObjectiveWIN).Scan(&objRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, stats.ObjectiveWIN).Scan(&objRows)
 	objEntries := make([]peerIntEntry, 0, len(objRows))
 	for _, or := range objRows {
 		objEntries = append(objEntries, peerIntEntry{name: or.Ckey, val: or.Val})
@@ -3641,15 +3886,21 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 		Val  int
 	}
 	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id, rl.mind_ckey
+			FROM roles rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+			  AND rl.mind_ckey <> ''
+		)
 		SELECT rl.mind_ckey AS ckey, COALESCE(SUM(ci.victims_number), 0)::int AS val
 		FROM changeling_infos ci
-		JOIN roles rl ON rl.id = ci.role_id
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey <> ''
+		JOIN yr_roles rl ON rl.id = ci.role_id
 		GROUP BY rl.mind_ckey
 		HAVING COALESCE(SUM(ci.victims_number), 0) > 0;
-	`, dateFrom, dateTo).Scan(&lingRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&lingRows)
 	lingEntries := make([]peerIntEntry, 0, len(lingRows))
 	for _, lr := range lingRows {
 		lingEntries = append(lingEntries, peerIntEntry{name: lr.Ckey, val: lr.Val})
@@ -3663,30 +3914,34 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, dists *YearD
 			FROM roles rl
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ? AND rl.mind_ckey <> ''
+			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND rl.mind_ckey <> ''
 			UNION
 			SELECT regexp_replace(lower(a.key), '[^a-z0-9]', '', 'g') AS ckey
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
-			WHERE r.date BETWEEN ? AND ? AND a.key <> ''
+			WHERE r.date BETWEEN ? AND ? AND a.root_id BETWEEN ? AND ? AND a.key <> ''
 			UNION
 			SELECT regexp_replace(lower(m.key), '[^a-z0-9]', '', 'g') AS ckey
 			FROM medals m
 			JOIN roots r ON r.round_id = m.root_id
-			WHERE r.date BETWEEN ? AND ? AND m.key <> ''
+			WHERE r.date BETWEEN ? AND ? AND m.root_id BETWEEN ? AND ? AND m.key <> ''
 			UNION
 			SELECT regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') AS ckey
 			FROM scores s
 			JOIN roots r ON r.round_id = s.root_id
-			WHERE r.date BETWEEN ? AND ? AND s.richestkey <> ''
+			WHERE r.date BETWEEN ? AND ? AND s.root_id BETWEEN ? AND ? AND s.richestkey <> ''
 			UNION
 			SELECT regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') AS ckey
 			FROM scores s
 			JOIN roots r ON r.round_id = s.root_id
-			WHERE r.date BETWEEN ? AND ? AND s.dmgestkey <> ''
+			WHERE r.date BETWEEN ? AND ? AND s.root_id BETWEEN ? AND ? AND s.dmgestkey <> ''
 		) t
 		WHERE ckey <> '';
-	`, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo).Scan(&activeCkeys)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID,
+		dateFrom, dateTo, bounds.MinID, bounds.MaxID,
+		dateFrom, dateTo, bounds.MinID, bounds.MaxID,
+		dateFrom, dateTo, bounds.MinID, bounds.MaxID,
+		dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&activeCkeys)
 	activeSet := make(map[string]struct{}, len(activeCkeys))
 	for _, ck := range activeCkeys {
 		if norm := NormalizeCkey(ck); norm != "" {

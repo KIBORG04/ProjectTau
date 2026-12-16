@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"ssstatistics/internal/domain"
 	"ssstatistics/internal/errodb"
 )
 
@@ -142,15 +143,19 @@ type ErroYearBundle struct {
 type cachedErroBundle struct {
 	bundle     *ErroYearBundle
 	retryAfter time.Time
+	sourceTag  string
+	updatedAt  time.Time
 }
 
 var (
 	erroCfgMu          sync.RWMutex
 	erroCSVDirOverride string
 
-	erroCacheMu   sync.RWMutex
-	erroCache     = make(map[int]cachedErroBundle)
-	erroFetchLock sync.Mutex
+	erroCacheMu sync.RWMutex
+	erroCache   = make(map[int]cachedErroBundle)
+
+	bgErroRefreshMu     sync.Mutex
+	bgErroRefreshActive = make(map[int]bool)
 )
 
 // SetErroCSVDir sets an explicit CSV directory override (primarily for tests and local debugging)
@@ -162,21 +167,28 @@ func SetErroCSVDir(dir string) {
 	ClearErroCache()
 }
 
-// ClearErroCache clears the cached erro_* bundles and server/player wrapped caches.
+// ClearErroCache clears the cached erro_* bundles and server/player/discover wrapped caches.
 func ClearErroCache() {
-	erroFetchLock.Lock()
 	erroCacheMu.Lock()
 	erroCache = make(map[int]cachedErroBundle)
 	erroCacheMu.Unlock()
-	erroFetchLock.Unlock()
 
 	serverCacheMu.Lock()
 	serverCache = make(map[int]cachedServerWrapped)
 	serverCacheMu.Unlock()
 
+	yearsCacheMu.Lock()
+	yearsCache = nil
+	yearsCacheUntil = time.Time{}
+	yearsCacheMu.Unlock()
+
 	playerCacheMu.Lock()
 	playerCache = make(map[string]cachedPlayerWrapped)
 	playerCacheMu.Unlock()
+
+	discoverCacheMu.Lock()
+	discoverCache = make(map[string]cachedDiscoverChars)
+	discoverCacheMu.Unlock()
 }
 
 func dirExists(path string) bool {
@@ -235,24 +247,68 @@ func loadErroYearRaw(year int) (*errodb.YearRawData, error) {
 // GetErroYearBundle keeps nonempty telemetry and lookup maps in memory until cleared.
 // Returns nil on graceful degradation (no CSV/MySQL configured or transient error).
 func GetErroYearBundle(year int) *ErroYearBundle {
+	now := time.Now()
 	erroCacheMu.RLock()
-	if entry := erroCache[year]; entry.bundle != nil || time.Now().Before(entry.retryAfter) {
+	if entry := erroCache[year]; entry.bundle != nil || now.Before(entry.retryAfter) {
 		erroCacheMu.RUnlock()
+		if entry.bundle != nil && shouldRefreshErroMySQL(entry.sourceTag, year, entry.updatedAt, now) {
+			triggerBackgroundErroRefresh(year)
+		}
 		return entry.bundle
 	}
 	erroCacheMu.RUnlock()
 
-	erroFetchLock.Lock()
-	defer erroFetchLock.Unlock()
+	if persistentSnapshotsEnabled() {
+		tag := currentErroSourceTag(year)
+		if snap := loadErroSnapshot(year); snap != nil && snap.SchemaVersion == erroSnapshotSchemaVersion && snap.SourceTag == tag {
+			var bundle ErroYearBundle
+			if err := decodeGobGzip(snap.Payload, &bundle); err == nil {
+				normalizeErroYearBundle(&bundle)
+				erroCacheMu.Lock()
+				erroCache[year] = cachedErroBundle{
+					bundle:    &bundle,
+					sourceTag: tag,
+					updatedAt: snap.UpdatedAt,
+				}
+				erroCacheMu.Unlock()
 
-	// Re-check under fetch lock to prevent concurrent SSH stampede
-	erroCacheMu.RLock()
-	if entry := erroCache[year]; entry.bundle != nil || time.Now().Before(entry.retryAfter) {
-		erroCacheMu.RUnlock()
-		return entry.bundle
+				if shouldRefreshErroMySQL(tag, year, snap.UpdatedAt, now) {
+					triggerBackgroundErroRefresh(year)
+				}
+				return &bundle
+			}
+		}
 	}
-	erroCacheMu.RUnlock()
 
+	bundle, _, _ := erroFlight.Do(year, func() (*ErroYearBundle, error) {
+		return computeAndStoreErroBundle(year)
+	})
+	return bundle
+}
+
+func triggerBackgroundErroRefresh(year int) {
+	bgErroRefreshMu.Lock()
+	if bgErroRefreshActive[year] {
+		bgErroRefreshMu.Unlock()
+		return
+	}
+	bgErroRefreshActive[year] = true
+	bgErroRefreshMu.Unlock()
+
+	go func() {
+		defer func() {
+			bgErroRefreshMu.Lock()
+			delete(bgErroRefreshActive, year)
+			bgErroRefreshMu.Unlock()
+		}()
+		_, _, _ = erroFlight.Do(year, func() (*ErroYearBundle, error) {
+			return computeAndStoreErroBundle(year)
+		})
+	}()
+}
+
+func computeAndStoreErroBundle(year int) (*ErroYearBundle, error) {
+	tag := currentErroSourceTag(year)
 	raw, err := loadErroYearRaw(year)
 	if err != nil {
 		log.Printf("[wrapped] errodb load failed for year %d (degrading gracefully): %v\n", year, err)
@@ -261,19 +317,37 @@ func GetErroYearBundle(year int) *ErroYearBundle {
 			retryAfter: time.Now().Add(5 * time.Minute),
 		}
 		erroCacheMu.Unlock()
-		return nil
+		return nil, err
 	}
 
 	if raw == nil || (raw.Community.Empty() && len(raw.Rounds) == 0 && len(raw.Feedback) == 0 && len(raw.Deaths) == 0) {
-		return nil
+		return nil, nil
 	}
 
 	bundle := buildErroYearBundle(raw)
+	now := time.Now().UTC()
 	erroCacheMu.Lock()
-	erroCache[year] = cachedErroBundle{bundle: bundle}
+	erroCache[year] = cachedErroBundle{
+		bundle:    bundle,
+		sourceTag: tag,
+		updatedAt: now,
+	}
 	erroCacheMu.Unlock()
 
-	return bundle
+	if persistentSnapshotsEnabled() {
+		if encoded, err := encodeGobGzip(bundle); err == nil {
+			saveWrappedSnapshot(domain.WrappedSnapshot{
+				Kind:          snapshotKindErro,
+				Year:          year,
+				SchemaVersion: erroSnapshotSchemaVersion,
+				SourceTag:     tag,
+				Payload:       encoded,
+				UpdatedAt:     now,
+			})
+		}
+	}
+
+	return bundle, nil
 }
 
 func topMapCounts(m map[string]int, limit int) []NameCount {

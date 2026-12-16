@@ -235,6 +235,38 @@ var wrappedIndexDefs = []wrappedIndexDef{
 		name: "idx_wrapped_scores_dmgkey_norm",
 		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_scores_dmgkey_norm ON scores (regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g'));`,
 	},
+	{
+		name: "idx_wrapped_comm_logs_author_lower",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_comm_logs_author_lower ON communication_logs (lower(author));`,
+	},
+	{
+		name: "idx_wrapped_comm_logs_root_type_author",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_comm_logs_root_type_author ON communication_logs (root_id, type) INCLUDE (author);`,
+	},
+	{
+		name: "idx_wrapped_scores_root_id_desc",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_scores_root_id_desc ON scores (root_id, id DESC);`,
+	},
+	{
+		name: "idx_wrapped_manifest_name_lower_root_desc",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_manifest_name_lower_root_desc ON manifest_entries (lower(name), root_id DESC);`,
+	},
+	{
+		name: "idx_wrapped_roles_mind_name_lower",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_roles_mind_name_lower ON roles (lower(mind_name));`,
+	},
+	{
+		name: "idx_wrapped_manifest_name_trgm",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_manifest_name_trgm ON manifest_entries USING gin (lower(name) gin_trgm_ops);`,
+	},
+	{
+		name: "idx_wrapped_roles_mind_ckey_trgm",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_roles_mind_ckey_trgm ON roles USING gin (mind_ckey gin_trgm_ops);`,
+	},
+	{
+		name: "idx_wrapped_players_ckey_trgm",
+		sql:  `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_wrapped_players_ckey_trgm ON players USING gin (ckey gin_trgm_ops);`,
+	},
 }
 
 var viewDependentTables = map[string]struct{}{
