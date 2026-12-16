@@ -1,6 +1,6 @@
 {{ template "header.html" . }}
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261216.4">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261216.6">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -269,17 +269,17 @@
             </div>
 
             <!-- Sheet 2: Economy, Supply, Kitchen & Chemistry -->
-            <div class="archive-sheet mb-3">
+            <div class="archive-sheet mb-3" id="srv-inventory">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА СН-08</span>
-                        <h4 class="sheet-title">Снабжение, камбуз и химическая лаборатория</h4>
+                        <h4 class="sheet-title">Вещественные доказательства</h4>
                     </div>
-                    <span class="sheet-meta">производственная ведомость экипажа</span>
+                    <span class="sheet-meta">сверка складских ведомостей</span>
                 </div>
                 <div class="sheet-grid sheet-grid-2" id="srv-economy-grid">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Экономика, добыча и быт</h6>
+                        <h6 class="sheet-col-title">Опись за год</h6>
                         <div id="srv-economy-ledger"></div>
                     </div>
                     <div class="sheet-col d-none" id="srv-chem-group">
@@ -684,12 +684,12 @@
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <span id="srv-phrases-counter" class="sheet-meta"></span>
-                                <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать случайную фразу">
-                                    <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Другая фраза
+                                <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать другие фразы">
+                                    <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Другие фразы
                                 </button>
                             </div>
                         </div>
-                        <div id="srv-last-phrases" aria-live="polite"></div>
+                        <div id="srv-last-phrases" class="pinned-words-grid" aria-live="polite"></div>
                     </div>
                 </div>
             </div>
@@ -699,7 +699,7 @@
         <section class="dossier-case d-none" id="srv-brig-dossier" data-toc-title="Архив Брига">
             <h3 class="section-heading">
                 <span class="section-code" data-case-code>ПРИЛ. А</span>
-                Архив СБ: Космолаг и ограничения по ролям
+                Архив СБ: Космо-ГУЛАГ и ограничения по ролям
             </h3>
             <div id="srv-community-records" class="row g-3"></div>
         </section>
@@ -827,6 +827,7 @@
                         <div id="plr-benchmarks-list"></div>
                     </div>
                 </div>
+                <div id="plr-special-mentions" class="d-none"></div>
             </div>
         </section>
 
@@ -946,7 +947,7 @@
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                             <h6 class="mb-0 border-0 pb-0">Карта смертей (<span id="plr-deathmap-title">Box Station</span> Z=2)</h6>
                         </div>
-                        <div class="btn-group btn-group-sm mb-2 d-none" role="group" id="plr-hm-map-pills"></div>
+                        <div class="mb-2 d-none" role="group" aria-label="Карта станции" id="plr-hm-map-pills"></div>
                         <div class="heatmap-canvas-wrap heatmap-canvas-personal" id="plr-hm-wrap">
                             <canvas id="plr-deathmap-canvas" width="1024" height="1024"></canvas>
                             <div class="hm-cam-controls hm-cam-controls-sm">
@@ -977,11 +978,12 @@
                         <span class="sheet-form-code">МОРГ // ДИКТОФОН</span>
                         <h4 class="sheet-title">Твои последние слова</h4>
                     </div>
+                    <span class="sheet-meta" id="plr-phrases-counter"></span>
                     <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-plr-phrases" title="Показать другие фразы">
                         <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Другие фразы
                     </button>
                 </div>
-                <div id="plr-last-phrases" class="pinned-words-grid"></div>
+                <div id="plr-last-phrases" aria-live="polite" class="pinned-words-grid"></div>
             </div>
         </section>
 
@@ -1094,4 +1096,4 @@
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261215.10" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261216.5" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261216.6" defer></script>

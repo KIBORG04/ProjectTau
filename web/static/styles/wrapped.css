@@ -29,9 +29,9 @@
     /* 5-step archival micro-typography scale */
     --fs-hero: clamp(1.6rem, 2.35vw, 2.05rem);
     --fs-title: 1.05rem;
-    --fs-body: 0.87rem;
-    --fs-sm: 0.80rem;
-    --fs-meta: 0.72rem;
+    --fs-body: 0.94rem;
+    --fs-sm: 0.875rem;
+    --fs-meta: 0.79rem;
 }
 
 /* ==================== DESK SHELL ==================== */
@@ -1109,7 +1109,7 @@
 
 .shift-records {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
     gap: 0.85rem;
 }
 
@@ -1645,27 +1645,20 @@
 /* Security Department Incident Register */
 .brig-record,
 .brig-jobs {
-    position: relative;
     height: 100%;
-    padding: clamp(0.85rem, 2vw, 1.35rem);
-    box-shadow: var(--paper-shadow);
-    border-radius: 2px;
-    border: 1px solid #b14a40;
-    border-top: 0.36rem solid #cf402d;
+    border-top-color: var(--stamp);
 }
 
-.brig-record {
-    color: #ffede0;
-    background: var(--paper-grain), linear-gradient(122deg, #98201e, #6b171f 48%, #3c0e1a);
-    overflow: hidden;
+.brig-heading {
+    padding-bottom: .65rem;
+    margin-bottom: .75rem;
+    border-bottom: 2px solid var(--ink);
+    color: var(--stamp);
 }
 
-.brig-record::before {
-    content: "";
-    position: absolute;
-    inset: 0 0 auto;
-    height: 0.42rem;
-    background: repeating-linear-gradient(-58deg, #ff9972 0 8px, #6c1320 8px 16px);
+.brig-record .brig-heading span {
+    transform: rotate(-4deg);
+    border: 3px double;
 }
 
 .brig-heading,
@@ -1697,8 +1690,8 @@
 }
 
 .brig-kpi {
-    background: #25050e78;
-    border: 1px solid rgba(255, 214, 174, 0.25);
+    background: rgba(145, 44, 34, .065);
+    border: 1px solid #b5937d;
     border-radius: 2px;
     padding: 0.45rem 0.55rem;
     text-align: center;
@@ -1706,25 +1699,25 @@
 
 .brig-kpi strong {
     display: block;
-    color: #ffda8b;
+    color: var(--stamp);
     font: 700 1.4rem/1.1 var(--archive-heading);
 }
 
 .brig-kpi span {
     display: block;
     font-size: var(--fs-meta);
-    color: #ffd9c7;
+    color: var(--ink);
     margin-top: 0.15rem;
 }
 
 .brig-kpi-sub {
-    font: 500 0.7rem var(--archive-mono);
-    color: #f4b7a3;
+    font: 500 var(--fs-meta) var(--archive-mono);
+    color: var(--muted-ink);
     margin-top: 0.08rem;
 }
 
 .brig-types > div {
-    border-bottom: 1px dashed #ffd6ae57;
+    border-bottom: 1px dashed var(--line);
     padding: 0.34rem 0.15rem;
     font-size: var(--fs-body);
 }
@@ -1742,13 +1735,15 @@
 }
 
 .brig-tenure {
-    color: #ffd1c4;
+    color: var(--ink);
+    border-left: 3px solid var(--stamp);
+    padding: .5rem .75rem;
+    background: #ffffff50;
+    line-height: 1.6;
     font-size: var(--fs-sm);
 }
 
 .brig-jobs {
-    background: var(--paper-grain), #f8ede0;
-    color: #852824;
     display: flex;
     flex-direction: column;
 }
@@ -3270,9 +3265,9 @@
 #srv-last-phrases {
     flex: 1;
     display: grid;
-    place-items: center;
-    min-height: 16rem;
-    padding: 1.5rem 0.7rem;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    padding: .65rem .4rem;
     background: repeating-linear-gradient(transparent 0 26px, #37586a1f 26px 27px);
 }
 
@@ -3533,4 +3528,146 @@
         padding: 0.55rem 0.7rem;
     }
     .dossier-scroll-top span { display: none; }
+}
+
+
+/* Field inventory and attached incident note */
+#srv-economy-grid {
+    align-items: start;
+}
+.archive-sheet.inventory-compact {
+    max-width: 57rem;
+    margin-inline: auto;
+}
+#srv-economy-ledger {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 1rem;
+    align-items: start;
+}
+.stock-book .dotted-row {
+    padding-block: .35rem;
+    border-bottom: 1px solid #24466221;
+}
+.stock-book i {
+    width: 1.65rem;
+    color: var(--steel);
+}
+.evidence-note {
+    position: relative;
+    padding: .8rem 1rem;
+    background: var(--paper-grain), #fff3ce;
+    border: 1px solid #bc9d63;
+    box-shadow: 2px 3px 0 #63491826;
+    transform: rotate(-.55deg);
+}
+.evidence-note > b {
+    display: block;
+    color: var(--stamp);
+    font: 700 1.08rem var(--archive-heading);
+    text-transform: uppercase;
+    border-bottom: 1px dashed currentColor;
+    padding-bottom: .3rem;
+}
+.evidence-note small {
+    color: #63492c;
+    font-size: var(--fs-meta);
+}
+.evidence-note .dotted-row { margin-top: .4rem; }
+#plr-hm-map-pills {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .35rem;
+    position: relative;
+    z-index: 1;
+}
+#plr-hm-map-pills .btn {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: .45rem .2rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+#plr-hm-map-pills .btn.active {
+    background: #ffc85a;
+    color: #161e22;
+    border-color: #ffe7ae;
+}
+#plr-hm-topspots { color: #d3e7f0; }
+.rank-card.rank-leader {
+    background: var(--paper-grain), linear-gradient(120deg, #fff5d5, #f0dbad);
+    border: 1px solid #9a712e;
+    border-left-width: 5px;
+    box-shadow: 1px 2px 0 #5d40132b;
+}
+.rank-card-val i {
+    color: var(--steel);
+    margin-right: .5rem;
+    font-size: .8em;
+}
+.rank-leader .rank-card-val i { color: var(--wrapped-gold-ink); }
+.rank-card-head { flex-wrap: wrap; }
+.rank-card-foot, .rank-card-title { overflow-wrap: anywhere; }
+.case-marks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: .55rem;
+}
+.case-mark {
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+    padding: .6rem;
+    background: var(--paper-grain), #e6ecdf;
+    border: 1px solid #95a596;
+    color: var(--ink);
+}
+.file-insignia {
+    display: inline-flex;
+    gap: .65rem;
+    margin-right: auto;
+}
+.file-insignia a { color: #ffe2a0; }
+.file-insignia a:hover { color: white; }
+.file-insignia svg {
+    width: 1.6rem;
+    height: 1.6rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+#plr-special-mentions { scroll-margin-top: 5rem; }
+@media (max-width: 767px) {
+    .file-insignia { display: none; }
+}
+.case-mark svg {
+    width: 2.9rem;
+    flex: none;
+    fill: none;
+    stroke: var(--wrapped-medbay-ink);
+    stroke-width: 2.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transform: rotate(-6deg);
+}
+.case-mark strong {
+    display: block;
+    font: 700 1.04rem/1.25 var(--archive-heading);
+}
+.case-mark span { font-size: var(--fs-sm); }
+.case-mark b { font-family: var(--archive-mono); }
+
+.case-mark:nth-child(3n+2) { background: var(--paper-grain), #f6e7d2; border-color: #b79a75; }
+.case-mark:nth-child(3n+2) svg { stroke: var(--stamp); }
+.case-mark:nth-child(3n+3) { background: var(--paper-grain), #e3ebf1; border-color: #9cabb6; }
+.case-mark:nth-child(3n+3) svg { stroke: var(--steel); }
+@media (max-width: 520px) {
+    .case-mark { padding: .4rem .55rem; }
+    .case-mark svg { width: 2.2rem; }
+    .brig-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .brig-kpi:first-child { grid-column: 1 / -1; }
+    .brig-job { grid-template-columns: 1.6rem minmax(0, 1fr) auto; gap: .35rem; }
 }

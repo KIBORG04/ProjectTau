@@ -2,6 +2,24 @@
 <html lang="ru">
 
 <head>
+    <meta charset="utf-8">
+    <meta property="og:title" content="{{ if .ogTitle }}{{ .ogTitle }}{{ else }}����� ���� � ���������� Tau Ceti Station{{ end }}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:description" content="{{ if .ogDescription }}{{ .ogDescription }}{{ else }}Самая актуальная статистика TauCetiStation.{{ end }}" />
+    <meta property="og:url" content="https://{{ or .baseUrl "stats.dushess.net" }}{{ if .ogUrlPath }}{{ .ogUrlPath }}{{ end }}" />
+    <meta property="og:image" content="https://stats.dushess.net/web/static/images/noir-wrapped.png" />
+
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="����� ���� � ������ ����� ������ Tau Ceti Station">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <link rel="apple-touch-icon" sizes="180x180" href="/web/static/images/touch-noir-180.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="/web/static/images/favicon-noir-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/web/static/images/favicon-noir-16.png">
+    <link rel="manifest" href="/web/static/images/site.webmanifest?v=noir">
+
+
     <title>{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SSStatistics — статистика Tau Ceti Station{{ end }}</title>
     <meta name="theme-color" content="#091422">
     {{ if .noindex }}<meta name="robots" content="noindex, nofollow">{{ end }}
@@ -22,7 +40,6 @@
     <!-- /Yandex.Metrika counter -->
 
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta charset="UTF-8">
 
 
     <!-- Datatables -->
@@ -44,17 +61,6 @@
     <!-- Scripts -->
     <script src="/web/static/scripts/chart.js"></script>
     <script src="/web/static/scripts/archive.js"></script>
-
-    <meta property="og:title" content="{{ if .ogTitle }}{{ .ogTitle }}{{ else }}SSStatistics{{ end }}" />
-    <meta property="og:type" content="website" />
-    <meta property="og:description" content="{{ if .ogDescription }}{{ .ogDescription }}{{ else }}Самая актуальная статистика TauCetiStation.{{ end }}" />
-    <meta property="og:url" content="https://{{ .baseUrl }}{{ if .ogUrlPath }}{{ .ogUrlPath }}{{ end }}" />
-    <meta property="og:image" content="https://{{ .baseUrl }}/web/static/images/logo-desc.png" />
-
-    <link rel="apple-touch-icon" sizes="180x180" href="/web/static/images/apple-touch-icon.png">
-    <link rel="icon" type="image/png" sizes="32x32" href="/web/static/images/favicon-32x32.png">
-    <link rel="icon" type="image/png" sizes="16x16" href="/web/static/images/favicon-16x16.png">
-    <link rel="manifest" href="/web/static/images/site.webmanifest">
 
 </head>
 

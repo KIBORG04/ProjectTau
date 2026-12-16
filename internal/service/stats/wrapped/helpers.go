@@ -193,6 +193,10 @@ func FormatDurationHoursMins(totalMins int) string {
 	}
 }
 
+func supportedStationMaps() []string {
+	return []string{"Box Station", "Gamma Station", "Falcon Station", "Prometheus Station"}
+}
+
 // StationMapImage maps normalized map names to heatmap layer key, title, and static nanomap path.
 func StationMapImage(normMap string) (key, title, imgURL string) {
 	switch normMap {
