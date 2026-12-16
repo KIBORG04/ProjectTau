@@ -733,6 +733,37 @@
                 $(".autocomplete-list").addClass("d-none");
             }
         });
+
+        initScrollTopButton();
+    }
+
+    function initScrollTopButton() {
+        const btn = document.getElementById("btn-scroll-top");
+        if (!btn) return;
+
+        let rafId = 0;
+        function updateVisibility() {
+            rafId = 0;
+            const y = window.scrollY || document.documentElement.scrollTop || 0;
+            const visible = y > 420;
+            btn.classList.toggle("is-visible", visible);
+            btn.setAttribute("aria-hidden", String(!visible));
+            btn.tabIndex = visible ? 0 : -1;
+        }
+
+        function scheduleUpdate() {
+            if (rafId) return;
+            rafId = window.requestAnimationFrame(updateVisibility);
+        }
+
+        window.addEventListener("scroll", scheduleUpdate, { passive: true });
+        window.addEventListener("resize", scheduleUpdate, { passive: true });
+        btn.addEventListener("click", () => {
+            const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+        });
+
+        updateVisibility();
     }
 
     function syncHeatmapLayerButtons(mode) {

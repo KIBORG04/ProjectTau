@@ -3381,6 +3381,71 @@
     opacity: 0.85;
 }
 
+/* ==================== SCROLL TO TOP BUTTON ==================== */
+.dossier-scroll-top {
+    position: fixed;
+    right: max(1rem, env(safe-area-inset-right));
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    z-index: 1040;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.5rem 0.85rem;
+    background: var(--paper-grain), var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--steel);
+    border-bottom: 2px solid #536672;
+    border-radius: 2px 7px 2px 2px;
+    box-shadow: 2px 3px 0 rgba(5, 12, 22, 0.55), 0 6px 16px rgba(5, 12, 22, 0.35);
+    font-family: var(--archive-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(10px);
+    transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s ease, background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.dossier-scroll-top.is-visible {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0);
+}
+
+.dossier-scroll-top:hover,
+.dossier-scroll-top:focus-visible {
+    background: var(--paper-grain), var(--paper-light);
+    color: var(--link);
+    border-color: var(--link);
+    transform: translateY(-2px);
+}
+
+.dossier-scroll-top:active {
+    transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dossier-scroll-top,
+    .dossier-scroll-top:hover,
+    .dossier-scroll-top:focus-visible,
+    .dossier-scroll-top:active {
+        transition: none;
+        transform: none;
+    }
+}
+
+@media print {
+    .dossier-scroll-top {
+        display: none;
+    }
+}
+
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 991.98px) {
     .dossier-masthead {
@@ -3422,4 +3487,10 @@
     .syndie-notice-bar,
     .thunderdome-bar { margin: 0 -0.75rem 0.85rem -0.75rem; }
     .section-meta-note { margin-left: 0; }
+    .dossier-scroll-top {
+        right: max(0.75rem, env(safe-area-inset-right));
+        bottom: max(0.75rem, env(safe-area-inset-bottom));
+        padding: 0.55rem 0.7rem;
+    }
+    .dossier-scroll-top span { display: none; }
 }

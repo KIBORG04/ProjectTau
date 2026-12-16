@@ -1,6 +1,6 @@
 {{ template "header.html" . }}
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261215.9">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261216.1">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -1084,9 +1084,14 @@
         </div>
         <span>NSS EXODUS · ARCHIVAL RECORD</span>
     </div>
+
+    <button type="button" id="btn-scroll-top" class="dossier-scroll-top" aria-label="Вернуться наверх" title="Наверх" aria-hidden="true" tabindex="-1">
+        <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
+        <span>Наверх</span>
+    </button>
 </div>
 
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261215.10" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261215.10" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261216.1" defer></script>
