@@ -191,15 +191,15 @@
     ];
     const LOADING_PHRASES_SERVER = [
         ...LOADING_PHRASES_SHARED,
-        "Сверяем архив ERRO. Сколько народу пришло на станцию?",
+        "Сверяем архив. Сколько народу пришло на станцию?",
         "Пересчитываем голоса. Даже за клоуна.",
     ];
     const LOADING_PHRASES_PLAYER = [
         "Ищем личное дело. Оно под папкой «Не открывать».",
         "Сверяем смены экипажа. Табель слегка обгорел.",
         "Считаем смерти и покушения. Морг на второй линии.",
-        "Проверяем награды и рольки. Медали звенят подозрительно.",
-        "Читаем сводки ERRO. После шаттла тоже есть жизнь.",
+        "Проверяем награды и рольки. Медали подозрительно звенят.",
+        "Читаем сводки чёрного ящика. После шаттла тоже есть жизнь.",
         "Сверяем ваши места в топах. Печать уже наготове.",
         ...LOADING_PHRASES_SHARED,
     ];
@@ -1708,7 +1708,7 @@
                         <span class="sheet-form-code">ФОРМА ЕР-03</span>
                         <h4 class="sheet-title">Когорты экипажа, поколения и приток новичков</h4>
                     </div>
-                    <span class="sheet-meta">архив регистраций и входов ERRO</span>
+                    <span class="sheet-meta">архив регистраций и входов</span>
                 </div>
                 <div class="sheet-grid ${gridCls}">${activity.join("")}</div>
             `);
@@ -3891,24 +3891,31 @@
         habitRows.push(dottedRow("Анонсы / факсы", `${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}`));
 
         const leaveItems = [
-            { label: "До конца смены", count: lp.stayed_until_end || 0, cls: "seg-green" },
-            { label: "Криокапсула", count: lp.cryopod || 0, cls: "seg-link" },
-            { label: "Гост в крио", count: lp.ghosted_in_cryo || 0, cls: "seg-steel" },
-            { label: "Вышел в госта", count: lp.ghosted || 0, cls: "seg-amber" },
-            { label: "Дисконнект", count: lp.disconnected || 0, cls: "seg-stamp" },
-        ];
+            { label: "До конца смены", count: lp.stayed_until_end || 0, tone: "leave-tone-end", order: 0 },
+            { label: "Криокапсула", count: lp.cryopod || 0, tone: "leave-tone-cryo", order: 1 },
+            { label: "Гост в крио", count: lp.ghosted_in_cryo || 0, tone: "leave-tone-ghost-cryo", order: 2 },
+            { label: "Вышел в госта", count: lp.ghosted || 0, tone: "leave-tone-ghost", order: 3 },
+            { label: "Дисконнект", count: lp.disconnected || 0, tone: "leave-tone-dc", order: 4 },
+        ].sort((a, b) => (b.count - a.count) || (a.order - b.order));
         const leaveTotal = leaveItems.reduce((acc, it) => acc + it.count, 0);
+        const formatLeavePct = (count) => {
+            if (count <= 0 || leaveTotal <= 0) return "0%";
+            const pct = (count * 100) / leaveTotal;
+            return pct < 1 ? "<1%" : `${Math.round(pct)}%`;
+        };
         const leaveBarHtml = leaveTotal > 0
-            ? `<div class="stacked-pencil-bar" role="img" aria-label="Структура завершения смен">${
+            ? `<div class="leave-blocks-bar" role="img" aria-label="Структура завершения смен">${
                 leaveItems.filter(it => it.count > 0).map(it => {
-                    const pct = (it.count * 100) / leaveTotal;
-                    return `<div class="stacked-pencil-seg ${it.cls}" style="width:${pct.toFixed(2)}%" title="${esc(it.label)}: ${fmtNum(it.count)}"></div>`;
+                    const pctLabel = formatLeavePct(it.count);
+                    return `<div class="leave-block-seg ${it.tone}" style="flex:${it.count} 1 0%" title="${esc(it.label)}: ${fmtNum(it.count)} (${esc(pctLabel)})"></div>`;
                 }).join("")
             }</div>`
             : "";
-        const leaveRowsHtml = leaveItems.map(it =>
-            dottedRow(`<span class="stacked-swatch ${it.cls}"></span>${esc(it.label)}`, fmtNum(it.count))
-        ).join("") + dottedRow(
+        const leaveRowsHtml = leaveItems.map(it => {
+            const pctPart = leaveTotal > 0 ? ` <span class="sheet-meta">(${esc(formatLeavePct(it.count))})</span>` : "";
+            return dottedRow(`<span class="stacked-swatch ${it.tone}"></span>${esc(it.label)}`, `${fmtNum(it.count)}${pctPart}`);
+        }).join("");
+        const earlyRowHtml = dottedRow(
             `Ранних выходов <span class="sheet-meta">(раньше 30 мин.)</span>`,
             fmtNum(lp.early_leaver_count || 0),
             (lp.early_leaver_count || 0) > 0 ? "is-stamp" : ""
@@ -3928,6 +3935,7 @@
             <div class="sheet-sublabel">Как заканчивались смены</div>
             ${leaveBarHtml}
             <div class="dotted-ledger">${leaveRowsHtml}</div>
+            <div class="dotted-ledger leave-early-ledger">${earlyRowHtml}</div>
             ${extRecords.length ? `<hr class="sheet-divider"><div class="dotted-ledger">${extRecords.join("")}</div>` : ""}
         `);
 
@@ -4346,8 +4354,8 @@
         ["Постоянный клиент Морга", ["Абонемент в морг", "Свою каталку узнаёте по скрипу.", "%s за год"]],
         ["Мастер криосна", ["Ипотека на криопод", "В крио уже лежат ваши тапочки.", "В крио %s"]],
         ["Контракты на твою голову", ["Любимчик Синдиката", "Агентам уже лень заново печатать ваше фото.", "Цель Синдиката %s"]],
-        ["Губка для урона (рекорд)", ["Краш-тест медбея", "Сканер попросил второе мнение.", "%s за смену"]],
-        ["Жертв за Генокрада", ["Шведский стол", "Весь экипаж как одна большая ДНК.", "Генокрад · %s"]],
+        ["Губка для урона (рекорд)", ["Краш-тест медбея", "Даже медсканер завис от ваших показателей.", "%s за смену"]],
+        ["Жертв за Генокрада", ["Шведский стол", "Весь манифест для вас — меню доставки.", "Генокрад · %s"]],
         ["Корреспондент Центкома", ["Бумажный террор", "Факс на ЦК первым запросил эвакуацию.", "%s в Центком"]],
         ["Голос интеркома и факсов", ["Радио «Опять я»", "На станции закончились кнопки отключения звука.", "Связь с экипажем · %s"]],
         ["Закупы в Аплинке (TC)", ["Корзина Синдиката", "Вы тоже читаете отзывы перед покупкой емага?", "%s в аплинке"]],
@@ -4358,13 +4366,13 @@
         ["Активность на рольках", ["Двойная бухгалтерия", "Зарплата от НТ, премия от Синдиката.", "%s за антага"]],
         ["Универсал профессий", ["Весь штат в одном лице", "ГП уже выдаёт вам чистые карты и маркер.", "Освоено · %s"]],
         ["Работяга года (смены)", ["Прописка на станции", "За койку в дорме уже приходит квартплата.", "%s за год"]],
-        ["Посещаемость (дни)", ["Прогульщик Земли", "Последний раз видели дома до стыковки.", "%s на станции"]],
-        ["Индекс выживаемости", ["Вне очереди на шаттл", "Клонировка скучает по вам.", "Выживаемость · %s"]],
+        ["Посещаемость (дни)", ["Без выходных", "Вы на станции чаще, чем шаттл снабжения.", "%s на станции"]],
+        ["Индекс выживаемости", ["Вне очереди на шаттл", "В клонерке вас даже в лицо не помнят.", "Выживаемость · %s"]],
         ["Награды и ачивки года", ["Ёлка Центкома", "Китель уже тяжелее скафандра.", "%s за год"]],
         ["Винрейт антагониста", ["Гроза отчётности СБ", "СБ просит перенести вас на другую смену.", "Победы антага · %s"]],
         ["Глобальный рейтинг MMR", ["Ревизор матчмейкинга", "После вашего входа баланс ушёл в крио.", "Рейтинг · %s"]],
-        ["Прирост MMR за год", ["Карьерный шаттл", "Лестницу убрали. Вы и так летите вверх.", "%s за год"]],
-        ["Выполнено целей Синдиката", ["Ударник Синдиката", "План выполнен. Премия в тайниках.", "Синдикат · %s"]],
+        ["Прирост MMR за год", ["Карьерный шаттл", "Рейтинг летит вверх быстрее шаттла в красном коде.", "%s за год"]],
+        ["Выполнено целей Синдиката", ["Ударник Синдиката", "Сплошной гринтекст. Премия начислена в ТК.", "Синдикат · %s"]],
     ]);
 
     function posterNominations(rankings) {
@@ -4373,13 +4381,13 @@
             if (!rank.rank || !rank.total_peers || !rank.value_label) continue;
             let award = posterAwards.get(rank.title);
             if (!award && rank.title.startsWith("Роль: ")) {
-                award = ["Двойная жизнь", "Гардероб запасной личности оплачен компанией.", rank.title.slice(6) + " · %s"];
+                award = ["Двойная жизнь", "СБ спохватилась только на подлёте к Центкому.", rank.title.slice(6) + " · %s"];
             }
             if (!award && rank.category === "job") {
                 award = ["Бессменный сотрудник", "В графике отпусков напротив вас стоит «после эвакуации».", rank.title.replace(/^Должность: /, "") + " · %s"];
             }
             if (!award && rank.category === "dept") {
-                award = ["Часть интерьера", "При переезде отдела вас внесли в опись.", rank.title.replace(/^Отдел: /, "") + " · %s"];
+                award = ["Часть интерьера", "В родном отделе вас уже вписали в инвентарную опись.", rank.title.replace(/^Отдел: /, "") + " · %s"];
             }
             if (!award || entries.some(e => e.title === award[0])) continue;
             const [title, line, metric] = award;
@@ -4442,7 +4450,7 @@
         }
 
         text(playerIdentity(d), 67, 193, 564, heading(97));
-        text(awards[0]?.line || "Личное дело съел Иан.", 70, 249, 563, "600 36px Caveat, cursive", "#184263");
+        text(awards[0]?.line || "Личное дело сжевал корги Ян.", 70, 249, 563, "600 36px Caveat, cursive", "#184263");
         rect(70, 268, 568, 3, ink);
         if (!awards.length) {
             text("ВНЕ РЕЙТИНГА", 70, 410, 550, heading(54), red);

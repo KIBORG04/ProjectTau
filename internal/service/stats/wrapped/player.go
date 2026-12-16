@@ -2630,7 +2630,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		return PlayerArchetype{
 			Title:       "Призрак Станции",
 			Subtitle:    "Данных за этот год не обнаружено",
-			Description: "Либо смены прошли в тени, либо попробуйте открыть досье отдельно по имени вашего персонажа.",
+			Description: "За этот год вы не засветились в сводках — возможно, летали гостом, или стоит поискать досье по имени конкретного персонажа.",
 			Theme:       "nt",
 			Icon:        "fa-ghost",
 		}
@@ -2650,7 +2650,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Главный Трудоголик Сектора (#1)",
 				Subtitle:    fmt.Sprintf("Абсолютный лидер года: %s среди %d %s", rnk.ValueLabel, rnk.TotalPeers, peerNoun),
-				Description: "Ни один шаттл эвакуации не взлетал без вашего табеля. Станция буквально держится на ваших плечах.",
+				Description: "Манифест «Исхода» без вашего имени уже выглядит неполным. Пока остальные уходили в крио, вы тащили смену за сменой.",
 				Theme:       "gold",
 				Icon:        "fa-trophy",
 			}
@@ -2659,7 +2659,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Легенда Синдиката (#1 в году)",
 				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Ваше досье в Центкоме помечено тремя красными печатями. Главный кошмар Службы Безопасности за весь год.",
+				Description: "Ваша папка на ЦК распухла от ориентировок, а СБ начинает искать вас в техах ещё на зелёном коде.",
 				Theme:       "syndicate",
 				Icon:        "fa-crown",
 			}
@@ -2668,16 +2668,16 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Непобедимый Агент Синдиката (#1 по винрейту)",
 				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Безупречное исполнение контрактов на протяжении всего года. Ни одного лишнего следа и максимальная эффективность.",
+				Description: "Сплошной гринтекст весь год: цели закрыты, улики в космосе, а на шаттле ЦК вы сидите с самым невинным видом.",
 				Theme:       "syndicate",
 				Icon:        "fa-trophy",
 			}
 		}
 		if rnk.Title == "Гладиатор Арены (EORG)" && rnk.RawValue >= 15 {
 			return PlayerArchetype{
-				Title:       "Чемпион Арены Смертельных Игр (#1)",
+				Title:       "Чемпион Арены EORG (#1)",
 				Subtitle:    fmt.Sprintf("Абсолютный лидер послераундовой арены: %s среди %d бойцов", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Когда смена заканчивается и гаснет свет — начинается ваше шоу. Никто не покидает Громовой Купол живым.",
+				Description: "Шаттл пристыковался к ЦК, раунд окончен — и тут начинается ваша настоящая смена на послераундовой арене.",
 				Theme:       "syndicate",
 				Icon:        "fa-burst",
 			}
@@ -2708,7 +2708,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		return PlayerArchetype{
 			Title:       "Элитный Оперативник Синдиката",
 			Subtitle:    fmt.Sprintf("%.1f%% винрейт за %d раундов на рольке", resp.Antag.Winrate, resp.Antag.AntagRounds),
-			Description: "Центком до сих пор ищет ваши отпечатки в отсеке аплинков. Настоящий кошмар Службы Безопасности.",
+			Description: "Емаг в кармане, ТК потрачены с умом, а криминалист до сих пор гадает, чей КПК лежал в мусорке у брига.",
 			Theme:       "syndicate",
 			Icon:        "fa-user-secret",
 		}
@@ -2716,8 +2716,8 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 	if resp.Targeted.TimesTargeted >= 10 && resp.Targeted.SurvivalPct >= 65 {
 		return PlayerArchetype{
 			Title:       "Неуязвимая Мишень",
-			Subtitle:    fmt.Sprintf("Пережил %.0f%% из %d покушений", resp.Targeted.SurvivalPct, resp.Targeted.TimesTargeted),
-			Description: "Агенты Синдиката получали контракт на вашу голову снова и снова — и уходили в крио с провалом.",
+			Subtitle:    fmt.Sprintf("Пережито %.0f%% из %d покушений", resp.Targeted.SurvivalPct, resp.Targeted.TimesTargeted),
+			Description: "Агенты Синдиката раз за разом брали заказ на вашу голову — и уезжали в бриг с редтекстом, пока вы спокойно пили в баре.",
 			Theme:       "gold",
 			Icon:        "fa-shield-halved",
 		}
@@ -2726,7 +2726,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		return PlayerArchetype{
 			Title:       "Ангел Смерти Станции",
 			Subtitle:    fmt.Sprintf("%d фрагов против %d собственных смертей", resp.Deaths.KillsTotal, resp.Deaths.TotalDeaths),
-			Description: "Когда вы появляетесь в раунде, коронеры заранее открывают вторую смену в морге.",
+			Description: "Когда вы в раунде, парамедики не успевают складывать каталки, а свободные лотки в морге заканчиваются к середине смены.",
 			Theme:       "syndicate",
 			Icon:        "fa-skull",
 		}
@@ -2735,16 +2735,16 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		return PlayerArchetype{
 			Title:       "Бюрократ Центкома",
 			Subtitle:    fmt.Sprintf("%d анонсов и факсов за год", resp.Crew.AnnouncesCount+resp.Crew.FaxesCount),
-			Description: "Ни один приказ не пройдёт без вашей печати. Каждая смена звучит вашим голосом в интеркоме.",
+			Description: "Звук станционного оповещения прочно ассоциируется с вами, а факс на ЦК печатает ваши докладные без перерыва на обед.",
 			Theme:       "gold",
 			Icon:        "fa-stamp",
 		}
 	}
 	if resp.Crew.TotalShifts >= 5 && float64(resp.Deaths.TotalDeaths)/float64(resp.Crew.TotalShifts) >= 1.1 {
 		return PlayerArchetype{
-			Title:       "Постоянный Клиент Клонирования",
+			Title:       "Постоянный Клиент Клонерки",
 			Subtitle:    fmt.Sprintf("%d смертей за %d смен", resp.Deaths.TotalDeaths, resp.Crew.TotalShifts),
-			Description: "Медбей знает вашу группу крови наизусть. Каждая смена — билет в одну сторону (и обратно).",
+			Description: "В медбее ваш профиль ДНК даже не стирают из сканера, а запас биомассы в клонерке держат специально под вас.",
 			Theme:       "medbay",
 			Icon:        "fa-heart-pulse",
 		}
@@ -2753,7 +2753,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		return PlayerArchetype{
 			Title:       "Хранитель Криопода",
 			Subtitle:    fmt.Sprintf("%d смен завершено в криосне", resp.Crew.LeaveProfile.Cryopod+resp.Crew.LeaveProfile.GhostedInCryo),
-			Description: "Заступил на вахту, осмотрел станцию, понял всё без слов — и спокойно уснул до конца смены.",
+			Description: "Заступили на смену, оценили обстановку в общем канале, всё поняли без слов — и спокойно легли в криопод до лучших времён.",
 			Theme:       "nt",
 			Icon:        "fa-snowflake",
 		}
@@ -2765,7 +2765,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Щит Брига",
 				Subtitle:    fmt.Sprintf("%d выходов в Службе Безопасности", resp.Crew.Departments[0].Count),
-				Description: "Щит, станбатон и вечная бдительность в красном коде.",
+				Description: "Тазер, станбатон, стяжки на поясе и вечная охота за нарушителями по техам в красном коде.",
 				Theme:       "nt",
 				Icon:        "fa-handcuffs",
 			}
@@ -2773,7 +2773,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Спаситель Экипажа",
 				Subtitle:    fmt.Sprintf("%d смен в Медбее", resp.Crew.Departments[0].Count),
-				Description: "Пока станция горела, вы держали всех на ногах (или хотя бы в крио).",
+				Description: "Пока станция горела, вы вытаскивали экипаж из крита бикаридином, дефибриллятором и криоксадоном.",
 				Theme:       "medbay",
 				Icon:        "fa-kit-medical",
 			}
@@ -2781,7 +2781,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Укротитель Теслы и Разгермы",
 				Subtitle:    fmt.Sprintf("%d смен в Инженерии", resp.Crew.Departments[0].Count),
-				Description: "Свет есть, воздух на месте — значит, ваша смена прошла не зря.",
+				Description: "Синга не сбежала, свет есть, воздух в коридорах на месте — значит, ваша смена прошла не зря.",
 				Theme:       "gold",
 				Icon:        "fa-wrench",
 			}
@@ -2789,7 +2789,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Архитектор Хаоса РнД",
 				Subtitle:    fmt.Sprintf("%d смен в Научном отделе", resp.Crew.Departments[0].Count),
-				Description: "Ксенобиология, артефакты и бомбы «на всякий случай».",
+				Description: "Слаймы, артефакты, вкачанный протолат и пара канистр в токсинах «чисто для науки».",
 				Theme:       "nt",
 				Icon:        "fa-flask",
 			}
@@ -2823,7 +2823,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 	return PlayerArchetype{
 		Title:       "Закалённый Космонавт Tau Ceti",
 		Subtitle:    fmt.Sprintf("%d смен и %d раундов антагонистом", resp.Crew.TotalShifts, resp.Antag.AntagRounds),
-		Description: "Вы прошли этот год на станции с честью, перекурами в баре и боевыми шрамами.",
+		Description: "Смены на «Исходе», посиделки в баре, забеги до эвак-шаттла через разгерму — вы знаете жизнь в секторе Tau Ceti вдоль и поперёк.",
 		Theme:       "nt",
 		Icon:        "fa-rocket",
 	}
