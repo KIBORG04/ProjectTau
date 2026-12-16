@@ -1635,9 +1635,10 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 
 	deathMaps := make([]PlayerDeathMapLayer, 0, len(ptsByMap))
-	for norm, mPts := range ptsByMap {
+	for _, norm := range supportedStationMaps() {
+		mPts := ptsByMap[norm]
 		mKey, mTitle, mImg := StationMapImage(norm)
-		if mImg == "" || len(mPts) == 0 {
+		if mImg == "" {
 			continue
 		}
 		pts := make([]HeatPoint, 0, len(mPts))
@@ -1686,21 +1687,13 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		}
 		return deathMaps[i].TotalDeaths > deathMaps[j].TotalDeaths
 	})
-	if len(deathMaps) == 0 {
-		mKey, mTitle, mImg := StationMapImage("Box Station")
-		deathMaps = append(deathMaps, PlayerDeathMapLayer{
-			MapKey:   mKey,
-			Title:    mTitle,
-			ImageURL: mImg,
-			Points:   []HeatPoint{},
-		})
-	}
 	resp.Deaths.DeathMaps = deathMaps
 	resp.Deaths.DeathMapTitle = deathMaps[0].Title
 	resp.Deaths.DeathMapImage = deathMaps[0].ImageURL
 	resp.Deaths.DeathPoints = deathMaps[0].Points
 
-	// Player's own last phrases (spread deterministically across the year)
+	// The client shuffles the full pool. Collapse duplicate records of the
+	// same line by the same character in one round, including reruns of imports.
 	var pRows []struct {
 		RoundID      int32
 		Date         string
@@ -1709,31 +1702,27 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		LastPhrase   string
 	}
 	r.Database.Raw(`
-		SELECT round_id, date, author, assigned_role, last_phrase
-		FROM (
-			SELECT DISTINCT ON (d.root_id, lower(d.last_phrase))
-				d.root_id AS round_id,
-				r.date::text AS date,
-				d.mind_name AS author,
-				d.assigned_role,
-				d.last_phrase
-			FROM deaths d
-			JOIN roots r ON r.round_id = d.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND lower(d.mind_name) IN ?
-			  AND char_length(d.last_phrase) >= 4
-			ORDER BY d.root_id DESC, lower(d.last_phrase)
-		) t
-		ORDER BY md5(round_id::text || last_phrase)
-		LIMIT 16;
+		SELECT DISTINCT ON (d.root_id, lower(d.mind_name), lower(btrim(d.last_phrase)))
+			d.root_id AS round_id, r.date::text AS date, d.mind_name AS author,
+			d.assigned_role, d.last_phrase
+		FROM deaths d
+		JOIN roots r ON r.round_id = d.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND lower(d.mind_name) IN ?
+		  AND btrim(d.last_phrase) <> ''
+		ORDER BY d.root_id DESC, lower(d.mind_name), lower(btrim(d.last_phrase)), d.id
 	`, dateFrom, dateTo, variants).Scan(&pRows)
 	for _, pr := range pRows {
+		phrase := CleanText(pr.LastPhrase)
+		if phrase == "" {
+			continue
+		}
 		resp.Deaths.LastPhrases = append(resp.Deaths.LastPhrases, QuoteItem{
 			RoundID: pr.RoundID,
 			Date:    trimDate(pr.Date),
 			Author:  CleanText(pr.Author),
 			Role:    pr.AssignedRole,
-			Text:    CleanText(pr.LastPhrase),
+			Text:    phrase,
 		})
 	}
 }

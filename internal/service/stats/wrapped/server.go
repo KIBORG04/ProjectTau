@@ -1040,7 +1040,7 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, erroBundle *ErroYearBundle) {
 	resp.Heatmap.MapName = "Box Station (Z=2)"
 
-	supportedOrder := []string{"Box Station", "Gamma Station", "Falcon Station", "Prometheus Station"}
+	supportedOrder := supportedStationMaps()
 	type coordKey struct{ x, y int }
 	type roleCountAcc struct {
 		total  int

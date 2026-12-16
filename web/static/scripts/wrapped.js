@@ -23,12 +23,11 @@
         charts: {},
         nanomapCache: {},
         phraseDeck: [],
-        lastQuote: null,
         srvAwardsFilter: "all",
         srvAwardsQuery: "",
         banJobsMode: "single",
         libBooksTab: "featured",
-        plrPhraseOffset: 0,
+        playerPhraseDeck: [],
         recalcTimer: null,
     };
 
@@ -389,7 +388,7 @@
             state.srvAwardsFilter = "all";
             state.srvAwardsQuery = "";
             $("#srv-awards-search").val("");
-            state.plrPhraseOffset = 0;
+            state.playerPhraseDeck = [];
             $(".wrapped-year-pill").removeClass("active");
             $(this).addClass("active");
             $("#header-year-badge").text(yr);
@@ -717,10 +716,7 @@
 
         $("#btn-shuffle-plr-phrases").on("click", () => {
             if (!state.playerData) return;
-            const list = state.playerData.deaths.last_phrases || [];
-            if (list.length <= 4) return;
-            state.plrPhraseOffset = (state.plrPhraseOffset + 4) % list.length;
-            renderPlayerLastPhrases();
+            renderPlayerLastPhrases(true);
         });
 
         // Poster download & clipboard copy
@@ -1010,7 +1006,7 @@
             }, id);
             if (id !== reportId || state.mode !== "player" || state.year !== year) return;
             state.playerData = data;
-            state.plrPhraseOffset = 0;
+            state.playerPhraseDeck = [];
             state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
             plrCam.setMap(state.playerHeatmapMapKey, true);
             renderPlayerDashboard(data);
@@ -1159,25 +1155,25 @@
         const avgEmp = ov.total_rounds > 0 ? (ce.emps_count / ov.total_rounds).toFixed(1) : "0";
 
         // Case II: Economy, Supply & Station Daily Life ledger
-        const econRows = [
-            dottedRow("Добыто руды", fmtNum(ce.ore_mined)),
-            dottedRow("Отгружено ящиков Карго", fmtNum(ce.stuff_shipped)),
-            dottedRow("Собрано урожая ботаники", fmtNum(ce.stuff_harvested)),
-            dottedRow("Приготовлено блюд на камбузе", fmtNum(ce.meals_cooked)),
-            dottedRow("Съедено порций экипажем", fmtNum(ce.food_eaten)),
+        const supplies = [
+            ["gem", "Руды добыто", ce.ore_mined],
+            ["box", "Ящиков отгружено", ce.stuff_shipped],
+            ["seedling", "Урожая собрано", ce.stuff_harvested],
+            ["utensils", "Блюд приготовлено", ce.meals_cooked],
+            ["bowl-food", "Порций съедено", ce.food_eaten],
         ];
-        if (ce.research_done > 0) {
-            econRows.push(dottedRow("Завершено исследований РнД", fmtNum(ce.research_done)));
-        }
-        econRows.push(dottedRow(
-            `Ударов по клоуну <span class="sheet-meta">(~${avgClown}/см.${ce.clown_abuse_max > 0 ? `, макс. ${fmtNum(ce.clown_abuse_max)}` : ""})</span>`,
-            fmtNum(ce.clown_abuse)
-        ));
-        econRows.push(dottedRow(
-            `Неубранных пятен к финишу <span class="sheet-meta">(всего ${fmtNum(ce.mess_uncleaned)})</span>`,
-            `~${fmtNum(avgMess)} / см.`
-        ));
-        $("#srv-economy-ledger").html(`<div class="dotted-ledger">${econRows.join("")}</div>`);
+        if (ce.research_done > 0) supplies.push(["flask", "Исследований завершено", ce.research_done]);
+        const inventory = supplies.map(([icon, title, value]) =>
+            dottedRow(`<i class="fa-solid fa-${icon}" aria-hidden="true"></i>${title}`, fmtNum(value))).join("");
+        $("#srv-economy-ledger").html(`
+            <div class="stock-book dotted-ledger">${inventory}</div>
+            <aside class="evidence-note">
+                <b>При осмотре станции</b>
+                ${dottedRow("Ударов по клоуну", fmtNum(ce.clown_abuse))}
+                <small>В среднем ${avgClown} за смену${ce.clown_abuse_max > 0 ? ` · рекорд ${fmtNum(ce.clown_abuse_max)}` : ""}</small>
+                ${dottedRow("Пятен не отмыто", fmtNum(ce.mess_uncleaned))}
+                <small>В среднем ${fmtNum(avgMess)} к концу смены</small>
+            </aside>`);
 
         // Case IV: Chancellery header summary & Case VI: Awards summary
         $("#srv-centcom-kpis").text(
@@ -1773,15 +1769,15 @@
             });
         }
 
-        // 3. Bans ("Космолаг") & Job Bans
+        // 3. Bans ("Космо-ГУЛАГ") & Job Bans
         if (bans) {
             const types = {
-                PERMABAN: "Пермабаны",
+                PERMABAN: "Бессрочные баны",
                 TEMPBAN: "Временные баны",
-                JOB_PERMABAN: "Вечные джоббаны",
-                JOB_TEMPBAN: "Врем. джоббаны",
+                JOB_PERMABAN: "Бессрочные запреты ролей",
+                JOB_TEMPBAN: "Временные запреты ролей",
                 CHAT_TEMPBAN: "Муты чата",
-                CHAT_PERMABAN: "Вечные муты",
+                CHAT_PERMABAN: "Бессрочные муты",
             };
             const counts = Object.entries(bans.by_type || {}).sort((a, b) => b[1] - a[1]);
             const total = counts.reduce((n, [, count]) => n + count, 0);
@@ -1792,8 +1788,8 @@
             const rawSub = bans.raw_rows > total ? `<div class="brig-kpi-sub">из ${fmtNum(bans.raw_rows)} строк</div>` : "";
             const hoursTotal = Math.round((bans.minutes || 0) / 60);
 
-            records.push(`<div class="col"><section class="brig-record">
-                <div class="brig-heading"><h3><i class="fa-solid fa-gavel"></i> Космолаг</h3><span>СБ // ${state.year}</span></div>
+            records.push(`<div class="col"><section class="brig-record archive-sheet">
+                <div class="brig-heading"><h3><i class="fa-solid fa-gavel"></i> Космо-ГУЛАГ</h3><span>СБ // ${state.year}</span></div>
                 <div class="brig-kpi-grid">
                     <div class="brig-kpi">
                         <strong>${fmtNum(total)}</strong>
@@ -1802,7 +1798,7 @@
                     </div>
                     <div class="brig-kpi" title="${esc(fmtNum(hoursTotal))} часов">
                         <strong>${esc(formatBanDuration(bans.minutes))}</strong>
-                        <span>Срок Космолага</span>
+                        <span>Общий срок</span>
                     </div>
                     <div class="brig-kpi">
                         <strong>${amnestyPct}%</strong>
@@ -1814,7 +1810,8 @@
                     const p = total > 0 ? ((100 * count) / total).toFixed(1).replace(".", ",") : "0";
                     return `<div><span>${esc(types[type] || type)}</span> <b>${fmtNum(count)} <small>${p}%</small></b></div>`;
                 }).join("")}</div>
-                <div class="brig-tenure mt-2">По стажу: <b>${rookiePct}%</b> (${fmtNum(bans.rookies)}) — новички (&lt;16,7 ч) vs <b>${veteranPct}%</b> (${fmtNum(bans.veterans)}) — ветераны (&gt;167 ч)${tenureTotal < total ? `, остальное — средний стаж` : ""}.</div>
+                <div class="brig-tenure mt-2">Новички до 16,7 ч — <b>${fmtNum(bans.rookies)} (${rookiePct}%)</b><br>
+                Ветераны свыше 167 ч — <b>${fmtNum(bans.veterans)} (${veteranPct}%)</b>${tenureTotal < total ? `<br>Остальные — ${fmtNum(total - tenureTotal)}` : ""}</div>
             </section></div>`);
 
             const detailEntries = Object.entries(bans.by_job_detail || {});
@@ -1826,7 +1823,7 @@
                     <button type="button" class="btn brig-jobs-mode-btn ${effectiveMode === "single" ? "active" : ""}" data-mode="single" title="Только точечные баны конкретной роли">Точечные</button>
                     <button type="button" class="btn brig-jobs-mode-btn ${effectiveMode === "all" ? "active" : ""}" data-mode="all" title="Включая пакетные баны отделов и антагов">Все</button>
                 </div>` : "";
-                records.push(`<div class="col"><section class="brig-jobs">
+                records.push(`<div class="col"><section class="brig-jobs archive-sheet">
                     <div class="brig-heading">
                         <h3><i class="fa-solid fa-user-lock"></i> Блокировки по ролям</h3>
                         <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -1984,12 +1981,14 @@
             $("#srv-lobby-group, #srv-chem-group, #srv-life-telemetry, #srv-hazards-telemetry, #srv-deadliest-rooms-group, #srv-arena-dossier").addClass("d-none");
             $("#srv-staff-grid").removeClass("sheet-grid-3").addClass("sheet-grid-2");
             $("#srv-economy-grid").removeClass("sheet-grid-2");
+            $("#srv-inventory").addClass("inventory-compact");
             if (medRiskGrid) medRiskGrid.className = "sheet-grid sheet-grid-2";
             return;
         }
         $("#srv-lobby-group, #srv-chem-group, #srv-life-telemetry, #srv-hazards-telemetry").removeClass("d-none");
         $("#srv-staff-grid").removeClass("sheet-grid-2").addClass("sheet-grid-3");
         $("#srv-economy-grid").addClass("sheet-grid-2");
+        $("#srv-inventory").removeClass("inventory-compact");
 
         // 1. Reliability & Alerts
         const rel = tel.reliability || {};
@@ -2238,38 +2237,48 @@
         renderSimpleRankTable("#srv-top-captains", ["Капитан", "Смен"], hof.top_captains || [], "char");
     }
 
-    function renderServerQuotes(animate = false) {
-        const hall = state.serverData?.hall_of_fame;
-        const list = hall?.last_phrases || [];
-        const notes = $("#srv-last-phrases");
-        $("#btn-shuffle-srv-phrases").toggleClass("d-none", list.length < 2);
+    // Consume a complete shuffle before refilling. Put any overlap with the
+    // unfinished page at the far end of the next cycle.
+    function nextQuotes(list, deck, size) {
+        const batch = [];
+        const take = Math.min(size, list.length);
+        while (batch.length < take) {
+            if (!deck.length) {
+                const shuffled = shufflePhrases(list);
+                const overlap = new Set(batch);
+                for (const q of shuffled) if (overlap.has(q)) deck.push(q);
+                for (const q of shuffled) if (!overlap.has(q)) deck.push(q);
+            }
+            batch.push(deck.pop());
+        }
+        return batch;
+    }
+
+    function renderQuoteBatch(scope, list, deck, animate, total = list.length) {
+        const size = scope === "srv" ? 3 : 4;
+        const notes = $(`#${scope}-last-phrases`);
+        $(`#btn-shuffle-${scope}-phrases`).toggleClass("d-none", list.length <= size);
+        $(`#${scope}-phrases-counter`).text(list.length ? `В журнале · ${fmtNum(total)}` : "");
         if (!list.length) {
-            $("#srv-phrases-counter").empty();
-            notes.text("Нет данных");
+            notes.text("Предсмертных фраз не найдено.");
             return;
         }
-        if (!state.phraseDeck.length) {
-            // Shuffle a copy so cached server data keeps its original order.
-            const deck = list.slice();
-            for (let i = deck.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [deck[i], deck[j]] = [deck[j], deck[i]];
-            }
-            if (deck.length > 1 && deck[deck.length - 1] === state.lastQuote) {
-                [deck[0], deck[deck.length - 1]] = [deck[deck.length - 1], deck[0]];
-            }
-            state.phraseDeck = deck;
-        }
-        const q = state.lastQuote = state.phraseDeck.pop();
-        $("#srv-phrases-counter").text(`В журнале · ${fmtNum(hall.total_last_phrases ?? list.length)}`);
-        notes.html(`<figure class="quote-slip${animate ? " quote-slip-new" : ""}">
-            <blockquote>«${esc(q.text)}»</blockquote>
-            <figcaption>
-                <button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</button>
-                ${q.role ? ` · ${esc(q.role)}` : ""}
-                <div><a class="wrapped-link" href="/round/${q.round_id}">Раунд #${q.round_id}</a> · ${esc(q.date)}</div>
-            </figcaption>
-        </figure>`);
+        notes.html(nextQuotes(list, deck, size).map(q => {
+            const author = scope === "srv"
+                ? `<button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</button>`
+                : `<b>${esc(q.author)}</b>`;
+            return `<figure class="quote-slip${animate ? " quote-slip-new" : ""}">
+                <blockquote>«${esc(q.text)}»</blockquote>
+                <figcaption>${author}${q.role ? ` · ${esc(q.role)}` : ""}
+                    <div><a class="wrapped-link" href="/round/${q.round_id}">Раунд #${q.round_id}</a> · ${esc(q.date)}</div>
+                </figcaption>
+            </figure>`;
+        }).join(""));
+    }
+
+    function renderServerQuotes(animate = false) {
+        const hall = state.serverData?.hall_of_fame;
+        renderQuoteBatch("srv", hall?.last_phrases || [], state.phraseDeck, animate, hall?.total_last_phrases);
     }
 
     function renderServerMedalsAchievements() {
@@ -4128,10 +4137,76 @@
         return `<span class="${baseCls} ${medalCls}" title="#${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%${shared}">${text}</span>`;
     }
 
+    // Personal milestones are not leaderboard positions. Each drawing is a
+    // fixed 48 × 48 ink sketch, with no player strings in the SVG.
+    function personalDistinctions(d) {
+        const {crew = {}, deaths = {}, targeted = {}, antag = {}} = d;
+        const result = [];
+        function mark(value, threshold, title, unit, sketch) {
+            if (value >= threshold) result.push({title, value, unit, sketch});
+        }
+        mark(targeted.survived_target, 2, "Сорванный заказ", "чужих целей провалено",
+            "M24 3 41 10V22Q41 36 24 45Q7 36 7 22V10ZM15 23l6 6 12-13");
+        mark(deaths.top_nemesis?.[0]?.count, 3, "Постоянный клиент", "смертей от одного убийцы",
+            "M7 42V17a17 14 0 0 1 34 0v25ZM3 42H45M24 12V30M17 19H31");
+        mark(deaths.top_victims?.[0]?.count, 3, "Дежавю в медбее", "фрагов на одной жертве",
+            "M7 23a17 17 0 1 1 3 11M3 14l4 10 10-4M24 14V34M14 24H34");
+        mark(crew.captain_finishes, 2, "Капитан на мостике", "смен завершено капитаном",
+            "M24 4a5 5 0 1 0 .1 0M24 14V43M13 20H35M4 26Q10 43 24 43T44 26M4 34V26L12 29M36 29L44 26V34");
+        mark(crew.richest_count, 3, "Счёт в Каргонии", "смен с самым большим счётом",
+            "M4 14 24 4 44 14ZM5 40H43M2 45H46M9 18V35M19 18V35M29 18V35M39 18V35");
+        mark(crew.most_damaged_count, 3, "Манекен ОТК", "смен с наибольшим уроном",
+            "M24 4a15 15 0 1 0 .1 0M24 4V34M9 19H39M17 34 7 44H41L31 34");
+        mark(deaths.last_phrases?.length, 10, "Завещание в томах", "реплик в архиве",
+            "M5 8Q15 4 24 12Q33 4 43 8V38Q34 34 24 42Q14 34 5 38ZM24 12V42M10 16l8 2M10 23l8 2M30 18l8-2M30 25l8-2");
+        mark(deaths.death_maps?.filter(m => m.total_deaths > 0).length, 3, "Гастроли без возврата", "карт с гибелью на Z=2",
+            "M4 11l13-6 14 6 13-6v32l-13 6-14-6-13 6ZM17 5V37M31 11V43M20 17l8 9M20 26l8-9");
+        mark(crew.announces_count, 5, "Громче сирены", "объявлений",
+            "M4 19H15L34 7V37L15 27H4ZM10 28l4 13H21L18 29M40 16Q46 22 40 28");
+        mark(crew.faxes_count, 5, "Тонер за счёт ЦК", "факсов отправлено",
+            "M12 15V4H36V15M12 34H5V15H43V34H36M12 25H36V44H12ZM18 31H30M18 37H27M35 20H38");
+        mark(antag.top_roles?.length, 3, "Три паспорта", "разных ролей антагониста",
+            "M6 10 33 3 41 31 35 33M4 14H34V44H4ZM18 20a5 5 0 1 0 .1 0M10 39Q18 26 27 39");
+        mark(antag.completed_objectives, 5, "Галочки в блокноте", "целей выполнено",
+            "M16 8H7V44H41V8H32M16 5H32V12H16ZM13 22l4 4 6-8M13 34l4 4 6-8M27 23H35M27 35H35");
+        mark(antag.ling_victims, 3, "Семейный альбом ДНК", "поглощений",
+            "M11 3C11 26 37 22 37 45M37 3C37 26 11 22 11 45M12 8H36M16 16H32M16 32H32M12 40H36");
+        mark(crew.unique_jobs_count, 8, "Восемь трудовых", "профессий освоено",
+            "M5 14H43V40H5ZM16 14V7H32V14M5 24H43M19 21H29V28H19Z");
+        mark(crew.leave_profile?.stayed_until_end, 25, "Закрывает станцию", "смен до конца",
+            "M8 43V5H34V43M3 43H44M27 23V26M14 5V43");
+        mark(crew.active_days, 30, "Месяц на орбите", "дней на станции",
+            "M24 8a16 16 0 1 0 .1 0M9 22C-18 51 65 14 38 15M19 14l-5 6");
+        return result;
+    }
+
+    function markSketch(item) {
+        return `<svg aria-hidden="true" viewBox="0 0 48 48"><path d="${item.sketch}"/></svg>`;
+    }
+
+    function renderDistinctions(items) {
+        const header = $("#plr-archetype-banner .personnel-head");
+        header.find(".file-insignia").remove();
+        if (items.length) {
+            const pins = items.slice(0, 3).map(item =>
+                `<a href="#plr-special-mentions" title="${esc(item.title)}" aria-label="${esc(item.title)}">${markSketch(item)}</a>`);
+            header.children().last().before(`<span class="file-insignia">${pins.join("")}</span>`);
+        }
+        const panel = $("#plr-special-mentions").toggleClass("d-none", !items.length);
+        if (!items.length) return panel.empty();
+        panel.html(`<h6 class="sheet-col-title mt-3">Особые отметки</h6>
+            <div class="case-marks">${items.map(item => `<div class="case-mark">
+                ${markSketch(item)}
+                <div><strong>${esc(item.title)}</strong><span>${esc(item.unit)} · <b>${fmtNum(item.value)}</b></span></div>
+            </div>`).join("")}</div>`);
+    }
+
     function renderPlayerRankingsAndBenchmarks(d) {
         const rankings = d.rankings || [];
         const benchmarks = d.benchmarks || [];
-        if (rankings.length === 0 && benchmarks.length === 0) {
+        const distinctions = personalDistinctions(d);
+        renderDistinctions(distinctions);
+        if (!rankings.length && !benchmarks.length && !distinctions.length) {
             $("#plr-rankings-section").addClass("d-none");
             return;
         }
@@ -4153,12 +4228,12 @@
                 const fillPct = r.rank === 1 ? 100 : Math.max(6, Math.min(100, 101 - (r.top_pct || 100)));
                 const barTone = r.rank === 1 ? "pencil-amber" : (r.theme === "syndicate" ? "pencil-stamp" : (r.theme === "medbay" ? "pencil-green" : ""));
                 rHtml += `<div class="col-sm-6">
-                    <div class="rank-card rank-theme-${esc(r.theme || "nt")}">
+                    <div class="rank-card ${r.rank === 1 ? "rank-leader" : ""} rank-theme-${esc(r.theme || "nt")}">
                         <div class="rank-card-head">
                             <div class="rank-card-title">${esc(r.title)}</div>
                             ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false, r.shared_with)}
                         </div>
-                        <div class="rank-card-val">${esc(r.value_label)}</div>
+                        <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(r.value_label)}</div>
                         <div class="progress wrapped-progress my-1" style="height:6px;">
                             <div class="progress-bar ${barTone}" style="width:${fillPct}%"></div>
                         </div>
@@ -4203,27 +4278,8 @@
         }
     }
 
-    function renderPlayerLastPhrases() {
-        const list = state.playerData?.deaths?.last_phrases || [];
-        $("#btn-shuffle-plr-phrases").toggleClass("d-none", list.length <= 4);
-        if (list.length === 0) {
-            $("#plr-last-phrases").html('<div class="sheet-note">Предсмертных фраз не найдено.</div>');
-            return;
-        }
-        const slice = [];
-        const take = Math.min(4, list.length);
-        for (let i = 0; i < take; i++) {
-            slice.push(list[(state.plrPhraseOffset + i) % list.length]);
-        }
-        $("#plr-last-phrases").html(slice.map(q =>
-            `<figure class="quote-slip">
-                <blockquote>«${esc(q.text)}»</blockquote>
-                <figcaption>
-                    <b>${esc(q.author)}</b>${q.role ? ` · ${esc(q.role)}` : ""}
-                    <div><a class="wrapped-link" href="/round/${q.round_id}">Раунд #${q.round_id}</a></div>
-                </figcaption>
-            </figure>`
-        ).join(""));
+    function renderPlayerLastPhrases(animate = false) {
+        renderQuoteBatch("plr", state.playerData?.deaths?.last_phrases || [], state.playerPhraseDeck, animate);
     }
 
     function getActivePlayerDeathMap(deaths) {
@@ -4246,7 +4302,7 @@
             const $pills = $("#plr-hm-map-pills").removeClass("d-none");
             syncHeatmapPills(
                 $pills,
-                maps.map(m => ({ key: m.map_key, label: `${m.title} (${m.total_deaths})` })),
+                maps.map(m => ({ key: m.map_key, label: `${m.title.replace(/ Station$/, "")} · ${m.total_deaths}` })),
                 activeMap.map_key,
                 "hm-map-pill plr-hm-map-pill",
                 "map-key"
@@ -4256,8 +4312,9 @@
         }
 
         const pts = activeMap.points || [];
+        $("#plr-hm-legend").toggleClass("d-none", pts.length === 0);
         if (pts.length === 0) {
-            $("#plr-hm-topspots").empty();
+            $("#plr-hm-topspots").text("На этой карте нет отметок о гибели на Z=2.");
             return;
         }
         const top = pts.slice(0, 4);
@@ -4280,6 +4337,7 @@
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
         loadNanomap(imgUrl, img => {
+            if (mapKey && mapKey !== state.playerHeatmapMapKey) return;
             ctx.fillStyle = "#050a10";
             ctx.fillRect(0, 0, 1024, 1024);
 
@@ -4375,11 +4433,40 @@
         ["Выполнено целей Синдиката", ["Ударник Синдиката", "Сплошной гринтекст. Премия начислена в ТК.", "Синдикат · %s"]],
     ]);
 
+    const occupationAwards = [
+        [/Клоун/i, "ХОНК по расписанию", "СБ вернула гудок. Зря."],
+        [/Мим/i, "Свидетель молчит", "Допрос записали на чистую кассету."],
+        [/Бармен/i, "Последний заказ", "После третьего стакана даже ИИ попросил лёд."],
+        [/Шеф|Повар/i, "Фарш особого назначения", "Состав котлет засекречен по просьбе медбея."],
+        [/Уборщик/i, "Мокрое дело", "Табличка стояла. Свидетели лежали."],
+        [/Ботаник/i, "Корни заговора", "В теплице снова выросло алиби."],
+        [/Детектив/i, "Дело в шляпе", "Окурки с места преступления оказались вашими."],
+        [/Синего Щита/i, "Тень капитана", "Вы знаете тайные ходы лучше самого капитана."],
+        [/Кадет|Офицер СБ|Смотритель/i, "Дежурный по бригу", "Клоун уже здоровается через решётку."],
+        [/Капитан/i, "Диск при мне", "Последний раз диск видели именно в этом кармане."],
+        [/Инженер|Атмосферник/i, "Держится на изоленте", "Пока станция дышит, акт приёмки подписан."],
+        [/Врач|Парамедик|Интерн/i, "Есть пульс", "Каталку вернули. Пациент пришёл сам."],
+        [/Химик/i, "Осадок остался", "Колбу не нашли. Воронку внесли в опись."],
+        [/Шахтёр|Шахтер/i, "Пыль астероида", "Образцы породы нашли даже в ваших ботинках."],
+        [/Грузчик|Квартирмейстер/i, "Груз без накладной", "В ящике шевелилось то, чего не заказывали."],
+        [/Ксенобиолог/i, "Слизкий тип", "Слайм вас узнал и потребовал добавки."],
+        [/Культист|Cultist/i, "Красным по полу", "Уборщик трижды срывал вызов Нар-Си."],
+        [/Генокрад|Changeling/i, "Чужое лицо", "На всех фотографиях в деле вы разные."],
+        [/Вампир|Vampire/i, "Ночной визит", "В банке крови попросили вернуть хотя бы тару."],
+        [/Волшебник|Wizard/i, "Подозрительная жаба", "Ассистент всё ещё требует снять заклятие."],
+        [/Вокс|Vox Raider/i, "Пираты на связи", "На станции пропало всё, включая список пропаж."]
+    ];
+
     function posterNominations(rankings) {
         const entries = [];
         for (const rank of rankings || []) {
             if (!rank.rank || !rank.total_peers || !rank.value_label) continue;
             let award = posterAwards.get(rank.title);
+            if (rank.category === "job" || rank.title.startsWith("Роль: ")) {
+                const role = rank.title.replace(/^(Должность|Роль): /, "");
+                const match = occupationAwards.find(([pattern]) => pattern.test(role));
+                if (match) award = [match[1], match[2], role + " · %s"];
+            }
             if (!award && rank.title.startsWith("Роль: ")) {
                 award = ["Двойная жизнь", "СБ спохватилась только на подлёте к Центкому.", rank.title.slice(6) + " · %s"];
             }
@@ -4406,111 +4493,193 @@
 
     function drawPoster() {
         const canvas = document.getElementById("wrapped-poster-canvas");
+        $("#share-title").html(state.mode === "player"
+            ? '<i class="fa-solid fa-id-card me-1" aria-hidden="true"></i> ID-карта сотрудника'
+            : '<i class="fa-solid fa-share-nodes me-1" aria-hidden="true"></i> Карточка для шеринга');
         if (canvas && state.mode === "server") setPortraitHint(canvas, []);
         if (canvas) drawPosterToCanvas(canvas);
     }
 
+    // Each series has its own laminate stripe, chip enamel and department mark.
+    const idSeries = {
+        id:         ["ПЕРСОНАЛ",       "#227851", "M8 33V27Q20 19 32 27V33ZM20 6a7 7 0 1 0 .1 0"],
+        civ:        ["СЕРВИС",         "#245db2", "M5 13H30V23Q30 34 18 34Q5 34 5 23ZM30 16H36V24H30M12 3V7M21 3V7"],
+        civGold:    ["ГЛАВА ПЕРСОНАЛА","#245db2", "M5 7H35V33H5ZM12 14H28M12 20H28M12 26H21"],
+        science:    ["НАУЧНЫЙ ОТДЕЛ",  "#873fa1", "M12 4H28M16 4V15L5 35H35L24 15V4M12 23H28"],
+        scienceGold:["НАУЧНЫЙ ОТДЕЛ",  "#873fa1", "M12 4H28M16 4V15L5 35H35L24 15V4M12 23H28"],
+        sec:        ["БЕЗОПАСНОСТЬ",   "#b03953", "M5 8 20 3 35 8V19Q35 30 20 37Q5 30 5 19ZM13 18 19 24 28 13"],
+        secGold:    ["БЕЗОПАСНОСТЬ",   "#b03953", "M5 8 20 3 35 8V19Q35 30 20 37Q5 30 5 19ZM11 17 20 23 29 17"],
+        eng:        ["ИНЖЕНЕРИЯ",      "#b94d13", "M23 3 7 23H18L15 37 33 16H21Z"],
+        engGold:    ["ИНЖЕНЕРИЯ",      "#b94d13", "M23 3 7 23H18L15 37 33 16H21Z"],
+        med:        ["МЕДИЦИНА",       "#087aaa", "M14 4H26V14H36V26H26V36H14V26H4V14H14Z"],
+        medGold:    ["МЕДИЦИНА",       "#087aaa", "M14 4H26V14H36V26H26V36H14V26H4V14H14Z"],
+        cargo:      ["СНАБЖЕНИЕ",      "#86572e", "M4 11 20 3 36 11V29L20 37 4 29ZM4 11 20 19 36 11M20 19V37"],
+        cargoGold:  ["СНАБЖЕНИЕ",      "#86572e", "M4 11 20 3 36 11V29L20 37 4 29ZM4 11 20 19 36 11M20 19V37"],
+        clown:      ["HONK!  HONK!",   "#993168", "M7 14Q12 8 16 14M24 14Q29 8 33 14M6 23Q20 43 34 23M20 16a4 4 0 1 0 .1 0"],
+        mime:       ["ТИХАЯ СЛУЖБА",   "#33313b", "M5 6H35V18Q34 31 20 37Q6 31 5 18ZM11 15H15M25 15H29M15 27H25"],
+        gold:       ["КОМАНДОВАНИЕ",   "#775013", "M20 4a4 4 0 1 0 .1 0M20 12V36M10 17H30M4 23Q8 35 20 36Q32 35 36 23"],
+        silver:     ["КОМАНДОВАНИЕ",   "#585874", "M4 8 20 18 36 8M4 20 20 30 36 20"],
+        blueshield: ["СИНИЙ ЩИТ",      "#304090", "M5 8 20 3 35 8V19Q35 30 20 37Q5 30 5 19ZM20 9V29M11 15H29"],
+        int:        ["ВНУТРЕННИЕ ДЕЛА","#343650", "M16 4A12 12 0 1 0 16.1 4M25 25 36 36"],
+        centcom:    ["ЦЕНТКОМ",        "#194a82", "M20 3 25 14 37 15 28 23 31 36 20 29 9 36 12 23 3 15 15 14Z"],
+        ert:        ["ОБР",            "#20605b", "M4 6H36V33H4ZM9 20H15L19 12 23 27 27 20H32"],
+        syndicate:  ["СИНДИКАТ",       "#901527", "M20 3 36 32 26 27 20 37 14 27 4 32ZM20 14V23"],
+        guest:      ["ГОСТЕВОЙ ПРОПУСК","#536077", "M6 4H27V36H6ZM18 20H37M31 14 37 20 31 26"]
+    };
+
+    function playerIdSeries(job) {
+        const groups = [
+            [/^Captain$/i,"gold"], [/^Head of Personnel$/i,"civGold"], [/^Head of Security$/i,"secGold"],
+            [/^Chief Engineer$/i,"engGold"], [/^Chief Medical Officer$/i,"medGold"],
+            [/^Research Director$/i,"scienceGold"], [/^Quartermaster$/i,"cargoGold"],
+            [/blueshield/i,"blueshield"], [/internal affairs/i,"int"], [/centcom|central command/i,"centcom"],
+            [/response team|^ert\b/i,"ert"], [/syndicate|nuclear operative/i,"syndicate"],
+            [/clown/i,"clown"], [/mime/i,"mime"], [/security|warden|detective|forensic/i,"sec"],
+            [/engineer|atmospheric|technical assistant/i,"eng"],
+            [/medical|geneticist|psychiatrist|chemist|virologist|paramedic/i,"med"],
+            [/scientist|roboticist|xenobio|xenoarch|research/i,"science"],
+            [/cargo|miner|recycler/i,"cargo"], [/^head of|command/i,"silver"],
+            [/assistant|^ai$|cyborg|^pai$/i,"id"], [/tourist|guest|visitor|prisoner/i,"guest"]
+        ];
+        return groups.find(([pattern]) => pattern.test(job))?.[1] || (job ? "civ" : "guest");
+    }
+
     function drawPlayerPoster(ctx, d) {
-        const ink = "#142c39", red = "#953626", paper = "#fff1d4", muted = "#43555b";
+        const job = d.crew?.top_jobs?.[0]?.name || "";
+        const series = playerIdSeries(job);
+        const [department, accent, emblem] = idSeries[series];
+        const chief = series.endsWith("Gold") || series === "gold" || series === "silver";
+        const ink = "#191e36", white = "#fffdf2";
+        const palettes = {
+            gold: ["#fffad0","#f6da76","#c79443"],
+            clown: ["#fffacc","#fff3ad","#ffc480"],
+            mime: ["#ffffff","#eae8e6","#b3afaf"],
+            centcom: ["#d2eeff","#92b4d9","#5882af"],
+            syndicate: ["#ffe0be","#ed9892","#ae3343"]
+        };
+        const [light, stock, edge] = palettes[series] || ["#f5f4ff","#d2d3ed","#999abf"];
+        const dark = series === "mime" ? "#282832" : "#1b203a";
         const mono = size => `bold ${size}px Consolas, monospace`;
         const heading = size => `700 ${size}px Oswald, sans-serif`;
-        const text = (value, x, y, width, font, color = ink) => {
+        function text(value,x,y,w,font,color=ink) {
             ctx.font = font;
             ctx.fillStyle = color;
-            ctx.fillText(value, x, y, width);
-        };
-        const rect = (x, y, w, h, color) => {
+            ctx.fillText(value,x,y,w);
+        }
+        function rect(x,y,w,h,color) {
             ctx.fillStyle = color;
-            ctx.fillRect(x, y, w, h);
-        };
+            ctx.fillRect(x,y,w,h);
+        }
+        function stroke(d,color,width) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.stroke(new Path2D(d));
+        }
+        const rainbow = ["#ea5039","#ff942d","#f8d844","#65c963","#19aadd","#654ad2","#be479b"];
         const awards = posterNominations(d.rankings);
         ctx.save();
-        ctx.textAlign = "left";
+        ctx.clearRect(0,0,1200,630);
         ctx.textBaseline = "alphabetic";
-        const stock = ctx.createLinearGradient(10, 0, 1150, 630);
-        stock.addColorStop(0, "#fff4dd");
-        stock.addColorStop(1, "#e5cfaa");
-        rect(0, 0, 1200, 630, stock);
-        for (let y = 102; y < 610; y += 27) rect(20, y, 1160, 1, "#32475816");
-        rect(48, 85, 1, 525, "#97312b70");
-        ctx.strokeStyle = ink;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(19, 19, 1162, 592);
-        rect(20, 20, 1160, 62, ink);
-        rect(20, 82, 1160, 4, red);
-        drawPosterNanotrasenEmblem(ctx, 44, 34, 70, 34, paper);
-        text("ЦЕНТКОМ   //   ЛИЧНОЕ ДЕЛО", 142, 59, 484, mono(23), paper);
-        text(`TAU CETI STATION  /  ${d.year}`, 814, 59, 340, mono(23), paper);
-        for (let i = 0; i < 6; i++) {
+        ctx.textAlign = "left";
+        // Stepped corners, light upper bevel, dark lower bevel and laminated stock.
+        const outline = new Path2D("M24 0H1176V8H1192V24H1200V606H1192V622H1176V630H24V622H8V606H0V24H8V8H24Z");
+        ctx.clip(outline);
+        rect(0,0,1200,630,dark);
+        rect(7,7,1186,616,light);
+        rect(15,15,1178,608,edge);
+        const laminate = ctx.createLinearGradient(0,0,295,740);
+        [light,stock,light,stock,edge].forEach((color,i) => laminate.addColorStop([0,.25,.42,.8,1][i],color));
+        rect(16,16,1168,595,laminate);
+        for (let y=20; y<610; y+=6) rect(16,y,1168,1,"#2924470b");
+        if (series === "clown") {
+            rainbow.forEach((color,i) => {
+                rect(16+i*167,16,167,595,color+"35");
+                rect(16+i*167,16,167,12,color);
+                rect(16+i*167,599,167,12,color);
+            });
+        }
+        // The department pigment sits under the print. Keep the edges at
+        // full strength and let the pale laminate show through under text.
+        const bandX = 584, bandWidth = 224;
+        function ribbon(y, height, opacity) {
             ctx.save();
-            ctx.translate(684 + i * 12, 51);
-            ctx.transform(1, 0, -.52, 1, 0, 0);
-            rect(0, -12, 6, 24, "#df674a");
+            ctx.globalAlpha = opacity;
+            if (series === "clown") {
+                rainbow.forEach((color,i) => rect(bandX+i*32,y,32,height,color));
+            } else if (series === "mime") {
+                for (let i=0;i<8;i++) rect(bandX+i*28,y,28,height,i%2 ? white : dark);
+            } else {
+                rect(bandX,y,bandWidth,height,accent);
+            }
             ctx.restore();
         }
+        ribbon(8,610,.30);
+        ribbon(8,18,1);
+        ribbon(600,18,1);
+        for (const x of [bandX+7,bandX+bandWidth-10]) rect(x,8,3,610,chief ? "#ffde84" : "#ffffff75");
+        rect(31,42,369,369,dark);
+        if (portrait.complete && portrait.naturalWidth) ctx.drawImage(portrait,37,48,357,357);
 
-        text(playerIdentity(d), 67, 193, 564, heading(97));
-        text(awards[0]?.line || "Личное дело сжевал корги Ян.", 70, 249, 563, "600 36px Caveat, cursive", "#184263");
-        rect(70, 268, 568, 3, ink);
+        // Print the achievement in the credential's status line.
+        const stamp = portrait.parentElement.dataset.stamp || "СЕКРЕТНО";
+        const stampInk = portrait.parentElement.style.getPropertyValue("--stamp-ink") || accent;
+        text("СТАТУС",45,459,99,mono(23));
+        ctx.save();
+        ctx.textAlign = "right";
+        text(stamp,391,462,228,heading(32),stampInk);
+        ctx.restore();
+        rect(45,475,348,2,dark);
+
+        // Contact plate and optical reader strip.
+        rect(45,494,109,82,dark);
+        rect(49,498,101,74,chief ? "#ffce55" : "#e3b967");
+        stroke("M49 521H80L91 498M49 549H80L91 572M80 521V549H119V521H80M119 521H150M119 549H150M119 521L109 498M119 549L109 572","#794727",3);
+        for (let i=0;i<44;i++) rect(175+i*5,495,[1,3,2,4,2,1,3][i%7],51,dark);
+        text(`NT  //  ${series.toUpperCase()}  ·  ${d.year}`,175,574,218,mono(18));
+
+        drawPosterNanotrasenEmblem(ctx,441,47,75,36,dark);
+        text("ID",531,75,45,mono(30));
+        ctx.save();
+        ctx.translate(608,43);
+        ctx.lineJoin = "round";
+        stroke(emblem,ink,3.2);
+        ctx.restore();
+        text(department,664,73,315,mono(25));
+        const marks = personalDistinctions(d).slice(0,3);
+        marks.forEach(({sketch},i) => {
+            ctx.save();
+            ctx.translate(1152-(marks.length-i)*53,42);
+            ctx.lineJoin = ctx.lineCap = "round";
+            stroke(sketch,accent,3.2);
+            ctx.restore();
+        });
+        rect(440,99,710,4,accent);
+        text(playerIdentity(d),438,175,712,heading(76));
+        text((job ? translateBanJob(job) : "Гостевой пропуск").toUpperCase(),441,228,709,heading(36),ink);
+        text(awards[0]?.line || "Личное дело сжевал корги Ян.",441,273,709,"600 35px Caveat, cursive",ink);
+        rect(440,291,710,4,dark);
         if (!awards.length) {
-            text("ВНЕ РЕЙТИНГА", 70, 410, 550, heading(54), red);
-            text("Пока недостаточно данных для номинаций.", 70, 456, 555, mono(20));
+            text("ВНЕ РЕЙТИНГА",441,422,700,heading(52));
+            text("Пока недостаточно данных для номинаций.",441,468,700,mono(22));
         }
-        const rowHeight = 300 / (awards.length || 1);
-        awards.forEach(({rank, title, result}, i) => {
-            const mid = 272 + rowHeight * (i + .5);
+        const rowHeight = 290 / (awards.length || 1);
+        awards.forEach(({rank,title,result},i) => {
+            const mid = Math.round(295+rowHeight*(i+.5));
+            if (i) rect(440,mid-Math.floor(rowHeight/2),710,2,"#191e3655");
             const single = awards.length === 1;
-            const x = single ? 264 : 209;
-            const w = 640 - x;
-            if (i) rect(70, mid - rowHeight / 2, 568, 1, "#142c3970");
-            text("#" + rank.rank, 70, mid + 9, x - 84, heading(single ? 87 : 53), red);
-            text("из " + fmtNum(rank.total_peers), 73, mid + (single ? 45 : 34), x - 88, mono(single ? 22 : 17), muted);
-            text(title.toUpperCase(), x, mid - (single ? 10 : 1), w, heading(single ? 42 : 32));
-            const tied = rank.shared_with;
-            const note = tied ? "Место делят " + pluralRu(tied + 1, "игрок", "игрока", "игроков") : "";
-            if (single) {
-                text(result, x, mid + 29, w, mono(23));
-                if (tied) text(note, x, mid + 60, w, mono(20), red);
+            rect(440,mid-33,7,67,accent);
+            text("#"+rank.rank,461,mid+5,104,heading(single ? 58 : 46),accent);
+            text("из "+fmtNum(rank.total_peers),462,mid+31,105,mono(18));
+            text(title.toUpperCase(),610,mid-3,540,heading(single ? 41 : 32));
+            const tie = rank.shared_with ? "место делят "+pluralRu(rank.shared_with+1,"игрок","игрока","игроков") : "";
+            if (single && tie) {
+                text(result,610,mid+32,540,mono(23));
+                text(tie,610,mid+61,540,mono(20),ink);
             } else {
-                text(result + (tied ? "  /  " + note.toLowerCase() : ""), x, mid + 27, w, mono(19), tied ? red : muted);
+                text(result+(tie ? "  /  "+tie : ""),610,mid+27,540,mono(20));
             }
         });
-        rect(70, 572, 568, 2, ink);
-        text("NSS EXODUS    /    АРХИВ ПЕРСОНАЛА", 71, 596, 471, mono(16), muted);
-        for (let i = 0; i < 25; i++) rect(537 + i * 4, 580, i % 4 === 2 ? 3 : 1, 17, ink);
-
-        // A print tucked into the file with a rubber stamp over its lower corner.
-        ctx.save();
-        ctx.translate(916, 348);
-        ctx.rotate(.026);
-        ctx.shadowColor = "#211a1073";
-        ctx.shadowBlur = 9;
-        ctx.shadowOffsetY = 5;
-        rect(-239, -239, 478, 478, paper);
-        ctx.shadowColor = "transparent";
-        ctx.strokeStyle = "#675847";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(-239, -239, 478, 478);
-        if (portrait.complete && portrait.naturalWidth) ctx.drawImage(portrait, -230, -230, 460, 460);
-        ctx.restore();
-        ctx.save();
-        const stamp = portrait.parentElement.dataset.stamp || "СЕКРЕТНО";
-        const stampInk = portrait.parentElement.style.getPropertyValue("--stamp-ink") || red;
-        ctx.translate(776, 534);
-        ctx.rotate(-.123);
-        rect(-113, -33, 226, 66, "#f7e3bd");
-        ctx.strokeStyle = stampInk;
-        ctx.lineWidth = 4;
-        ctx.strokeRect(-109, -29, 218, 58);
-        ctx.lineWidth = 1;
-        ctx.strokeRect(-104, -24, 208, 48);
-        ctx.textAlign = "center";
-        text(stamp, 0, 14, 196, heading(36), stampInk);
-        ctx.restore();
-        if (grain.naturalWidth) {
-            ctx.globalAlpha = .75;
-            rect(0, 0, 1200, 630, ctx.createPattern(grain, "repeat"));
-        }
+        rect(440,587,710,3,dark);
         ctx.restore();
     }
 

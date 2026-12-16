@@ -152,7 +152,7 @@ test("poster keeps the report order instead of promoting morgue and cryo", () =>
         title, rank:i+1, total_peers:100, value_label:"12 смен", category:i ? "crew" : "job"
     })));
     assert.deepEqual(Array.from(entries, e => e.rank.rank), [1,2,3]);
-    assert.equal(entries[0].title, "Бессменный сотрудник");
+    assert.equal(entries[0].title, "Есть пульс");
 });
 
 test("a third result supplies the stamp while a Vox feather replaces the duplicate ear disc", () => {
@@ -204,4 +204,60 @@ test("each civilian species has distinct female geometry independent of uniform 
             assert.notDeepEqual(shapes(true), shapes(false), species);
         }
     }
+});
+
+const reportSource = fs.readFileSync(path.join(__dirname, "../static/scripts/wrapped.js"), "utf8");
+function reportHelper(name, next) {
+    const start = reportSource.indexOf("function " + name + "(");
+    const end = reportSource.indexOf("function " + next + "(",start);
+    assert.ok(start >= 0 && end > start);
+    return reportSource.slice(start,end);
+}
+
+test("station and personal quote batches cover the whole pool before repeating", () => {
+    const next = vm.runInNewContext(reportHelper("shufflePhrases","showCount") +
+        reportHelper("nextQuotes","renderQuoteBatch") + "\nnextQuotes");
+    for (const size of [3,4]) {
+        for (const count of [0,1,3,4,5,7,16,17,81,160]) {
+            const list = Object.freeze(Array.from({length:count},(_,id) => ({id})));
+            const deck = [], seen = [];
+            for (let i=0; i<2*count+1; i++) {
+                const page = next(list, deck, size);
+                assert.equal(new Set(page).size, Math.min(size,count));
+                seen.push(...page);
+            }
+            for (let i=0; i<2; i++) {
+                assert.equal(new Set(seen.slice(i*count,(i+1)*count)).size,count);
+            }
+        }
+    }
+});
+
+test("personal notes use measured values and do not invent rankings", () => {
+    const marks = vm.runInNewContext(reportHelper("personalDistinctions","renderDistinctions") +
+        "\npersonalDistinctions");
+    assert.equal(marks({}).length,0);
+    assert.equal(marks({crew:{active_days:29}, deaths:{death_maps:[{total_deaths:0}]}}).length,0);
+    const items = marks({crew:{active_days:30},targeted:{survived_target:2}});
+    assert.equal(items.length,2);
+    assert.ok(items.every(item => !item.rank && item.sketch && item.value));
+});
+
+test("ID cards select department colors, chief trim and special issues by profession", () => {
+    const source = reportSource.slice(reportSource.indexOf("const idSeries ="),reportSource.indexOf("function drawPlayerPoster("));
+    const {playerIdSeries, idSeries} = vm.runInNewContext(source + "\n({playerIdSeries,idSeries})");
+    for (const [job, series] of Object.entries({
+        "Captain":"gold", "Head of Personnel":"civGold", "Head of Security":"secGold",
+        "Blueshield Officer":"blueshield", "Internal Affairs Agent":"int", "Chief Engineer":"engGold",
+        "Station Engineer":"eng", "Security Cadet":"sec", "Medical Doctor":"med",
+        "Chief Medical Officer":"medGold", "Research Director":"scienceGold", "Roboticist":"science",
+        "Quartermaster":"cargoGold", "Shaft Miner":"cargo", "Clown":"clown", "Mime":"mime",
+        "Assistant":"id", "Chef":"civ", "":"guest"
+    })) assert.equal(playerIdSeries(job),series,job);
+    for (const [department, color, emblem] of Object.values(idSeries)) {
+        assert.ok(department);
+        assert.match(color, /^#[0-9a-f]{6}$/i);
+        assert.match(emblem, /^M/);
+    }
+    assert.doesNotMatch(reportHelper("drawPlayerPoster","drawPosterNanotrasenEmblem"), /TAU CETI|idAtlas/);
 });
