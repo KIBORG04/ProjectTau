@@ -261,3 +261,11 @@ test("ID cards select department colors, chief trim and special issues by profes
     }
     assert.doesNotMatch(reportHelper("drawPlayerPoster","drawPosterNanotrasenEmblem"), /TAU CETI|idAtlas/);
 });
+
+test("silicon portraits use separate chassis without changing roboticists", () => {
+    assert.match(draw(crew("Cyborg")), /cyborg-chassis/);
+    assert.match(draw(crew("AI")), /station-core/);
+    assert.match(draw(antag("Malf AI")), /station-core/);
+    assert.notEqual(draw(crew("AI")), draw(antag("Malf AI")));
+    assert.doesNotMatch(draw(crew("Roboticist")), /station-core|cyborg-chassis/);
+});

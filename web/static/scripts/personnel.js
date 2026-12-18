@@ -125,6 +125,12 @@ function personnelCostume(hash, report, notes = [], print = {}) {
         face = eye(241,269,67);
         break;
     case "bot":
+        if (antagonist ? /malf/i.test(role) : /^(ai|cyborg)$/i.test(job)) {
+            const borg = !antagonist && /^cyborg$/i.test(job);
+            accent = borg ? gold : antagonist ? "#ff5544" : "#62ecff";
+            hat = borg ? cyborgChassis() : stationCore(accent, !!antagonist);
+            break;
+        }
         accent = red;
         face = path("M112 197 336 152 387 192 350 350 173 388 111 334Z",steel)
             +path("M132 222 329 180 360 206 328 324 176 357 131 319Z",ink)
@@ -540,7 +546,7 @@ function personnelCostume(hash, report, notes = [], print = {}) {
         if (kind === "science" || kind === "bot") face = "";
         if (kind === "engineer" || kind === "chemist") face = group("translate(31 -113) scale(.92)",face);
     }
-    return {kind, accent, hat, face, collar, effects, shoulder, head, female};
+    return {kind, machine: kind === "bot" && !!hat, accent, hat, face, collar, effects, shoulder, head, female};
 }
 
 // Species are a fixed palette, never raw manifest text. Each head fits the same
@@ -686,7 +692,7 @@ function personnelPortrait(ckey, report = {}, notes = [], print = {}) {
     for (const c of (ckey || "").toLowerCase().replace(/[^a-z0-9]/g, "")) {
         hash = (Math.imul(hash, 31) ^ c.charCodeAt(0)) >>> 0;
     }
-    const {kind, accent, hat, face, collar, effects, shoulder, head, female} = personnelCostume(hash, report, notes, print);
+    const {kind, machine, accent, hat, face, collar, effects, shoulder, head, female} = personnelCostume(hash, report, notes, print);
     const variant = (hash ^ (hash >>> 12)) >>> 0;
     // Large flat shapes leave room for the costume and ranking details.
     const skies = [
@@ -724,7 +730,7 @@ function personnelPortrait(ckey, report = {}, notes = [], print = {}) {
     const skin = head?.skin || ["#f3bc87","#e29d71","#be7854","#ffdaaa"][(hash >>> 4) % 4];
     const hair = ["#30262b","#713b2a","#192937","#75412d"][(hash >>> 7) % 4];
     const plain = !["clown","mime","bot","shadow","nuke","greyling","alien","spider","vampire","vox","ninja","science"].includes(kind);
-    const fullCostume = kind === "cult" || kind === "alien";
+    const fullCostume = machine || kind === "cult" || kind === "alien";
     const stage = kind === "mime" || kind === "clown";
     const suit = "M8 611Q22 477 99 448L221 397 366 354 526 434Q584 459 610 610Z";
     const fringe = [
@@ -846,4 +852,46 @@ function showPersonnelPortrait(image, ckey, report, preview) {
     image.alt = notes[0];
     setPortraitHint(image.parentElement, notes);
     if (preview) setPortraitHint(preview, notes);
+}
+
+function cyborgChassis() {
+    return `<g id="cyborg-chassis" stroke="#101c26" stroke-width="11" stroke-linejoin="round">
+    <path fill="#46667b" d="M0 610V510L68 434 228 390H367L535 440 610 520V610Z"/>
+    <path fill="#f6ac39" d="M0 573V499L65 428 151 420 95 554ZM601 573V499L531 428 450 420 508 554Z"/>
+    <path fill="#162735" d="M173 360H409V463L307 523 173 459Z"/>
+    <path fill="#c3d6d5" d="M98 612 118 481 281 541 454 473 493 612"/>
+    <path stroke-width="15" d="M203 569h119m-119 25h119M442 191l27-132"/>
+    <circle cx="469" cy="59" r="19" fill="#ff6645"/>
+    <g transform="rotate(-7 295 270)">
+    <path fill="#526d7b" d="M79 179H508V335H79Z"/>
+    <path fill="#c6d9d9" d="M110 161 181 86H383L467 149V332L388 423H174L110 337Z"/>
+    <path fill="#708c9c" d="M346 93 395 168 385 323 344 417H390L467 332V149L383 86Z"/>
+    <path fill="#ffb439" d="M191 86H267L246 149H153Z"/>
+    <path fill="#142232" d="M96 191 371 164 432 204 396 305 146 332 96 285Z"/>
+    <path stroke="#ba3529" stroke-width="48" d="M130 251 375 226"/>
+    <path stroke="#ff9563" stroke-width="19" d="M130 251 375 226"/>
+    <circle cx="224" cy="241" r="26" fill="#fff4bd" stroke="#ff5829"/>
+    <path d="M184 354v38m29-42v42m29-44v44m29-47v47"/>
+    <circle cx="450" cy="262" r="51" fill="#efac42"/><circle cx="450" cy="262" r="24" fill="#567487"/>
+    </g></g>`;
+}
+
+function stationCore(light, malfunction) {
+    return `<g id="station-core" stroke="#101c26" stroke-width="12" stroke-linejoin="round">
+    <path fill="none" stroke-width="34" d="M182 129Q58 123 82-20M400 123Q548 98 498-21M143 393Q-9 388 39 620M451 400Q589 405 564 620"/>
+    <path fill="#344f65" d="M98 607V471L160 403H440L502 471V607"/>
+    <path fill="#94acb9" d="M59 137 111 83H483L535 137V403L482 458H111L59 403Z"/>
+    <rect fill="#162839" x="94" y="118" width="405" height="303" rx="42"/>
+    <rect fill="#061724" stroke="${light}" stroke-width="6" x="118" y="144" width="357" height="249" rx="55"/>
+    <g stroke="${light}">
+    <path fill="none" d="M150 267Q295 ${malfunction ? 159 : 90} 443 267Q295 445 150 267Z"/>
+    <circle cx="296" cy="267" r="65" fill="#102939"/>
+    <circle cx="296" cy="267" r="32" fill="${light}"/>
+    <path d="M205 55V83M246 55V83M287 55V83M328 55V83M369 55V83"/>
+    ${malfunction ? '<path d="M137 211h112m83 95h129m-93 22h46M205 346h70"/>' : ""}
+    </g>
+    <circle cx="281" cy="250" r="13" fill="white" stroke="none"/>
+    <path stroke-width="19" d="M150 507H441M150 552H441"/>
+    <path stroke="${light}" d="M156 507h49m10 0h30m-89 45h30"/>
+    </g>`;
 }
