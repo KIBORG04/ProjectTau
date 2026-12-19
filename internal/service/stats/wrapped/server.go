@@ -188,16 +188,18 @@ func newCrewDistSet() *CrewDistSet {
 
 // YearDistributions holds cached peer distributions used for rankings, percentiles, and benchmarks.
 type YearDistributions struct {
-	DossierCandidates []string
-	PlayerCrew        *CrewDistSet
-	CharCrew          *CrewDistSet
+	DamageCredits, CharDamageCredits map[string]int
+	CharAntag                        *YearDistributions // Only role metrics. No account MMR or cache candidates.
+	DossierCandidates                []string
+	PlayerCrew                       *CrewDistSet
+	CharCrew                         *CrewDistSet
 
-	BestCash        *RankedFloatDist
-	WorstDamage     *RankedDist
-	AwardsTotal     *RankedDist
-	CharBestCash    *RankedFloatDist
-	CharWorstDamage *RankedDist
-	CharAwardsTotal *RankedDist
+	BestCash             *RankedFloatDist
+	MostDamagedCount     *RankedDist
+	AwardsTotal          *RankedDist
+	CharBestCash         *RankedFloatDist
+	CharMostDamagedCount *RankedDist
+	CharAwardsTotal      *RankedDist
 
 	AntagRounds          *RankedDist
 	AntagWinrate         *RankedFloatDist
@@ -535,6 +537,7 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 	// Only the summary writes the hall. Merge job leaders after both readers finish.
 	var erroBundle *ErroYearBundle
 	var jobs ServerHallOfFame
+	var rankingErr error
 	var nomChars nominationCharLookup
 	if preview != nil {
 		preview("overview", resp.Overview)
@@ -556,8 +559,11 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 		fillServerHallOfFame(resp, year, dateFrom, dateTo, bounds)
 	}, func(progress Progress) {
 		progress.start(7, serverPhases, "manifest")
-		fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &jobs, &nomChars, progress)
+		rankingErr = fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &jobs, &nomChars, progress)
 	})
+	if rankingErr != nil {
+		return cachedServerWrapped{}, rankingErr
+	}
 	resp.HallOfFame.JobLeaders = jobs.JobLeaders
 	if erroBundle != nil && erroBundle.Telemetry.Available {
 		resp.Telemetry = erroBundle.Telemetry
@@ -3246,9 +3252,9 @@ func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]
 	return charOwner
 }
 
-func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds roundBounds, dists *YearDistributions, hall *ServerHallOfFame, nomChars *nominationCharLookup, progress Progress) {
+func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds roundBounds, dists *YearDistributions, hall *ServerHallOfFame, nomChars *nominationCharLookup, progress Progress) error {
 	if dists == nil {
-		return
+		return nil
 	}
 	if dists.PlayerCrew == nil {
 		dists.PlayerCrew = newCrewDistSet()
@@ -3261,8 +3267,10 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 	for _, pos := range crewPos {
 		crewPosSet[pos] = struct{}{}
 	}
-	soloRoles := ScoredSoloRoles()
-	teamFactions := TeamAntagFactions()
+	conflicts, err := disputedCharacters(bounds, dateFrom, dateTo, nil)
+	if err != nil {
+		return err
+	}
 
 	// 1. Fetch all non-MODE year manifest entries once and build global char -> ckey owner map.
 	var manRows []struct {
@@ -3837,11 +3845,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 	}
 	dists.CharBestCash = buildRankedFloatDist(richCharEntries, 1)
 
-	var dmgPeerRows []struct {
-		Ckey     string
-		CharName string
-		Dmg      int
-	}
+	var dmgPeerRows []damageCreditRow
 	r.Database.Raw(`
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, dmgestkey, dmgestname, dmgestdamage
@@ -3851,7 +3855,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 		)
 		SELECT COALESCE(NULLIF(regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g'), ''), '') AS ckey,
 		       COALESCE(s.dmgestname, '') AS char_name,
-		       MAX(s.dmgestdamage)::int AS dmg
+		       COUNT(*)::int AS credits
 		FROM dedup_scores s
 		JOIN roots r ON r.round_id = s.root_id
 		WHERE r.date BETWEEN ? AND ?
@@ -3860,46 +3864,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 		GROUP BY 1, 2
 		ORDER BY 1, 2;
 	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&dmgPeerRows)
-	dmgPlayerMax := make(map[string]int, len(dmgPeerRows))
-	dmgPlayerDisp := make(map[string]string, len(dmgPeerRows))
-	dmgCharMax := make(map[string]int, len(dmgPeerRows))
-	dmgCharDisp := make(map[string]string, len(dmgPeerRows))
-	for _, dr := range dmgPeerRows {
-		cleanName := CleanText(dr.CharName)
-		charKey := strings.ToLower(cleanName)
-		pKey, pDisp := "", ""
-		if dr.Ckey != "" {
-			pKey, pDisp = "ckey:"+dr.Ckey, dr.Ckey
-		} else if charKey != "" {
-			pKey, pDisp = entityFor(charKey, cleanName)
-		}
-		if pKey != "" {
-			if dmgPlayerDisp[pKey] == "" {
-				dmgPlayerDisp[pKey] = pDisp
-			}
-			if dr.Dmg > dmgPlayerMax[pKey] {
-				dmgPlayerMax[pKey] = dr.Dmg
-			}
-		}
-		if charKey != "" && !isStationMobOrJunk(cleanName) {
-			if dmgCharDisp[charKey] == "" {
-				dmgCharDisp[charKey] = cleanName
-			}
-			if dr.Dmg > dmgCharMax[charKey] {
-				dmgCharMax[charKey] = dr.Dmg
-			}
-		}
-	}
-	dmgEntries := make([]peerIntEntry, 0, len(dmgPlayerMax))
-	for k, dmg := range dmgPlayerMax {
-		dmgEntries = append(dmgEntries, peerIntEntry{name: dmgPlayerDisp[k], val: dmg, isChar: !strings.HasPrefix(k, "ckey:")})
-	}
-	dists.WorstDamage = buildRankedIntDist(dmgEntries, 1, 1, 1)
-	dmgCharEntries := make([]peerIntEntry, 0, len(dmgCharMax))
-	for k, dmg := range dmgCharMax {
-		dmgCharEntries = append(dmgCharEntries, peerIntEntry{name: dmgCharDisp[k], val: dmg, isChar: true})
-	}
-	dists.CharWorstDamage = buildRankedIntDist(dmgCharEntries, 1, 1, 1)
+	setDamageCredits(dists, dmgPeerRows, conflicts, entityFor)
 
 	// 9. Medals + Achievements per recipient key/name
 	var awardRows []struct {
@@ -3971,205 +3936,10 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 	dists.CharAwardsTotal = buildRankedIntDist(awardCharEntries, 1, 1, 1)
 
 	progress.start(10, serverPhases, "ranks")
-	// 10. Antagonist distributions (matching fillPlayerAntag logic exactly)
-	var antagRaw []struct {
-		MindCkey    string
-		RoundID     int32
-		FactionID   int32
-		FactionName string
-		RoleName    string
-		Win         int
-		IsScored    int
-	}
-	r.Database.Raw(`
-		SELECT DISTINCT ON (rl.mind_ckey, f.root_id, rl.role_name, f.faction_name)
-			rl.mind_ckey,
-			f.root_id AS round_id,
-			f.id AS faction_id,
-			f.faction_name,
-			rl.role_name,
-			(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
-			      WHEN f.faction_name IN ? THEN f.victory
-			      WHEN rl.role_name IN ? THEN rl.victory
-			      ELSE rl.victory END) AS win,
-			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_scored
-		FROM roles rl
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND f.root_id BETWEEN ? AND ?
-		  AND rl.mind_ckey <> ''
-		  AND f.faction_name NOT IN ?
-		ORDER BY rl.mind_ckey, f.root_id, rl.role_name, f.faction_name, rl.id;
-	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, NonAntagFactions()).Scan(&antagRaw)
-
-	type rfKey struct{ roundID, factionID int32 }
-	type antagAcc struct {
-		rounds         map[int32]struct{}
-		scoredRounds   map[int32]int
-		scoredFactions map[rfKey]int
-		roleRounds     map[string]map[int32]struct{}
-	}
-	byCkey := make(map[string]*antagAcc)
-	for _, ar := range antagRaw {
-		acc, ok := byCkey[ar.MindCkey]
-		if !ok {
-			acc = &antagAcc{
-				rounds:         make(map[int32]struct{}),
-				scoredRounds:   make(map[int32]int),
-				scoredFactions: make(map[rfKey]int),
-				roleRounds:     make(map[string]map[int32]struct{}),
-			}
-			byCkey[ar.MindCkey] = acc
-		}
-		acc.rounds[ar.RoundID] = struct{}{}
-		if acc.roleRounds[ar.RoleName] == nil {
-			acc.roleRounds[ar.RoleName] = make(map[int32]struct{})
-		}
-		acc.roleRounds[ar.RoleName][ar.RoundID] = struct{}{}
-
-		if ar.IsScored == 1 {
-			prev, exists := acc.scoredRounds[ar.RoundID]
-			if !exists || ar.Win > prev {
-				acc.scoredRounds[ar.RoundID] = ar.Win
-			}
-			fk := rfKey{ar.RoundID, ar.FactionID}
-			if _, exists := acc.scoredFactions[fk]; !exists {
-				acc.scoredFactions[fk] = ar.Win
-			}
-		}
-	}
-
-	antagRoundEntries := make([]peerIntEntry, 0, len(byCkey))
-	wrEntries8 := make([]peerFloatEntry, 0)
-	wrEntries5 := make([]peerFloatEntry, 0)
-	deltaEntries := make([]peerIntEntry, 0)
-	byAntagRole := make(map[string][]peerIntEntry)
-
-	for ckey, acc := range byCkey {
-		antagRoundEntries = append(antagRoundEntries, peerIntEntry{name: ckey, val: len(acc.rounds)})
-		for roleName, rset := range acc.roleRounds {
-			byAntagRole[roleName] = append(byAntagRole[roleName], peerIntEntry{name: ckey, val: len(rset)})
-		}
-		if len(acc.scoredRounds) >= 5 {
-			wins := 0
-			for _, w := range acc.scoredRounds {
-				if w == 1 {
-					wins++
-				}
-			}
-			wr := roundPct(wins, len(acc.scoredRounds))
-			wrEntries5 = append(wrEntries5, peerFloatEntry{name: ckey, val: wr, tieVal: len(acc.scoredRounds)})
-			if len(acc.scoredRounds) >= 8 {
-				wrEntries8 = append(wrEntries8, peerFloatEntry{name: ckey, val: wr, tieVal: len(acc.scoredRounds)})
-			}
-		}
-		delta := 0
-		for _, w := range acc.scoredFactions {
-			if w == 1 {
-				delta += 25
-			} else {
-				delta -= 30
-			}
-		}
-		if delta > 0 {
-			deltaEntries = append(deltaEntries, peerIntEntry{name: ckey, val: delta})
-		}
-	}
-	dists.DossierCandidates = dossierCandidates(playerAcc.crewRounds, antagRoundEntries)
-	dists.AntagRounds = buildRankedIntDist(antagRoundEntries, 1, 1, 1)
-	if len(wrEntries8) >= 10 {
-		dists.AntagWinrate = buildRankedFloatDist(wrEntries8, 5)
-		dists.AntagWinrateMinGames = 8
-	} else {
-		dists.AntagWinrate = buildRankedFloatDist(wrEntries5, 3)
-		dists.AntagWinrateMinGames = 5
-	}
-	dists.YearMMRDelta = buildRankedIntDist(deltaEntries, 1, 1, 1)
-	for roleName, entries := range byAntagRole {
-		if d := buildRankedIntDist(entries, 2, 1, 15); d != nil {
-			dists.AntagRoleCounts[roleName] = d
-		}
-	}
-
-	// TC spent, Completed objectives, Ling victims
-	var tcRows []struct {
-		Ckey string
-		Val  int
-	}
-	r.Database.Raw(`
-		WITH yr_roles AS MATERIALIZED (
-			SELECT rl.id, rl.mind_ckey
-			FROM roles rl
-			JOIN factions f ON f.id = rl.owner_id
-			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND f.root_id BETWEEN ? AND ?
-			  AND rl.mind_ckey <> ''
-		)
-		SELECT rl.mind_ckey AS ckey, COALESCE(SUM(ui.spent_tc), 0)::int AS val
-		FROM uplink_infos ui
-		JOIN yr_roles rl ON rl.id = ui.role_id
-		GROUP BY rl.mind_ckey
-		HAVING COALESCE(SUM(ui.spent_tc), 0) > 0;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&tcRows)
-	tcEntries := make([]peerIntEntry, 0, len(tcRows))
-	for _, tr := range tcRows {
-		tcEntries = append(tcEntries, peerIntEntry{name: tr.Ckey, val: tr.Val})
-	}
-	dists.TCSpent = buildRankedIntDist(tcEntries, 1, 1, 1)
-
-	var objRows []struct {
-		Ckey string
-		Val  int
-	}
-	r.Database.Raw(`
-		WITH yr_roles AS MATERIALIZED (
-			SELECT rl.id, rl.mind_ckey
-			FROM roles rl
-			JOIN factions f ON f.id = rl.owner_id
-			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND f.root_id BETWEEN ? AND ?
-			  AND rl.mind_ckey <> ''
-		)
-		SELECT rl.mind_ckey AS ckey, COUNT(*)::int AS val
-		FROM role_objectives ro
-		JOIN yr_roles rl ON rl.id = ro.owner_id
-		WHERE ro.completed IN ?
-		GROUP BY rl.mind_ckey;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, stats.ObjectiveWIN).Scan(&objRows)
-	objEntries := make([]peerIntEntry, 0, len(objRows))
-	for _, or := range objRows {
-		objEntries = append(objEntries, peerIntEntry{name: or.Ckey, val: or.Val})
-	}
-	dists.ObjectivesDone = buildRankedIntDist(objEntries, 2, 1, 15)
-
-	var lingRows []struct {
-		Ckey string
-		Val  int
-	}
-	r.Database.Raw(`
-		WITH yr_roles AS MATERIALIZED (
-			SELECT rl.id, rl.mind_ckey
-			FROM roles rl
-			JOIN factions f ON f.id = rl.owner_id
-			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND f.root_id BETWEEN ? AND ?
-			  AND rl.mind_ckey <> ''
-		)
-		SELECT rl.mind_ckey AS ckey, COALESCE(SUM(ci.victims_number), 0)::int AS val
-		FROM changeling_infos ci
-		JOIN yr_roles rl ON rl.id = ci.role_id
-		GROUP BY rl.mind_ckey
-		HAVING COALESCE(SUM(ci.victims_number), 0) > 0;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&lingRows)
-	lingEntries := make([]peerIntEntry, 0, len(lingRows))
-	for _, lr := range lingRows {
-		lingEntries = append(lingEntries, peerIntEntry{name: lr.Ckey, val: lr.Val})
-	}
-	dists.LingVictims = buildRankedIntDist(lingEntries, 1, 1, 1)
+	accountRounds := fillAntagDistributions(dists, dateFrom, dateTo, bounds, false, nil)
+	dists.DossierCandidates = dossierCandidates(playerAcc.crewRounds, accountRounds)
+	dists.CharAntag = &YearDistributions{}
+	fillAntagDistributions(dists.CharAntag, dateFrom, dateTo, bounds, true, conflicts)
 
 	var activeCkeys []string
 	r.Database.Raw(`
@@ -4237,6 +4007,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 		mmrEntries = append(mmrEntries, peerIntEntry{name: mr.Ckey, val: mr.MMR})
 	}
 	dists.MMRGlobal = buildRankedIntDist(mmrEntries, 1, 1, 1)
+	return nil
 }
 
 func filterPositiveCounts(items []NameCount) []NameCount {
@@ -4247,4 +4018,315 @@ func filterPositiveCounts(items []NameCount) []NameCount {
 		}
 	}
 	return out
+}
+
+// Unknown ckeys do not establish a second owner. Check all keyed sources
+// for the selected year, grouping spelling variants before counting owners.
+func disputedCharacters(bounds roundBounds, from, to string, variants []string) (map[string]bool, error) {
+	query := r.Database.Raw(`
+ SELECT DISTINCT evidence.raw_name, evidence.ck FROM (
+ SELECT f.root_id,rl.mind_name AS raw_name,rl.mind_ckey AS ck FROM roles rl JOIN factions f ON f.id=rl.owner_id
+ UNION ALL SELECT root_id,name,key FROM achievements
+ UNION ALL SELECT root_id,target_name,key FROM medals
+ UNION ALL SELECT root_id,richestname,richestkey FROM scores
+ UNION ALL SELECT root_id,dmgestname,dmgestkey FROM scores
+ ) evidence JOIN roots r ON r.round_id=evidence.root_id
+ WHERE evidence.root_id BETWEEN ? AND ? AND r.date BETWEEN ? AND ?
+ AND evidence.ck <> '' AND evidence.raw_name <> ''`, bounds.MinID, bounds.MaxID, from, to)
+	scoped := r.Database.Table("(?) AS claims", query)
+	if len(variants) > 0 {
+		scoped = scoped.Where("lower(raw_name) IN ?", variants)
+	}
+	var rows []characterClaim
+	if err := scoped.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return conflictingClaims(rows), nil
+}
+
+type characterClaim struct{ RawName, Ck string }
+
+func conflictingClaims(rows []characterClaim) map[string]bool {
+	owners := map[string]string{}
+	conflicts := map[string]bool{}
+	for _, row := range rows {
+		name, ck := CanonicalKey(row.RawName), NormalizeCkey(row.Ck)
+		if name == "" || ck == "" {
+			continue
+		}
+		if prev := owners[name]; prev != "" && prev != ck {
+			conflicts[name] = true
+		}
+		owners[name] = ck
+	}
+	return conflicts
+}
+
+func fillAntagDistributions(dists *YearDistributions, dateFrom, dateTo string, bounds roundBounds, characters bool, conflicts map[string]bool) []peerIntEntry {
+	soloRoles := ScoredSoloRoles()
+	teamFactions := TeamAntagFactions()
+	dists.AntagRoleCounts = make(map[string]*RankedDist)
+	source := r.Database.Table("roles").Select("id, owner_id, role_name, victory, mind_ckey")
+	if characters {
+		const canonicalName = `replace(replace(lower(btrim(mind_name)), '&#39;', ''''), '&#34;', '"')`
+		source = r.Database.Table("roles").Select("id, owner_id, role_name, victory, " + canonicalName + " AS mind_ckey")
+		if len(conflicts) > 0 {
+			names := make([]string, 0, len(conflicts))
+			for name := range conflicts {
+				names = append(names, name)
+			}
+			source = source.Where(canonicalName+" NOT IN ?", names)
+		}
+	}
+	// 10. Antagonist distributions (matching fillPlayerAntag logic exactly)
+	var antagRaw []struct {
+		MindCkey    string
+		RoundID     int32
+		FactionID   int32
+		FactionName string
+		RoleName    string
+		Win         int
+		IsScored    int
+	}
+	r.Database.Raw(`
+		SELECT DISTINCT ON (rl.mind_ckey, f.root_id, rl.role_name, f.faction_name)
+			rl.mind_ckey,
+			f.root_id AS round_id,
+			f.id AS faction_id,
+			f.faction_name,
+			rl.role_name,
+			(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
+			      WHEN f.faction_name IN ? THEN f.victory
+			      WHEN rl.role_name IN ? THEN rl.victory
+			      ELSE rl.victory END) AS win,
+			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_scored
+		FROM (?) rl
+		JOIN factions f ON f.id = rl.owner_id
+		JOIN roots r ON r.round_id = f.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?
+		  AND rl.mind_ckey <> ''
+		  AND f.faction_name NOT IN ?
+		ORDER BY rl.mind_ckey, f.root_id, rl.role_name, f.faction_name, rl.id;
+	`, teamFactions, soloRoles, teamFactions, soloRoles, source, dateFrom, dateTo, bounds.MinID, bounds.MaxID, NonAntagFactions()).Scan(&antagRaw)
+
+	type rfKey struct{ roundID, factionID int32 }
+	type antagAcc struct {
+		rounds         map[int32]struct{}
+		scoredRounds   map[int32]int
+		scoredFactions map[rfKey]int
+		roleRounds     map[string]map[int32]struct{}
+	}
+	byCkey := make(map[string]*antagAcc)
+	for _, ar := range antagRaw {
+		acc, ok := byCkey[ar.MindCkey]
+		if !ok {
+			acc = &antagAcc{
+				rounds:         make(map[int32]struct{}),
+				scoredRounds:   make(map[int32]int),
+				scoredFactions: make(map[rfKey]int),
+				roleRounds:     make(map[string]map[int32]struct{}),
+			}
+			byCkey[ar.MindCkey] = acc
+		}
+		acc.rounds[ar.RoundID] = struct{}{}
+		if acc.roleRounds[ar.RoleName] == nil {
+			acc.roleRounds[ar.RoleName] = make(map[int32]struct{})
+		}
+		acc.roleRounds[ar.RoleName][ar.RoundID] = struct{}{}
+
+		if ar.IsScored == 1 {
+			prev, exists := acc.scoredRounds[ar.RoundID]
+			if !exists || ar.Win > prev {
+				acc.scoredRounds[ar.RoundID] = ar.Win
+			}
+			fk := rfKey{ar.RoundID, ar.FactionID}
+			if _, exists := acc.scoredFactions[fk]; !exists {
+				acc.scoredFactions[fk] = ar.Win
+			}
+		}
+	}
+
+	antagRoundEntries := make([]peerIntEntry, 0, len(byCkey))
+	wrEntries8 := make([]peerFloatEntry, 0)
+	wrEntries5 := make([]peerFloatEntry, 0)
+	deltaEntries := make([]peerIntEntry, 0)
+	byAntagRole := make(map[string][]peerIntEntry)
+
+	for ckey, acc := range byCkey {
+		antagRoundEntries = append(antagRoundEntries, peerIntEntry{name: ckey, isChar: characters, val: len(acc.rounds)})
+		for roleName, rset := range acc.roleRounds {
+			byAntagRole[roleName] = append(byAntagRole[roleName], peerIntEntry{name: ckey, isChar: characters, val: len(rset)})
+		}
+		if len(acc.scoredRounds) >= 5 {
+			wins := 0
+			for _, w := range acc.scoredRounds {
+				if w == 1 {
+					wins++
+				}
+			}
+			wr := roundPct(wins, len(acc.scoredRounds))
+			wrEntries5 = append(wrEntries5, peerFloatEntry{name: ckey, isChar: characters, val: wr, tieVal: len(acc.scoredRounds)})
+			if len(acc.scoredRounds) >= 8 {
+				wrEntries8 = append(wrEntries8, peerFloatEntry{name: ckey, isChar: characters, val: wr, tieVal: len(acc.scoredRounds)})
+			}
+		}
+		delta := 0
+		for _, w := range acc.scoredFactions {
+			if w == 1 {
+				delta += 25
+			} else {
+				delta -= 30
+			}
+		}
+		if delta > 0 {
+			deltaEntries = append(deltaEntries, peerIntEntry{name: ckey, isChar: characters, val: delta})
+		}
+	}
+
+	dists.AntagRounds = buildRankedIntDist(antagRoundEntries, 1, 1, 1)
+	if len(wrEntries8) >= 10 {
+		dists.AntagWinrate = buildRankedFloatDist(wrEntries8, 5)
+		dists.AntagWinrateMinGames = 8
+	} else {
+		dists.AntagWinrate = buildRankedFloatDist(wrEntries5, 3)
+		dists.AntagWinrateMinGames = 5
+	}
+	dists.YearMMRDelta = buildRankedIntDist(deltaEntries, 1, 1, 1)
+	for roleName, entries := range byAntagRole {
+		if d := buildRankedIntDist(entries, 2, 1, 15); d != nil {
+			dists.AntagRoleCounts[roleName] = d
+		}
+	}
+
+	// TC spent, Completed objectives, Ling victims
+	var tcRows []struct {
+		Ckey string
+		Val  int
+	}
+	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id, rl.mind_ckey
+			FROM (?) rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+			  AND rl.mind_ckey <> ''
+		)
+		SELECT rl.mind_ckey AS ckey, COALESCE(SUM(ui.spent_tc), 0)::int AS val
+		FROM uplink_infos ui
+		JOIN yr_roles rl ON rl.id = ui.role_id
+		GROUP BY rl.mind_ckey
+		HAVING COALESCE(SUM(ui.spent_tc), 0) > 0;
+	`, source, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&tcRows)
+	tcEntries := make([]peerIntEntry, 0, len(tcRows))
+	for _, tr := range tcRows {
+		tcEntries = append(tcEntries, peerIntEntry{name: tr.Ckey, isChar: characters, val: tr.Val})
+	}
+	dists.TCSpent = buildRankedIntDist(tcEntries, 1, 1, 1)
+
+	var objRows []struct {
+		Ckey string
+		Val  int
+	}
+	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id, rl.mind_ckey
+			FROM (?) rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+			  AND rl.mind_ckey <> ''
+		)
+		SELECT rl.mind_ckey AS ckey, COUNT(*)::int AS val
+		FROM role_objectives ro
+		JOIN yr_roles rl ON rl.id = ro.owner_id
+		WHERE ro.completed IN ?
+		GROUP BY rl.mind_ckey;
+	`, source, dateFrom, dateTo, bounds.MinID, bounds.MaxID, stats.ObjectiveWIN).Scan(&objRows)
+	objEntries := make([]peerIntEntry, 0, len(objRows))
+	for _, or := range objRows {
+		objEntries = append(objEntries, peerIntEntry{name: or.Ckey, isChar: characters, val: or.Val})
+	}
+	dists.ObjectivesDone = buildRankedIntDist(objEntries, 2, 1, 15)
+
+	var lingRows []struct {
+		Ckey string
+		Val  int
+	}
+	r.Database.Raw(`
+		WITH yr_roles AS MATERIALIZED (
+			SELECT rl.id, rl.mind_ckey
+			FROM (?) rl
+			JOIN factions f ON f.id = rl.owner_id
+			JOIN roots r ON r.round_id = f.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND f.root_id BETWEEN ? AND ?
+			  AND rl.mind_ckey <> ''
+		)
+		SELECT rl.mind_ckey AS ckey, COALESCE(SUM(ci.victims_number), 0)::int AS val
+		FROM changeling_infos ci
+		JOIN yr_roles rl ON rl.id = ci.role_id
+		GROUP BY rl.mind_ckey
+		HAVING COALESCE(SUM(ci.victims_number), 0) > 0;
+	`, source, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&lingRows)
+	lingEntries := make([]peerIntEntry, 0, len(lingRows))
+	for _, lr := range lingRows {
+		lingEntries = append(lingEntries, peerIntEntry{name: lr.Ckey, isChar: characters, val: lr.Val})
+	}
+	dists.LingVictims = buildRankedIntDist(lingEntries, 1, 1, 1)
+
+	return antagRoundEntries
+}
+
+type damageCreditRow struct {
+	Ckey, CharName string
+	Credits        int
+}
+
+func setDamageCredits(dists *YearDistributions, dmgPeerRows []damageCreditRow, conflicts map[string]bool, entityFor func(string, string) (string, string)) {
+	dmgPlayerSum := make(map[string]int, len(dmgPeerRows))
+	dmgPlayerDisp := make(map[string]string, len(dmgPeerRows))
+	dmgCharSum := make(map[string]int, len(dmgPeerRows))
+	dmgCharDisp := make(map[string]string, len(dmgPeerRows))
+	for _, dr := range dmgPeerRows {
+		if dr.Credits <= 0 {
+			continue
+		}
+		cleanName := CleanText(dr.CharName)
+		charKey := strings.ToLower(cleanName)
+		pKey, pDisp := "", ""
+		if dr.Ckey != "" {
+			pKey, pDisp = "ckey:"+dr.Ckey, dr.Ckey
+		} else if charKey != "" && !conflicts[charKey] {
+			pKey, pDisp = entityFor(charKey, cleanName)
+		}
+		if pKey != "" {
+			if dmgPlayerDisp[pKey] == "" {
+				dmgPlayerDisp[pKey] = pDisp
+			}
+			dmgPlayerSum[pKey] += dr.Credits
+		}
+		if charKey != "" && !conflicts[charKey] && !isStationMobOrJunk(cleanName) {
+			if dmgCharDisp[charKey] == "" {
+				dmgCharDisp[charKey] = cleanName
+			}
+			dmgCharSum[charKey] += dr.Credits
+		}
+	}
+	dmgEntries := make([]peerIntEntry, 0, len(dmgPlayerSum))
+	for k, dmg := range dmgPlayerSum {
+		dmgEntries = append(dmgEntries, peerIntEntry{name: dmgPlayerDisp[k], val: dmg, isChar: !strings.HasPrefix(k, "ckey:")})
+	}
+	dists.MostDamagedCount = buildRankedIntDist(dmgEntries, 1, 1, 1)
+	dmgCharEntries := make([]peerIntEntry, 0, len(dmgCharSum))
+	for k, dmg := range dmgCharSum {
+		dmgCharEntries = append(dmgCharEntries, peerIntEntry{name: dmgCharDisp[k], val: dmg, isChar: true})
+	}
+	dists.CharMostDamagedCount = buildRankedIntDist(dmgCharEntries, 1, 1, 1)
+
+	dists.DamageCredits = dmgPlayerSum
+	dists.CharDamageCredits = dmgCharSum
 }

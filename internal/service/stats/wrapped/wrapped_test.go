@@ -672,6 +672,35 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		t.Errorf("expected SearchOmnibox('carl') to return matches")
 	}
 
+	// A character-only dossier must reproduce the character podium without
+	// leaking the account's other roles, arena or global rating.
+	dist := wrapped.GetYearDistributions(2026)
+	if dist == nil || dist.CharAntag == nil || dist.CharAntag.AntagRounds == nil {
+		t.Fatal("missing character role distribution")
+	}
+	board := dist.CharAntag.AntagRounds
+	roleReport, roleErr := wrapped.GetPlayerWrapped(2026, "", []string{board.LeaderName})
+	if roleErr != nil {
+		t.Fatal(roleErr)
+	}
+	if !roleReport.HasAntagData || roleReport.Antag.AntagRounds != board.LeaderVal || roleReport.Ckey != "" || roleReport.HasArenaData || roleReport.MMR != 0 {
+		t.Fatalf("character role mismatch: rounds=%d, expected=%d, disputed=%v", roleReport.Antag.AntagRounds, board.LeaderVal, roleReport.DisputedName)
+	}
+	var months int
+	for _, m := range roleReport.Crew.Monthly {
+		months += m.AntagRounds
+	}
+	if months != board.LeaderVal || len(roleReport.Antag.TopRoles) == 0 {
+		t.Fatalf("invalid monthly or role breakdown: %d", months)
+	}
+	if dist.CharMostDamagedCount == nil {
+		t.Fatal("missing character credit distribution")
+	}
+	damageReport, damageErr := wrapped.GetPlayerWrapped(2026, "", []string{dist.CharMostDamagedCount.LeaderName})
+	if damageErr != nil || damageReport.Crew.MostDamagedCount != dist.CharMostDamagedCount.LeaderVal {
+		t.Fatalf("damage credit mismatch: %v", damageErr)
+	}
+
 	// Character-based Player Wrapped: Carl Reid
 	plr, err := wrapped.GetPlayerWrapped(2026, "", []string{"Carl Reid"})
 	if err != nil {

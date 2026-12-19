@@ -18,7 +18,7 @@ import (
 const (
 	crewThreshold  = 100
 	antagThreshold = 50
-	dossierVersion = 2
+	dossierVersion = 3
 	dossierKind    = "dossiers"
 	archiveBudget  = 20 << 20
 )

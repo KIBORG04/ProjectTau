@@ -174,17 +174,17 @@ func TestBuildNominationLeaders(t *testing.T) {
 				"Карго":  mkInt("raredept", 3, false), // < 4: filtered by qualifiesForRoleRank
 			},
 		},
-		ArenaKills:     mkInt("gladiator", 42, false),
-		BestCash:       mkFloat("richchar", 9000, 0),
-		WorstDamage:    mkInt("sponge", 800, true),
-		AwardsTotal:    mkInt("hero", 14, false),
-		AntagRounds:    mkInt("agent", 30, false),
-		AntagWinrate:   mkFloat("winner", 75.0, 12),
-		TCSpent:        mkInt("shopper", 200, false),
-		ObjectivesDone: mkInt("doer", 45, false),
-		LingVictims:    mkInt("ling", 16, false),
-		YearMMRDelta:   mkInt("climber", 180, false),
-		MMRGlobal:      mkInt("topmmr", 1500, false),
+		ArenaKills:       mkInt("gladiator", 42, false),
+		BestCash:         mkFloat("richchar", 9000, 0),
+		MostDamagedCount: mkInt("sponge", 800, true),
+		AwardsTotal:      mkInt("hero", 14, false),
+		AntagRounds:      mkInt("agent", 30, false),
+		AntagWinrate:     mkFloat("winner", 75.0, 12),
+		TCSpent:          mkInt("shopper", 200, false),
+		ObjectivesDone:   mkInt("doer", 45, false),
+		LingVictims:      mkInt("ling", 16, false),
+		YearMMRDelta:     mkInt("climber", 180, false),
+		MMRGlobal:        mkInt("topmmr", 1500, false),
 		AntagRoleCounts: map[string]*RankedDist{
 			"Traitor":     mkInt("tr1", 20, false),
 			"TraitorChan": mkInt("tr2", 12, false),
@@ -236,7 +236,7 @@ func TestBuildNominationLeaders(t *testing.T) {
 	if _, exists := byTitle["RareRole"]; exists {
 		t.Fatalf("expected rare antag role (<4) to be excluded")
 	}
-	if b, ok := byTitle["Губка для урона (рекорд)"]; !ok || b.Leaders[0].Character != "sponge" || b.Leaders[0].Ckey != "" {
+	if b, ok := byTitle["Губка для урона"]; !ok || b.Leaders[0].Character != "sponge" || b.Leaders[0].Ckey != "" {
 		t.Fatalf("expected Character field for IsChar leader, got %+v", b)
 	}
 	if b, ok := byTitle["Работяга года (смены)"]; !ok || b.Leaders[0].Ckey != "alpha" || b.Leaders[0].Character != "Alpha Main" {
@@ -270,4 +270,32 @@ func TestBuildNominationLeaders(t *testing.T) {
 			t.Fatalf("MMRGlobal must be hidden for past year %d", curYear-1)
 		}
 	}
+}
+
+func TestDamageCreditsByIdentity(t *testing.T) {
+	d := &YearDistributions{}
+	resolve := func(key, display string) (string, string) { return "char:" + key, display }
+	for _, rows := range [][]damageCreditRow{nil, {{"none", "Nobody", 0}}} {
+		setDamageCredits(d, rows, nil, resolve)
+		if d.MostDamagedCount != nil || d.CharMostDamagedCount != nil {
+			t.Fatal("empty damage credits produced a rank")
+		}
+	}
+	setDamageCredits(d, []damageCreditRow{
+		{"alpha", "Alice Green", 2}, {"alpha", "Bea White", 3}, {"beta", "Chris Black", 4},
+		{"gamma", "Dean Snow", 2}, {"delta", "Erin Grey", 2}, {"", "Shared Name", 9},
+	}, map[string]bool{"shared name": true}, resolve)
+	if d.DamageCredits["ckey:alpha"] != 5 || d.CharDamageCredits["alice green"] != 2 || d.CharMostDamagedCount.LeaderVal != 4 {
+		t.Fatal("character and player credits must aggregate separately")
+	}
+	for _, b := range buildNominationLeaders(2026, d, &nominationCharLookup{}) {
+		if b.Title != "Губка для урона" {
+			continue
+		}
+		if len(b.Leaders) != 4 || b.Leaders[0].Value != "5 раз" || b.Leaders[3].Rank != 3 || b.Leaders[3].Value != "2 раза" {
+			t.Fatalf("credit podium: %+v", b.Leaders)
+		}
+		return
+	}
+	t.Fatal("missing credit podium")
 }

@@ -214,7 +214,7 @@ func buildNominationLeaders(year int, dists *YearDistributions, chars *nominatio
 	fmtShifts := func(v int) string { return PluralRu(v, "смена", "смены", "смен") }
 	fmtDays := func(v int) string { return PluralRu(v, "день", "дня", "дней") }
 	fmtJobs := func(v int) string { return PluralRu(v, "профа", "профы", "проф") }
-	fmtTimes := func(v int) string { return fmt.Sprintf("%d раз", v) }
+	fmtTimes := func(v int) string { return PluralRu(v, "раз", "раза", "раз") }
 	fmtFrags := func(v int) string { return PluralRu(v, "фраг", "фрага", "фрагов") }
 	fmtDeaths := func(v int) string { return PluralRu(v, "смерть", "смерти", "смертей") }
 	fmtComms := func(v int) string { return fmt.Sprintf("%d сообщ.", v) }
@@ -253,7 +253,7 @@ func buildNominationLeaders(year int, dists *YearDistributions, chars *nominatio
 		add(buildIntNomination(gCombat, "Корреспондент Центкома", "fa-fax", "nt", crew.FaxesSent, fmtFaxes, mainChar, false))
 	}
 	add(buildFloatNomination(gCombat, "Богатейший чек смены", "fa-sack-dollar", "gold", dists.BestCash, fmtCash, fmtCash, nil, mainChar))
-	add(buildIntNomination(gCombat, "Губка для урона (рекорд)", "fa-burst", "medbay", dists.WorstDamage, func(v int) string { return fmt.Sprintf("%d урона", v) }, mainChar, false))
+	add(buildIntNomination(gCombat, "Губка для урона", "fa-burst", "medbay", dists.MostDamagedCount, fmtTimes, mainChar, false))
 	add(buildIntNomination(gCombat, "Награды и ачивки года", "fa-medal", "gold", dists.AwardsTotal, fmtAwards, mainChar, false))
 
 	// 3. Лидеры отделов

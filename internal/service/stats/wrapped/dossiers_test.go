@@ -119,14 +119,14 @@ func TestFillPlayerRankingsLeaderScope(t *testing.T) {
 		CharCrew: &CrewDistSet{
 			CrewShifts: &RankedDist{ValuesDesc: []int{40, 15}, Mean: 27.5, LeaderName: "Wally Tudor", LeaderVal: 40},
 		},
-		BestCash:        &RankedFloatDist{ValuesDesc: []float64{9000, 1000}, Mean: 5000, LeaderName: "richckey", LeaderVal: 9000},
-		CharBestCash:    &RankedFloatDist{ValuesDesc: []float64{9000, 1000}, Mean: 5000, LeaderName: "Richie Rich", LeaderVal: 9000},
-		WorstDamage:     &RankedDist{ValuesDesc: []int{500, 150}, Mean: 325, LeaderName: "tankckey", LeaderVal: 500},
-		CharWorstDamage: &RankedDist{ValuesDesc: []int{500, 150}, Mean: 325, LeaderName: "Damage Sponge", LeaderVal: 500},
-		AwardsTotal:     &RankedDist{ValuesDesc: []int{12, 3}, Mean: 7.5, LeaderName: "medalckey", LeaderVal: 12},
-		CharAwardsTotal: &RankedDist{ValuesDesc: []int{12, 3}, Mean: 7.5, LeaderName: "Hero Name", LeaderVal: 12},
-		AntagRounds:     &RankedDist{ValuesDesc: []int{30, 10}, Mean: 20, LeaderName: "traitorckey", LeaderVal: 30},
-		ArenaKills:      &RankedDist{ValuesDesc: []int{25, 25, 5}, Mean: 18.3, LeaderName: "arenackey", LeaderVal: 25},
+		BestCash:             &RankedFloatDist{ValuesDesc: []float64{9000, 1000}, Mean: 5000, LeaderName: "richckey", LeaderVal: 9000},
+		CharBestCash:         &RankedFloatDist{ValuesDesc: []float64{9000, 1000}, Mean: 5000, LeaderName: "Richie Rich", LeaderVal: 9000},
+		MostDamagedCount:     &RankedDist{ValuesDesc: []int{5, 2}, Mean: 3.5, LeaderName: "tankckey", LeaderVal: 5},
+		CharMostDamagedCount: &RankedDist{ValuesDesc: []int{5, 2}, Mean: 3.5, LeaderName: "Damage Sponge", LeaderVal: 5},
+		AwardsTotal:          &RankedDist{ValuesDesc: []int{12, 3}, Mean: 7.5, LeaderName: "medalckey", LeaderVal: 12},
+		CharAwardsTotal:      &RankedDist{ValuesDesc: []int{12, 3}, Mean: 7.5, LeaderName: "Hero Name", LeaderVal: 12},
+		AntagRounds:          &RankedDist{ValuesDesc: []int{30, 10}, Mean: 20, LeaderName: "traitorckey", LeaderVal: 30},
+		ArenaKills:           &RankedDist{ValuesDesc: []int{25, 25, 5}, Mean: 18.3, LeaderName: "arenackey", LeaderVal: 25},
 	}
 
 	find := func(items []PlayerRankingItem, title string) *PlayerRankingItem {
@@ -145,19 +145,19 @@ func TestFillPlayerRankingsLeaderScope(t *testing.T) {
 		HasCrewData:  true,
 		HasAntagData: true,
 		HasArenaData: true,
-		Crew:         PlayerCrewDossier{TotalShifts: 20, BestCash: 1000, WorstDamage: 150},
+		Crew:         PlayerCrewDossier{TotalShifts: 20, BestCash: 1000, MostDamagedCount: 2, WorstDamage: 150},
 		Targeted:     PlayerTargetedDossier{Medals: []MedalShowcaseItem{{}, {}, {}}},
 		Antag:        PlayerAntagDossier{AntagRounds: 10},
 		Arena:        PlayerArenaDossier{Kills: 25},
 	}
 	fillPlayerRankingsAndBenchmarks(2026, ckeyResp, false, dists)
 	for title, want := range map[string]string{
-		"Работяга года (смены)":    "(alphastrike9)",
-		"Богатейший чек смены":     "(richckey)",
-		"Губка для урона (рекорд)": "(tankckey)",
-		"Награды и ачивки года":    "(medalckey)",
-		"Активность на рольках":    "(traitorckey)",
-		"Гладиатор Арены (EORG)":   "(на первом месте 2)",
+		"Работяга года (смены)":  "(alphastrike9)",
+		"Богатейший чек смены":   "(richckey)",
+		"Губка для урона":        "(tankckey)",
+		"Награды и ачивки года":  "(medalckey)",
+		"Активность на рольках":  "(traitorckey)",
+		"Гладиатор Арены (EORG)": "(на первом месте 2)",
 	} {
 		item := find(ckeyResp.Rankings, title)
 		if item == nil || !strings.Contains(item.LeaderLabel, want) {
@@ -169,19 +169,61 @@ func TestFillPlayerRankingsLeaderScope(t *testing.T) {
 		Year:        2026,
 		Characters:  []string{"Viewer Char"},
 		HasCrewData: true,
-		Crew:        PlayerCrewDossier{TotalShifts: 15, BestCash: 1000, WorstDamage: 150},
+		Crew:        PlayerCrewDossier{TotalShifts: 15, BestCash: 1000, MostDamagedCount: 2, WorstDamage: 150},
 		Targeted:    PlayerTargetedDossier{Medals: []MedalShowcaseItem{{}, {}, {}}},
 	}
 	fillPlayerRankingsAndBenchmarks(2026, charResp, false, dists)
 	for title, want := range map[string]string{
-		"Работяга года (смены)":    "(Wally Tudor)",
-		"Богатейший чек смены":     "(Richie Rich)",
-		"Губка для урона (рекорд)": "(Damage Sponge)",
-		"Награды и ачивки года":    "(Hero Name)",
+		"Работяга года (смены)": "(Wally Tudor)",
+		"Богатейший чек смены":  "(Richie Rich)",
+		"Губка для урона":       "(Damage Sponge)",
+		"Награды и ачивки года": "(Hero Name)",
 	} {
 		item := find(charResp.Rankings, title)
 		if item == nil || !strings.Contains(item.LeaderLabel, want) {
 			t.Errorf("character mode %q: got %+v, want substring %q", title, item, want)
 		}
 	}
+}
+
+func TestCharacterAntagScope(t *testing.T) {
+	for _, names := range [][]string{nil, {""}, {"One", "Two"}} {
+		if predicate, _ := antagIdentity(&PlayerWrappedResponse{Characters: names}); predicate != "" {
+			t.Fatal("missing or multiple characters matched roles")
+		}
+	}
+	conflicts := conflictingClaims([]characterClaim{{"O&#39;Neil", "One"}, {"O'Neil", "Other"}, {"Bob", "a.b"}, {"BOB", "ab"}, {"Bob", ""}})
+	if !conflicts["o'neil"] || len(conflicts) != 1 {
+		t.Fatalf("ownership %v", conflicts)
+	}
+	p := &PlayerWrappedResponse{Characters: []string{"O'Neil"}, DisputedName: true}
+	if predicate, _ := antagIdentity(p); predicate != "" {
+		t.Fatal("disputed name included in roles")
+	}
+	p.DisputedName = false
+	if predicate, identity := antagIdentity(p); predicate != "lower(rl.mind_name) IN ?" || len(identity.([]string)) != 2 {
+		t.Fatal("expected name variants")
+	}
+	months := map[int]int{}
+	applyAntagRounds(p, nil, months)
+	if p.HasAntagData {
+		t.Fatal("empty roles created antag dossier")
+	}
+	applyAntagRounds(p, []antagRound{
+		{RoundID: 1, Month: 1, RoleName: "Traitor", IsScored: 1, Win: 1},
+		{RoundID: 1, Month: 1, RoleName: "Wizard"},
+		{RoundID: 2, Month: 2, RoleName: "Traitor", IsScored: 1},
+		{RoundID: 3, Month: 2, RoleName: "Traitor", IsScored: 1},
+	}, months)
+	if !p.HasAntagData || p.Ckey != "" || p.Antag.AntagRounds != 3 || p.Antag.Wins != 1 || months[1] != 1 || months[2] != 2 || p.Antag.TopRoles[0].Count != 3 {
+		t.Fatalf("unexpected character dossier %+v", p.Antag)
+	}
+	d := &YearDistributions{AntagRounds: &RankedDist{ValuesDesc: []int{10, 5, 3}}, CharAntag: &YearDistributions{AntagRounds: &RankedDist{ValuesDesc: []int{3, 2}, LeaderVal: 3}}}
+	fillPlayerRankingsAndBenchmarks(2026, p, false, d)
+	for _, rank := range p.Rankings {
+		if rank.Title == "Активность на рольках" && rank.Rank == 1 && rank.TotalPeers == 2 {
+			return
+		}
+	}
+	t.Fatalf("missing character-only rank %+v", p.Rankings)
 }

@@ -292,10 +292,19 @@
 
     function clearPartial() {
         const open = $(".report-partial");
-        if (!open.length) return;
+
         open.addClass("d-none").removeClass("report-partial has-activity has-record");
         $(".partial-service").prop("hidden", true);
         $("#wrapped-status").insertBefore("#wrapped-error").find(".pending-files").empty();
+    }
+
+    function showPending(station, section) {
+        const labels = station
+            ? ["Сводка станции", "Хронография смен", "Карта происшествий", "Зал славы"]
+            : ["Служба", "Медкарта и роли", "Аттестация", "ID-карта"];
+        const ready = {overview: 1, activity: 2, service: 1, record: 2}[section] || 0;
+        const list = $("#wrapped-status .pending-files").empty();
+        for (const title of labels.slice(ready)) $("<li>").text(title).appendTo(list);
     }
 
     function showPartial(section, data) {
@@ -303,22 +312,14 @@
         const dashboard = $(station ? "#server-dashboard" : "#player-dashboard");
         dashboard.addClass("report-partial").removeClass("d-none");
         $("#wrapped-status").insertAfter(dashboard);
-        const pending = $("#wrapped-status .pending-files").empty();
-        function waiting(title, note) {
-            const card = $("<div>", {class: "pending-file"}).appendTo(pending);
-            $("<strong>").text(title).appendTo(card);
-            $("<span>").text(note).appendTo(card);
-        }
+        showPending(station, section);
         if (station) {
             if (section === "overview") {
                 renderOverview(data);
-                waiting("Хронография смен", "Архивариус разматывает ленту самописца…");
             } else if (section === "activity") {
                 dashboard.addClass("has-activity");
                 renderActivity(data);
             }
-            waiting("Карта происшествий", "Детектив соединяет кнопки красной нитью…");
-            waiting("Зал славы", "Центком проверяет, кому достанется премия в 0 кредитов…");
         } else {
             const crew = data.crew || data;
             const card = $(".partial-service").prop("hidden", false);
@@ -328,11 +329,7 @@
             if (section === "record") {
                 renderPlayerNumbers(data);
                 dashboard.addClass("has-record");
-            } else {
-                waiting("Медкарта и роли", "Патологоанатом сверяет показания с протоколом СБ…");
             }
-            waiting("Аттестация", "Кадровик ищет, за что вас всё-таки можно наградить…");
-            waiting("ID-карта", "Принтер разогревается. Клоуна уже отогнали.");
         }
     }
 
@@ -344,6 +341,7 @@
         if (loading) {
             $("#dossier-toc").addClass("d-none");
             $("#report-progress").removeAttr("value");
+            showPending(state.mode === "server");
             startPhraseRotation(state.mode);
             showCount("");
         }
@@ -1169,9 +1167,9 @@
         $("#plr-active-days").text(pluralRu(d.crew.active_days, "активный день", "активных дня", "активных дней"));
         $("#plr-survival").text(`${d.crew.survival_rate}%`);
         $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
-        $("#plr-antag-rounds").text(fmtNum(d.antag.antag_rounds));
+        $("#plr-antag-rounds").text(d.disputed_name ? "—" : fmtNum(d.antag.antag_rounds));
         const deltaSign = d.antag.year_mmr_delta >= 0 ? "+" : "";
-        $("#plr-antag-winrate").text(`WR: ${d.antag.winrate}% · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
+        $("#plr-antag-winrate").text(d.disputed_name ? "Несколько владельцев имени" : `WR: ${d.antag.winrate}% · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
         $("#plr-targeted-count").text(fmtNum(d.targeted.times_targeted));
         $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${d.targeted.survival_pct}%)`);
     }
@@ -1364,7 +1362,7 @@
             `<div class="sheet-header">
                 <div class="sheet-header-left">
                     <span class="sheet-form-code">ОПИСЬ РЕКОРДОВ</span>
-                    <h4 class="sheet-title">Экстремумы и рекорды смены</h4>
+                    <h4 class="sheet-title">Рекорды смены</h4>
                 </div>
                 <span class="sheet-meta">пиковые значения за год</span>
             </div>` +
@@ -1834,7 +1832,7 @@
                     </div>
                     <span class="sheet-meta">по логу подключений</span>
                 </div>
-                <p class="sheet-note mb-3">Считается по логу всех подключений к серверу (ckey) — учитываются любые входы, включая разовые визиты и твинки.</p>
+                <p class="sheet-note mb-3">По входам ckey, включая разовые визиты и твинки.</p>
                 <div class="sheet-grid ${gridCls}">${activity.join("")}</div>
             `);
         } else {
@@ -2038,7 +2036,7 @@
                 <div class="community-total">${fmtNum(totalGranted)} <small>выдано за год${totalRevoked > 0 ? ` · ${fmtNum(totalRevoked)} отозвано` : ""}</small></div>
                 <div class="mt-2">${barsHtml || `<div class="sheet-note">Новых выдач за ${state.year} год не зафиксировано.</div>`}</div>
                 ${revokedOnlyHtml}
-                <p class="sheet-note mt-2 mb-0">Учитываются изменения за год. Один игрок мог получить несколько допусков.</p>`));
+                <p class="sheet-note mt-2 mb-0">За год игрок мог получить несколько допусков.</p>`));
         }
 
         if (lifeCols.length) {
@@ -4063,7 +4061,7 @@
                 labels: d.crew.monthly.map(m => MONTHS_RU[m.month - 1]),
                 datasets: [
                     { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts), backgroundColor: "rgba(19, 101, 150, 0.74)", borderColor: "#104f7b", borderWidth: 1 },
-                    { label: "Роли антагониста", data: d.crew.monthly.map(m => m.antag_rounds), backgroundColor: "rgba(144, 62, 76, 0.78)", borderColor: "#712a36", borderWidth: 1 },
+                    { label: "Роли антагониста", data: d.crew.monthly.map(m => d.disputed_name ? null : m.antag_rounds), backgroundColor: "rgba(144, 62, 76, 0.78)", borderColor: "#712a36", borderWidth: 1 },
                     { label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: "#435b42", backgroundColor: "rgba(67, 91, 66, 0.15)", tension: 0.25 },
                 ]
             },
@@ -4124,7 +4122,7 @@
             extRecords.push(dottedRow(`Богатейший смены (рекорд ${Math.round(d.crew.best_cash)}$)`, `${fmtNum(d.crew.richest_count)} раз`, "is-green"));
         }
         if (d.crew.most_damaged_count > 0) {
-            extRecords.push(dottedRow(`Самый избитый (макс. ${d.crew.worst_damage} ур.)`, `${fmtNum(d.crew.most_damaged_count)} раз`, "is-stamp"));
+            extRecords.push(dottedRow(`Губка для урона`, pluralRu(d.crew.most_damaged_count, "раз", "раза", "раз"), "is-stamp"));
         }
 
         $("#plr-habits-box").html(`
@@ -4264,11 +4262,11 @@
             const a = d.antag;
             const sign = a.year_mmr_delta >= 0 ? "+" : "";
             const synRows = [
-                crtKvRow("Уникальных раундов", fmtNum(a.antag_rounds)),
+                crtKvRow("Раундов", fmtNum(a.antag_rounds)),
                 crtKvRow(`Побед (WR ${a.winrate}%)`, fmtNum(a.wins), " text-warning"),
-                crtKvRow("Дельта MMR за год", `${sign}${a.year_mmr_delta}`, a.year_mmr_delta >= 0 ? " text-success" : " text-danger"),
+                crtKvRow("Δ MMR за год", `${sign}${a.year_mmr_delta}`, a.year_mmr_delta >= 0 ? " text-success" : " text-danger"),
                 crtKvRow(`Целей (${a.objective_rate}%)`, `${a.completed_objectives} / ${a.total_objectives}`),
-                crtKvRow("Потрачено ТК в Аплинке", `${fmtNum(a.total_tc_spent)} TC`, " text-danger"),
+                crtKvRow("Траты в аплинке", `${fmtNum(a.total_tc_spent)} TC`, " text-danger"),
             ];
             if (a.ling_victims > 0) {
                 synRows.push(crtKvRow("Поглощено генокрадом", fmtNum(a.ling_victims), " text-warning"));
@@ -4294,9 +4292,10 @@
             }
             $("#plr-antag-gear-box").html(gearHtml || '<div class="text-muted">Закупов в этом году не зафиксировано.</div>');
         } else {
-            $("#plr-antag-summary").html('<div class="text-success fw-bold">Чист перед NanoTrasen!</div><div class="text-muted mt-1">В этом году раундов на ролях антагониста не найдено.</div>');
-            $("#plr-antag-roles-table").html("");
-            $("#plr-antag-gear-box").html('<div class="text-muted">Аплинк ни разу не открывался.</div>');
+            $("#plr-antag-summary").text(d.disputed_name
+                ? "За год у имени несколько владельцев. Роли и титры за урон скрыты. Откройте досье по ckey."
+                : "За год ролей антагониста нет.");
+            $("#plr-antag-roles-table, #plr-antag-gear-box").empty();
         }
     }
 
@@ -4397,10 +4396,10 @@
         const peerWord = isSingleCharOnly ? "персонажей" : "игроков";
         $("#plr-rankings-scope-note").text(
             isSingleCharOnly
-                ? "Сравнение со всеми активными персонажами года"
+                ? "Среди персонажей года"
                 : (charCount > 1
-                    ? `Суммарно по ${charCount} выбранным персонажам vs игроки года`
-                    : "Сравнение со всеми активными игроками года")
+                    ? `Среди игроков года · персонажей в сумме ${charCount}`
+                    : "Среди игроков года")
         );
 
         if (rankings.length > 0) {
@@ -4593,7 +4592,7 @@
         ["Постоянный клиент Морга", ["Абонемент в морг", "Свою каталку узнаёте по скрипу.", "%s за год"]],
         ["Мастер криосна", ["Ипотека на криопод", "В крио уже лежат ваши тапочки.", "В крио %s"]],
         ["Контракты на твою голову", ["Любимчик Синдиката", "Агентам уже лень заново печатать ваше фото.", "Цель Синдиката %s"]],
-        ["Губка для урона (рекорд)", ["Краш-тест медбея", "Даже медсканер завис от ваших показателей.", "%s за смену"]],
+        ["Губка для урона", ["Краш-тест медбея", "В титрах вас уже узнают по рентгену.", "%s в титрах за урон"]],
         ["Жертв за Генокрада", ["Шведский стол", "Весь манифест для вас — меню доставки.", "Генокрад · %s"]],
         ["Корреспондент Центкома", ["Бумажный террор", "Факс на ЦК первым запросил эвакуацию.", "%s в Центком"]],
         ["Голос интеркома и факсов", ["Радио «Опять я»", "На станции закончились кнопки отключения звука.", "Связь с экипажем · %s"]],

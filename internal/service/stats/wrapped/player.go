@@ -973,6 +973,13 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 	}
 
 	nameVariants := BuildNameVariants(resp.Characters)
+	if resp.Ckey == "" && len(nameVariants) > 0 {
+		conflicts, err := disputedCharacters(bounds, dateFrom, dateTo, nameVariants)
+		if err != nil {
+			return nil, err
+		}
+		resp.DisputedName = len(conflicts) > 0
+	}
 
 	monthlyCrew := make(map[int]int)
 	monthlyAntag := make(map[int]int)
@@ -1014,9 +1021,7 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 
 		fillPlayerAwards(resp, nameVariants, dateFrom, dateTo, bounds)
 
-		if resp.Ckey != "" {
-			fillPlayerAntag(resp, dateFrom, dateTo, bounds, monthlyAntag)
-		}
+		fillPlayerAntag(resp, dateFrom, dateTo, bounds, monthlyAntag)
 		if useStandardCrew, ok := <-crewScope; ok {
 			progress.start(2, total, "deaths")
 			fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, bounds, monthlyDeaths, useStandardCrew)
@@ -1024,7 +1029,8 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 	})
 	if preview != nil {
 		preview("record", map[string]any{
-			"ckey": resp.Ckey, "characters": resp.Characters,
+			"disputed_name": resp.DisputedName,
+			"ckey":          resp.Ckey, "characters": resp.Characters,
 			"crew": map[string]any{
 				"total_shifts": resp.Crew.TotalShifts, "active_days": resp.Crew.ActiveDays,
 				"survival_rate": resp.Crew.SurvivalRate, "top_jobs": resp.Crew.TopJobs,
@@ -1069,6 +1075,18 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 		missingRemote = remoteOptional && arenaBundle == nil
 	default:
 		// The goroutine only publishes into the year cache, never into resp.
+	}
+	// Use the same deduplicated credits and ownership rules as the station podium.
+	if dists != nil && dists.DamageCredits != nil {
+		if resp.Ckey != "" {
+			resp.Crew.MostDamagedCount = dists.DamageCredits["ckey:"+NormalizeCkey(resp.Ckey)]
+		}
+		if resp.Ckey == "" && len(resp.Characters) == 1 {
+			resp.Crew.MostDamagedCount = dists.CharDamageCredits[CanonicalKey(resp.Characters[0])]
+		}
+	}
+	if resp.DisputedName {
+		resp.Crew.MostDamagedCount = 0
 	}
 	progress.start(total-1, total, "compare")
 	fillPlayerRankingsAndBenchmarks(year, resp, isCustomCharSelection, dists)
@@ -2060,41 +2078,30 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 }
 
-func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bounds roundBounds, monthlyAntag map[int]int) {
-	soloRoles := ScoredSoloRoles()
-	teamFactions := TeamAntagFactions()
-	var roundRoles []struct {
-		RoundID     int32
-		FactionID   int32
-		Month       int
-		FactionName string
-		RoleName    string
-		Win         int
-		IsScored    int
+// Only a single name is a character identity. Never infer the entire account from it.
+func antagIdentity(resp *PlayerWrappedResponse) (string, any) {
+	if resp.DisputedName {
+		return "", nil
 	}
+	if resp.Ckey != "" {
+		return "rl.mind_ckey = ?", resp.Ckey
+	}
+	if len(resp.Characters) == 1 {
+		if variants := BuildNameVariants(resp.Characters); len(variants) > 0 {
+			return "lower(rl.mind_name) IN ?", variants
+		}
+	}
+	return "", nil
+}
 
-	r.Database.Raw(`
-		SELECT DISTINCT ON (f.root_id, rl.role_name, f.faction_name)
-			f.root_id AS round_id,
-			f.id AS faction_id,
-			EXTRACT(MONTH FROM r.date)::int AS month,
-			f.faction_name,
-			rl.role_name,
-			(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
-			      WHEN f.faction_name IN ? THEN f.victory
-			      WHEN rl.role_name IN ? THEN rl.victory
-			      ELSE rl.victory END) AS win,
-			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_scored
-		FROM roles rl
-		JOIN factions f ON f.id = rl.owner_id
-		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND f.root_id BETWEEN ? AND ?
-		  AND rl.mind_ckey = ?
-		  AND f.faction_name NOT IN ?
-		ORDER BY f.root_id, rl.role_name, f.faction_name, rl.id;
-	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey, NonAntagFactions()).Scan(&roundRoles)
+type antagRound struct {
+	RoundID, FactionID    int32
+	Month                 int
+	FactionName, RoleName string
+	Win, IsScored         int
+}
 
+func applyAntagRounds(resp *PlayerWrappedResponse, roundRoles []antagRound, monthlyAntag map[int]int) {
 	if len(roundRoles) == 0 {
 		return
 	}
@@ -2170,6 +2177,44 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 	})
 	resp.Antag.TopRoles = rolesSlice
 
+}
+
+func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bounds roundBounds, monthlyAntag map[int]int) {
+	predicate, identity := antagIdentity(resp)
+	if predicate == "" {
+		return
+	}
+	soloRoles := ScoredSoloRoles()
+	teamFactions := TeamAntagFactions()
+	var roundRoles []antagRound
+
+	r.Database.Raw(`
+		SELECT DISTINCT ON (f.root_id, rl.role_name, f.faction_name)
+			f.root_id AS round_id,
+			f.id AS faction_id,
+			EXTRACT(MONTH FROM r.date)::int AS month,
+			f.faction_name,
+			rl.role_name,
+			(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
+			      WHEN f.faction_name IN ? THEN f.victory
+			      WHEN rl.role_name IN ? THEN rl.victory
+			      ELSE rl.victory END) AS win,
+			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_scored
+		FROM roles rl
+		JOIN factions f ON f.id = rl.owner_id
+		JOIN roots r ON r.round_id = f.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND f.root_id BETWEEN ? AND ?
+		  AND `+predicate+`
+		  AND f.faction_name NOT IN ?
+		ORDER BY f.root_id, rl.role_name, f.faction_name, rl.id;
+	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, NonAntagFactions()).Scan(&roundRoles)
+
+	applyAntagRounds(resp, roundRoles, monthlyAntag)
+	if len(roundRoles) == 0 {
+		return
+	}
+
 	// Objectives completed
 	var objCounts struct {
 		Total     int
@@ -2184,8 +2229,8 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND f.root_id BETWEEN ? AND ?
-		  AND rl.mind_ckey = ?;
-	`, stats.ObjectiveWIN, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&objCounts)
+		  AND `+predicate+`;
+	`, stats.ObjectiveWIN, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&objCounts)
 	resp.Antag.TotalObjectives = objCounts.Total
 	resp.Antag.CompletedObjs = objCounts.Completed
 	resp.Antag.ObjectiveRate = roundPct(objCounts.Completed, objCounts.Total)
@@ -2197,8 +2242,8 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		JOIN roles rl ON rl.id = ui.role_id
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND rl.mind_ckey = ?;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&resp.Antag.TotalTCSpent)
+		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+`;
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&resp.Antag.TotalTCSpent)
 
 	r.Database.Raw(`
 		SELECT COALESCE(SUM(ci.victims_number), 0)::int
@@ -2206,8 +2251,8 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		JOIN roles rl ON rl.id = ci.role_id
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND rl.mind_ckey = ?;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&resp.Antag.LingVictims)
+		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+`;
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&resp.Antag.LingVictims)
 
 	// Top Uplink items
 	var uplinkRows []struct {
@@ -2236,14 +2281,14 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 			JOIN roots r ON r.round_id = f.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND f.root_id BETWEEN ? AND ?
-			  AND rl.mind_ckey = ?
+			  AND `+predicate+`
 			  AND up.bundlename <> ''
 			ORDER BY f.root_id, rl.id, up.bundlename, up.id
 		) t
 		GROUP BY bundlename
 		ORDER BY count DESC
 		LIMIT 6;
-	`, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&uplinkRows)
+	`, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&uplinkRows)
 	for _, u := range uplinkRows {
 		resp.Antag.TopUplinkItems = append(resp.Antag.TopUplinkItems, PurchaseStat{
 			Name:      CleanText(u.Name),
@@ -2276,13 +2321,13 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 			JOIN roles rl ON rl.id = ci.role_id
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND rl.mind_ckey = ? AND cp.power_name <> ''
+			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND cp.power_name <> ''
 			ORDER BY f.root_id, rl.id, cp.power_name, cp.id
 		) t
 		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 5;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&lingRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&lingRows)
 	for _, l := range lingRows {
 		resp.Antag.TopLingPowers = append(resp.Antag.TopLingPowers, PurchaseStat{
 			Name:      CleanText(l.Name),
@@ -2315,13 +2360,13 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 			JOIN roles rl ON rl.id = wi.role_id
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND rl.mind_ckey = ? AND wp.power_name <> ''
+			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND wp.power_name <> ''
 			ORDER BY f.root_id, rl.id, wp.power_name, wp.id
 		) t
 		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 5;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&wizRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&wizRows)
 	for _, w := range wizRows {
 		resp.Antag.TopWizardSpells = append(resp.Antag.TopWizardSpells, PurchaseStat{
 			Name:      CleanText(w.Name),
@@ -2388,12 +2433,17 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 	}
 
 	isSingleCharMode := resp.Ckey == "" && len(resp.Characters) == 1
+	antagDists := dists
 	crewDists := dists.PlayerCrew
 	if isSingleCharMode {
 		crewDists = dists.CharCrew
+		antagDists = dists.CharAntag
+		if antagDists == nil {
+			antagDists = &YearDistributions{}
+		}
 	}
 	allowCrewCrown := !isCustomCharSelection
-	minWrGames := dists.AntagWinrateMinGames
+	minWrGames := antagDists.AntagWinrateMinGames
 	if minWrGames <= 0 {
 		minWrGames = 5
 	}
@@ -2415,7 +2465,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 	}
 	for i := range resp.Antag.TopRoles {
 		row := &resp.Antag.TopRoles[i]
-		if d := dists.AntagRoleCounts[row.Name]; qualifiesForRoleRank(d) {
+		if d := antagDists.AntagRoleCounts[row.Name]; qualifiesForRoleRank(d) {
 			pos := d.standing(row.Count)
 			row.Rank, row.TopPct, row.Peers, row.SharedWith = pos.rank, pos.topPct, pos.total, pos.sharedWith
 		}
@@ -2594,11 +2644,11 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		}
 	}
 	bestCashDist := dists.BestCash
-	worstDamageDist := dists.WorstDamage
+	damageCountDist := dists.MostDamagedCount
 	awardsTotalDist := dists.AwardsTotal
 	if isSingleCharMode {
 		bestCashDist = dists.CharBestCash
-		worstDamageDist = dists.CharWorstDamage
+		damageCountDist = dists.CharMostDamagedCount
 		awardsTotalDist = dists.CharAwardsTotal
 	}
 	if resp.Crew.BestCash > 0 {
@@ -2606,7 +2656,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			items = append(items, *item)
 		}
 	}
-	if item := addIntRank("social", "Губка для урона (рекорд)", "по урону", "fa-burst", "medbay", fmt.Sprintf("%d урона", resp.Crew.WorstDamage), resp.Crew.WorstDamage, 100, worstDamageDist, "", true); item != nil {
+	if item := addIntRank("social", "Губка для урона", "в титрах за урон", "fa-burst", "medbay", PluralRu(resp.Crew.MostDamagedCount, "раз", "раза", "раз"), resp.Crew.MostDamagedCount, 1, damageCountDist, "", true); item != nil {
 		items = append(items, *item)
 	}
 	awardsTotal := len(resp.Targeted.Medals) + len(resp.Targeted.Achievements)
@@ -2616,22 +2666,22 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 
 	// Antagonist Mastery
 	if resp.HasAntagData {
-		if item := addIntRank("antag", "Активность на рольках", "на рольках", "fa-user-secret", "syndicate", PluralRu(resp.Antag.AntagRounds, "раунд", "раунда", "раундов"), resp.Antag.AntagRounds, 3, dists.AntagRounds, "", true); item != nil {
+		if item := addIntRank("antag", "Активность на рольках", "на рольках", "fa-user-secret", "syndicate", PluralRu(resp.Antag.AntagRounds, "раунд", "раунда", "раундов"), resp.Antag.AntagRounds, 3, antagDists.AntagRounds, "", true); item != nil {
 			items = append(items, *item)
 		}
 		if resp.Antag.ScoredRounds >= minWrGames {
-			if item := addFloatRank("antag", "Винрейт антагониста", "WR антага", "fa-trophy", "syndicate", fmt.Sprintf("%.1f%%", resp.Antag.Winrate), resp.Antag.Winrate, resp.Antag.ScoredRounds, dists.AntagWinrate, true, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
+			if item := addFloatRank("antag", "Винрейт антагониста", "WR антага", "fa-trophy", "syndicate", fmt.Sprintf("%.1f%%", resp.Antag.Winrate), resp.Antag.Winrate, resp.Antag.ScoredRounds, antagDists.AntagWinrate, true, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
 				items = append(items, *item)
 			}
 		}
 		antagRoleCards := make([]PlayerRankingItem, 0)
 		for _, ar := range resp.Antag.TopRoles {
-			if ar.Count < 2 || !qualifiesForRoleRank(dists.AntagRoleCounts[ar.Name]) {
+			if ar.Count < 2 || !qualifiesForRoleRank(antagDists.AntagRoleCounts[ar.Name]) {
 				continue
 			}
 			ruRole, icon := TranslateAntagRoleMeta(ar.Name)
 			valLbl := PluralRu(ar.Count, "игра", "игры", "игр")
-			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", valLbl, ar.Count, 2, dists.AntagRoleCounts[ar.Name], ar.Name, true); item != nil {
+			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", valLbl, ar.Count, 2, antagDists.AntagRoleCounts[ar.Name], ar.Name, true); item != nil {
 				antagRoleCards = append(antagRoleCards, *item)
 			}
 		}
@@ -2641,13 +2691,13 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		}
 		items = append(items, antagRoleCards...)
 
-		if item := addIntRank("antag", "Закупы в Аплинке (TC)", "потрачено TC", "fa-gem", "syndicate", fmt.Sprintf("%d TC", resp.Antag.TotalTCSpent), resp.Antag.TotalTCSpent, 20, dists.TCSpent, "", true); item != nil {
+		if item := addIntRank("antag", "Закупы в Аплинке (TC)", "потрачено TC", "fa-gem", "syndicate", fmt.Sprintf("%d TC", resp.Antag.TotalTCSpent), resp.Antag.TotalTCSpent, 20, antagDists.TCSpent, "", true); item != nil {
 			items = append(items, *item)
 		}
-		if item := addIntRank("antag", "Выполнено целей Синдиката", "целей выполнено", "fa-check-double", "syndicate", PluralRu(resp.Antag.CompletedObjs, "цель", "цели", "целей"), resp.Antag.CompletedObjs, 3, dists.ObjectivesDone, "", true); item != nil {
+		if item := addIntRank("antag", "Выполнено целей Синдиката", "целей выполнено", "fa-check-double", "syndicate", PluralRu(resp.Antag.CompletedObjs, "цель", "цели", "целей"), resp.Antag.CompletedObjs, 3, antagDists.ObjectivesDone, "", true); item != nil {
 			items = append(items, *item)
 		}
-		if item := addIntRank("antag", "Жертв за Генокрада", "поглощений", "fa-dna", "syndicate", PluralRu(resp.Antag.LingVictims, "жертва", "жертвы", "жертв"), resp.Antag.LingVictims, 3, dists.LingVictims, "", true); item != nil {
+		if item := addIntRank("antag", "Жертв за Генокрада", "поглощений", "fa-dna", "syndicate", PluralRu(resp.Antag.LingVictims, "жертва", "жертвы", "жертв"), resp.Antag.LingVictims, 3, antagDists.LingVictims, "", true); item != nil {
 			items = append(items, *item)
 		}
 		if year == DefaultYear() && resp.MMR > 1000 {
@@ -2656,7 +2706,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			}
 		}
 		if resp.Antag.YearMMRDelta >= 50 {
-			if item := addIntRank("antag", "Прирост MMR за год", "прирост MMR", "fa-arrow-trend-up", "gold", fmt.Sprintf("+%d MMR", resp.Antag.YearMMRDelta), resp.Antag.YearMMRDelta, 50, dists.YearMMRDelta, "", true); item != nil {
+			if item := addIntRank("antag", "Прирост MMR за год", "прирост MMR", "fa-arrow-trend-up", "gold", fmt.Sprintf("+%d MMR", resp.Antag.YearMMRDelta), resp.Antag.YearMMRDelta, 50, antagDists.YearMMRDelta, "", true); item != nil {
 				items = append(items, *item)
 			}
 		}
@@ -2769,9 +2819,9 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 	}
 	if resp.HasAntagData {
 		if resp.Antag.ScoredRounds >= minWrGames {
-			addPctBenchmark("Винрейт на рольках", resp.Antag.Winrate, dists.AntagWinrate)
+			addPctBenchmark("Винрейт на рольках", resp.Antag.Winrate, antagDists.AntagWinrate)
 		} else {
-			addCountBenchmark("Раундов антагонистом", resp.Antag.AntagRounds, dists.AntagRounds, "игр")
+			addCountBenchmark("Раундов антагонистом", resp.Antag.AntagRounds, antagDists.AntagRounds, "игр")
 		}
 	} else if resp.Targeted.TimesTargeted > 0 && crewDists != nil {
 		addCountBenchmark("Контрактов Синдиката на тебя", resp.Targeted.TimesTargeted, crewDists.TargetedCount, "раз")

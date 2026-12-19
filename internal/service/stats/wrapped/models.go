@@ -673,7 +673,7 @@ type PlayerCrewDossier struct {
 	AnnounceSamples  []QuoteItem         `json:"announce_samples"`
 	RichestCount     int                 `json:"richest_count"`
 	BestCash         float64             `json:"best_cash"`
-	MostDamagedCount int                 `json:"most_damaged_count"`
+	MostDamagedCount int                 `json:"most_damaged_count"` // Positive damage credits, at most one per round.
 	WorstDamage      int                 `json:"worst_damage"`
 	UniqueJobsCount  int                 `json:"unique_jobs_count"`
 	CaptainFinishes  int                 `json:"captain_finishes"`
@@ -770,6 +770,7 @@ type PlayerArenaDossier struct {
 
 // PlayerWrappedResponse is the complete payload for the personal year-in-review.
 type PlayerWrappedResponse struct {
+	DisputedName bool                  `json:"disputed_name,omitempty"` // Several owners in this year. No keyed role or damage credit attribution.
 	Year         int                   `json:"year"`
 	Ckey         string                `json:"ckey"`
 	MMR          int32                 `json:"mmr"`

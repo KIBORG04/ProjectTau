@@ -210,12 +210,14 @@ func TestGobSnapshotRoundTripPreservesJSONContract(t *testing.T) {
 				JobShifts:  map[string]*RankedDist{"Captain": {ValuesDesc: []int{40, 10}, Mean: 25, LeaderName: "Ace", LeaderVal: 40}},
 				DeptShifts: map[string]*RankedDist{"Командование": {ValuesDesc: []int{40}, Mean: 40, LeaderName: "Ace", LeaderVal: 40}},
 			},
-			CharCrew:        newCrewDistSet(),
-			CharBestCash:    &RankedFloatDist{ValuesDesc: []float64{12000, 3000}, Mean: 7500, LeaderName: "Ace Char", LeaderVal: 12000},
-			CharWorstDamage: &RankedDist{ValuesDesc: []int{420, 120}, Mean: 270, LeaderName: "Ace Char", LeaderVal: 420},
-			CharAwardsTotal: &RankedDist{ValuesDesc: []int{9, 2}, Mean: 5.5, LeaderName: "Ace Char", LeaderVal: 9},
-			AntagRoleCounts: map[string]*RankedDist{"Traitor": {ValuesDesc: []int{25, 10}, Mean: 17.5, LeaderName: "ace", LeaderVal: 25}},
-			ArenaKills:      &RankedDist{ValuesDesc: []int{10, 4}, Mean: 7, LeaderName: "ace", LeaderVal: 10},
+			CharCrew:             newCrewDistSet(),
+			CharBestCash:         &RankedFloatDist{ValuesDesc: []float64{12000, 3000}, Mean: 7500, LeaderName: "Ace Char", LeaderVal: 12000},
+			CharMostDamagedCount: &RankedDist{ValuesDesc: []int{4, 2}, Mean: 3, LeaderName: "Ace Char", LeaderVal: 4},
+			CharDamageCredits:    map[string]int{"ace char": 4},
+			CharAntag:            &YearDistributions{AntagRounds: &RankedDist{ValuesDesc: []int{6, 2}, LeaderVal: 6}},
+			CharAwardsTotal:      &RankedDist{ValuesDesc: []int{9, 2}, Mean: 5.5, LeaderName: "Ace Char", LeaderVal: 9},
+			AntagRoleCounts:      map[string]*RankedDist{"Traitor": {ValuesDesc: []int{25, 10}, Mean: 17.5, LeaderName: "ace", LeaderVal: 25}},
+			ArenaKills:           &RankedDist{ValuesDesc: []int{10, 4}, Mean: 7, LeaderName: "ace", LeaderVal: 10},
 		}
 
 		wantJSON, err := json.Marshal(origData)
@@ -250,8 +252,11 @@ func TestGobSnapshotRoundTripPreservesJSONContract(t *testing.T) {
 		if decoded.Dists.CharBestCash == nil || decoded.Dists.CharBestCash.LeaderName != "Ace Char" {
 			t.Fatalf("expected CharBestCash preserved after gob round-trip")
 		}
-		if decoded.Dists.CharWorstDamage == nil || decoded.Dists.CharWorstDamage.LeaderName != "Ace Char" {
-			t.Fatalf("expected CharWorstDamage preserved after gob round-trip")
+		if decoded.Dists.CharAntag == nil || decoded.Dists.CharAntag.AntagRounds.LeaderVal != 6 || decoded.Dists.CharDamageCredits["ace char"] != 4 {
+			t.Fatal("missing character role or credit data after restore")
+		}
+		if decoded.Dists.CharMostDamagedCount == nil || decoded.Dists.CharMostDamagedCount.LeaderName != "Ace Char" {
+			t.Fatalf("expected CharMostDamagedCount preserved after gob round-trip")
 		}
 		if decoded.Dists.CharAwardsTotal == nil || decoded.Dists.CharAwardsTotal.LeaderName != "Ace Char" {
 			t.Fatalf("expected CharAwardsTotal preserved after gob round-trip")
