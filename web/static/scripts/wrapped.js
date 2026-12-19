@@ -1459,6 +1459,10 @@
         "Ghostly Roles": "Призрачные роли",
         "Mouse": "Мышь",
         "Imposter": "Самозванец",
+        "Barber": "Парикмахер",
+        "Test Subject": "Подопытный",
+        "Xenomorph": "Ксеноморф",
+        "Special": "Особые роли",
     };
 
     const WHITELIST_ROLE_RU = {
@@ -1581,16 +1585,49 @@
             const {ctx} = chart;
             const horizontal = chart.options.indexAxis === "y";
             const values = ds.data;
+            const lineMeta = chart.data.datasets.length > 1 ? chart.getDatasetMeta(1) : null;
+            const linePts = lineMeta && !lineMeta.hidden ? lineMeta.data : null;
             ctx.save();
-            ctx.fillStyle = "#1d2732";
             ctx.font = "bold 12px monospace";
             ctx.textAlign = horizontal ? "left" : "center";
-            ctx.textBaseline = horizontal ? "middle" : "bottom";
+            ctx.strokeStyle = "rgba(244, 239, 226, 0.9)";
+            ctx.lineWidth = 3;
+            ctx.lineJoin = "round";
             chart.getDatasetMeta(0).data.forEach((bar, i) => {
                 if (!values[i] || !Number.isFinite(bar.x) || !Number.isFinite(bar.y)) return;
-                const x = horizontal ? bar.x + 6 : bar.x;
-                const y = horizontal ? bar.y : bar.y - 4;
-                ctx.fillText(fmtNum(values[i]), x, y, horizontal ? 42 : Math.max(12, bar.width + 5));
+                const text = fmtNum(values[i]);
+                if (horizontal) {
+                    ctx.fillStyle = "#1d2732";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(text, bar.x + 6, bar.y, 42);
+                    return;
+                }
+                const aboveY = bar.y - 4;
+                const maxW = Math.max(12, bar.width + 5);
+                const pt = linePts?.[i];
+                const ptY = pt && Number.isFinite(pt.y) ? pt.y : null;
+                const collidesAbove = ptY !== null && ptY >= aboveY - 19 && ptY <= aboveY + 7;
+                if (collidesAbove) {
+                    const barH = Number.isFinite(bar.base) ? (bar.base - bar.y) : 0;
+                    const insideY = bar.y + 5;
+                    const collidesInside = ptY >= insideY - 7 && ptY <= insideY + 19;
+                    if (barH >= 22 && !collidesInside) {
+                        ctx.fillStyle = "#f7f3e8";
+                        ctx.textBaseline = "top";
+                        ctx.fillText(text, bar.x, insideY, Math.max(10, bar.width - 4));
+                        return;
+                    }
+                    const liftedY = Math.max((chart.chartArea?.top ?? 0) + 12, Math.min(aboveY, ptY - 9));
+                    ctx.fillStyle = "#1d2732";
+                    ctx.textBaseline = "bottom";
+                    ctx.strokeText(text, bar.x, liftedY, maxW);
+                    ctx.fillText(text, bar.x, liftedY, maxW);
+                    return;
+                }
+                ctx.fillStyle = "#1d2732";
+                ctx.textBaseline = "bottom";
+                ctx.strokeText(text, bar.x, aboveY, maxW);
+                ctx.fillText(text, bar.x, aboveY, maxW);
             });
             ctx.restore();
         }
@@ -1645,8 +1682,10 @@
                 if (hasActive5d) {
                     const cnt = currentCohort.active_5d || 0;
                     retVal = `${((100 * cnt) / currentCohort.active).toFixed(1).replace(".", ",")}%`;
-                    retLabel = "Остались (≥5 дн.)";
-                    retSub = `${fmtNum(cnt)} из ${fmtNum(currentCohort.active)}`;
+                    retLabel = "Остались (5+ дн.)";
+                    retSub = hasRegular20d
+                        ? `${fmtNum(cnt)} из ${fmtNum(currentCohort.active)} · 20+ дн.: ${fmtNum(currentCohort.regular_20d || 0)}`
+                        : `${fmtNum(cnt)} из ${fmtNum(currentCohort.active)}`;
                 } else {
                     const cnt = currentCohort.retained || 0;
                     retVal = `${((100 * cnt) / currentCohort.active).toFixed(1).replace(".", ",")}%`;
@@ -1663,7 +1702,7 @@
                 { key: "vets", name: "Ветераны", color: "#227769", match: y => y >= 2018 && y <= 2020 },
                 { key: "core", name: "Основной костяк", color: "#366887", match: y => y >= 2021 && y <= 2023 && y < state.year },
                 { key: "wave", name: "Новая волна", color: "#8c6d2f", match: y => y >= 2024 && y < state.year },
-                { key: "rookies", name: "Новички года", color: "#aa6418", match: y => y === state.year },
+                { key: "rookies", name: hasRegular20d ? "Новички года" : "Новые аккаунты", color: "#aa6418", match: y => y === state.year },
             ];
             const eras = eraDefs.map(def => {
                 const grp = cohorts.filter(c => def.match(c.joined));
@@ -1675,19 +1714,23 @@
                     ...def,
                     range: minY === maxY ? String(minY) : `${minY}–${maxY}`,
                     active: sum(grp, "active"),
+                    regular20d: sum(grp, "regular_20d"),
                     logins: sum(grp, "logins"),
                 };
             }).filter(Boolean);
-            const maxEraActive = Math.max(1, ...eras.map(e => e.active));
+            const pyramidTotal = hasRegular20d ? sum(cohorts, "regular_20d") : totalActive;
+            const maxEraVal = Math.max(1, ...eras.map(e => hasRegular20d ? e.regular20d : e.active));
 
             const pyramidHtml = eras.map(e => {
-                const sharePct = totalActive > 0 ? ((100 * e.active) / totalActive).toFixed(1).replace(".", ",") : "0";
+                const val = hasRegular20d ? e.regular20d : e.active;
+                const sharePct = pyramidTotal > 0 ? ((100 * val) / pyramidTotal).toFixed(1).replace(".", ",") : "0";
                 const loginPct = totalLogins > 0 ? ((100 * e.logins) / totalLogins).toFixed(1).replace(".", ",") : "0";
-                const barW = ((100 * e.active) / maxEraActive).toFixed(1);
+                const barW = ((100 * val) / maxEraVal).toFixed(1);
+                const metaText = hasRegular20d ? `из ${fmtNum(e.active)}` : `${loginPct}% входов`;
                 return `<div class="community-pyramid-row">
                     <div class="community-pyramid-head">
                         <span><b>${esc(e.range)}</b> · ${esc(e.name)}</span>
-                        <span class="community-pyramid-val"><b>${fmtNum(e.active)}</b> (${sharePct}%) <small>· ${loginPct}% входов</small></span>
+                        <span class="community-pyramid-val"><b>${fmtNum(val)}</b> (${sharePct}%) <small>· ${metaText}</small></span>
                     </div>
                     <div class="community-pyramid-track"><div style="width:${barW}%;background:${e.color}"></div></div>
                 </div>`;
@@ -1699,27 +1742,29 @@
                 const sign = diffPct > 0 ? "+" : (diffPct < 0 ? "−" : "");
                 activeDelta = ` (${sign}${Math.abs(diffPct)}% к ${state.year - 1})`;
             }
-            let tenureLine = `Всего активных за год: <b>${fmtNum(totalActive)}</b>${esc(activeDelta)}`;
+            let tenureLine = `Всего заходили: <b>${fmtNum(totalActive)}</b>${esc(activeDelta)}`;
             if (hasRegular20d) {
-                const reg20 = sum(cohorts, "regular_20d");
-                const regPct = totalActive > 0 ? ((100 * reg20) / totalActive).toFixed(1).replace(".", ",") : "0";
-                tenureLine += ` · Ядро года (20+ дн.): <b>${fmtNum(reg20)}</b> (${regPct}%)`;
+                if (!monthly.length) {
+                    const reg20 = sum(cohorts, "regular_20d");
+                    const regPct = totalActive > 0 ? ((100 * reg20) / totalActive).toFixed(1).replace(".", ",") : "0";
+                    tenureLine += ` · Ядро (20+ дн.): <b>${fmtNum(reg20)}</b> (${regPct}%)`;
+                }
             } else {
                 tenureLine += ` · 1 000+ м: <b>${fmtNum(sum(cohorts, "retained"))}</b> · 10 000+ м: <b>${fmtNum(sum(cohorts, "veterans"))}</b> · 50 000+ м: <b>${fmtNum(sum(cohorts, "hardcore"))}</b>`;
             }
 
             const detailHeaders = hasActive5d
-                ? ["Год", "Игроков", "Входов", "5+ дн.", "20+ дн."]
-                : ["Год", "Игроков", "Входов", "1 000+ мин"];
+                ? ["Год", "Аккаунтов", "Входов", "5+ дн.", "20+ дн."]
+                : ["Год", "Аккаунтов", "Входов", "1 000+ мин"];
             const detailRows = cohorts.map(c => hasActive5d
                 ? [String(c.joined), c.active, c.logins, c.active_5d || 0, c.regular_20d || 0]
                 : [String(c.joined), c.active, c.logins, c.retained]);
 
-            activity.push(col("Когорты, ветераны и новички", `
+            activity.push(col("Поколения", `
                 <div class="community-kpi-grid">
                     <div class="community-kpi">
                         <div class="community-kpi-val is-blue">+${fmtNum(newcomersCount)} ${deltaBadge}</div>
-                        <div class="community-kpi-label">Новичков за год</div>
+                        <div class="community-kpi-label">Новых аккаунтов</div>
                     </div>
                     <div class="community-kpi">
                         <div class="community-kpi-val is-teal">${retVal}</div>
@@ -1731,40 +1776,50 @@
                         <div class="community-kpi-label">Средний стаж</div>
                     </div>
                 </div>
-                <div class="sheet-sublabel">Пирамида поколений активных игроков</div>
+                <div class="sheet-sublabel">${hasRegular20d ? "Пирамида поколений (20+ дн.)" : "Пирамида поколений"}</div>
                 <div class="community-pyramid">${pyramidHtml}</div>
                 <div class="sheet-note mt-2">${tenureLine}</div>
-                <details class="archive-details"><summary>По годам знакомства со станцией</summary>
+                <details class="archive-details"><summary>Таблица по годам (все ${fmtNum(totalActive)})</summary>
                     ${table(detailHeaders, detailRows)}
                 </details>`));
         }
 
         // 2. Monthly Online & Newcomers
         if (monthly.length) {
-            const newcomers = sum(monthly, "new");
             const totalLogins = sum(monthly, "logins");
             const totalNight = sum(monthly, "night");
             const nightPct = totalLogins > 0 ? ((100 * totalNight) / totalLogins).toFixed(1).replace(".", ",") : "0";
             const peakMonthRow = monthly.reduce((best, cur) => (cur.unique > best.unique ? cur : best), monthly[0]);
             const peakMonthName = MONTHS_RU[(peakMonthRow.month || 1) - 1] || "";
+            const totalCohortActive = sum(cohorts, "active");
+            const hasCore20d = cohorts.some(c => (c.regular_20d || 0) > 0);
+            const core20d = sum(cohorts, "regular_20d");
+            const core20dPct = totalCohortActive > 0 ? ((100 * core20d) / totalCohortActive).toFixed(1).replace(".", ",") : "0";
+            const midKpiHtml = hasCore20d
+                ? `<div class="community-kpi">
+                        <div class="community-kpi-val is-blue">${fmtNum(core20d)}</div>
+                        <div class="community-kpi-label">Ядро (20+ дн.)</div>
+                        <div class="community-kpi-sub">${core20dPct}% от ${fmtNum(totalCohortActive)}</div>
+                    </div>`
+                : `<div class="community-kpi">
+                        <div class="community-kpi-val is-blue">${fmtNum(totalLogins)}</div>
+                        <div class="community-kpi-label">Всего входов</div>
+                    </div>`;
 
-            activity.push(col("Активность и приток по месяцам", `
+            activity.push(col("По месяцам", `
                 <div class="community-kpi-grid">
                     <div class="community-kpi">
                         <div class="community-kpi-val is-teal">${fmtNum(peakMonthRow.unique)}</div>
-                        <div class="community-kpi-label">Пик за месяц (${esc(peakMonthName)})</div>
+                        <div class="community-kpi-label">Пик за месяц</div>
+                        <div class="community-kpi-sub">${esc(peakMonthName)}</div>
                     </div>
-                    <div class="community-kpi">
-                        <div class="community-kpi-val is-blue">${fmtNum(totalLogins)}</div>
-                        <div class="community-kpi-label">Всего входов</div>
-                    </div>
+                    ${midKpiHtml}
                     <div class="community-kpi">
                         <div class="community-kpi-val is-gold">${nightPct}%</div>
                         <div class="community-kpi-label">Ночных (00–06)</div>
                         <div class="community-kpi-sub">${fmtNum(totalNight)} входов</div>
                     </div>
                 </div>
-                <div class="sheet-note mb-2">Приток новых (${pluralRu(newcomers, "аккаунт", "аккаунта", "аккаунтов")} за год) и уникальные активные игроки по месяцам.</div>
                 <div class="chart-box"><canvas id="chart-srv-newcomers" role="img"></canvas></div>`));
         }
 
@@ -1774,10 +1829,11 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЕР-03</span>
-                        <h4 class="sheet-title">Когорты экипажа, поколения и приток новичков</h4>
+                        <h4 class="sheet-title">Аудитория и поколения</h4>
                     </div>
-                    <span class="sheet-meta">архив регистраций и входов</span>
+                    <span class="sheet-meta">по логу подключений</span>
                 </div>
+                <p class="sheet-note mb-3">Считается по логу всех подключений к серверу (ckey) — учитываются любые входы, включая разовые визиты и твинки.</p>
                 <div class="sheet-grid ${gridCls}">${activity.join("")}</div>
             `);
         } else {
@@ -1789,8 +1845,8 @@
             const newValues = monthly.map(m => m.new);
             const uniqueValues = monthly.map(m => m.unique);
             const peakNew = Math.max(0, ...newValues);
-            $("#chart-srv-newcomers").attr("aria-label", labels.map((l, i) => `${l}: новых ${newValues[i]}, активных ${uniqueValues[i]}`).join(", "));
-            const options = paperDualAxisChartOptions("Новые игроки", "Активных за месяц");
+            $("#chart-srv-newcomers").attr("aria-label", labels.map((l, i) => `${l}: новых аккаунтов ${newValues[i]}, активных ${uniqueValues[i]}`).join(", "));
+            const options = paperDualAxisChartOptions("Новые аккаунты", "Активных за месяц");
             options.interaction = { mode: "index", intersect: false };
             options.scales.y.ticks.precision = 0;
             options.scales.y.grace = "16%";
@@ -1815,7 +1871,7 @@
                     datasets: [
                         {
                             type: "bar",
-                            label: "Новые игроки",
+                            label: "Новые аккаунты",
                             data: newValues,
                             yAxisID: "y",
                             backgroundColor: newValues.map(n => n === peakNew && peakNew > 0 ? "#aa6418" : "#366887"),

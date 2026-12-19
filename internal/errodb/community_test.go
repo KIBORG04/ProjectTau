@@ -3,6 +3,7 @@ package errodb
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +76,41 @@ func TestCommunityNewFormatCSV(t *testing.T) {
 	}
 	if len(s.RecentBooks) != 5 || s.RecentBooks[0].ID != 7 || s.RecentBooks[4].ID != 3 {
 		t.Fatalf("unexpected RecentBooks: %+v", s.RecentBooks)
+	}
+}
+
+func TestCommunityLibraryTextCleaning(t *testing.T) {
+	dir := t.TempDir()
+	data := strings.Join([]string{
+		`id;category;title;author;chars_count`,
+		`1;Non-Fiction;Рубаи Часть 1;"Омар Хай&#1103;м";500`,
+		`2;Fiction;"Си&#255;ние извне";"Destra Shakit&#39;ta";400`,
+		`3;Reference;Строка 1<br>Строка 2;Библиотекарь<br/>;300`,
+		`4;Fiction;"&#34;A &amp; B&#34;";Автор;200`,
+		`5;Fiction;  <br>  ;Пустой заголовок;100`,
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(dir, "erro_library_books_20261219.csv"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	s := LoadCommunityCSV(dir, 2026)
+	if len(s.FeaturedBooks) != 4 {
+		t.Fatalf("expected 4 books after dropping blank title, got %d: %+v", len(s.FeaturedBooks), s.FeaturedBooks)
+	}
+	want := []struct {
+		id     int
+		title  string
+		author string
+	}{
+		{1, "Рубаи Часть 1", "Омар Хайям"},
+		{2, "Сияние извне", "Destra Shakit'ta"},
+		{3, "Строка 1 Строка 2", "Библиотекарь"},
+		{4, `"A & B"`, "Автор"},
+	}
+	for i, w := range want {
+		got := s.FeaturedBooks[i]
+		if got.ID != w.id || got.Title != w.title || got.Author != w.author {
+			t.Fatalf("book %d mismatch: got %+v, want id=%d title=%q author=%q", i, got, w.id, w.title, w.author)
+		}
 	}
 }

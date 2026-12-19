@@ -3,10 +3,22 @@ package errodb
 import (
 	"context"
 	"database/sql"
+	"html"
 	"log"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+var libraryBreakTagRe = regexp.MustCompile(`(?i)<\s*br\s*/?\s*>`)
+
+func cleanLibraryText(raw string) string {
+	// BYOND CP1251 encodes Cyrillic 'я' (0xFF) as &#255;, which html.UnescapeString turns into 'ÿ'.
+	s := strings.ReplaceAll(raw, "&#255;", "я")
+	s = html.UnescapeString(s)
+	s = libraryBreakTagRe.ReplaceAllString(s, " ")
+	return strings.Join(strings.Fields(s), " ")
+}
 
 // CommunityStats contains only aggregates and public library metadata. Library holdings have no year column.
 type CommunityStats struct {
@@ -226,7 +238,7 @@ func (s *CommunityStats) add(table string, cols map[string]int, row []string) {
 		}
 		s.Library[str("category")] = BookStats{num("books_count"), num("total_chars")}
 	case "erro_library_books":
-		title := str("title")
+		title := cleanLibraryText(str("title"))
 		if title == "" {
 			return
 		}
@@ -234,7 +246,7 @@ func (s *CommunityStats) add(table string, cols map[string]int, row []string) {
 			ID:       num("id"),
 			Category: str("category"),
 			Title:    title,
-			Author:   str("author"),
+			Author:   cleanLibraryText(str("author")),
 			Chars:    num("chars_count"),
 		})
 	}
