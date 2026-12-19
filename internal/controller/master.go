@@ -5,6 +5,7 @@ import (
 	c "ssstatistics/internal/config"
 	"ssstatistics/internal/service/stats/api"
 	"ssstatistics/internal/service/stats/general"
+	"ssstatistics/internal/service/stats/wrapped"
 )
 
 var router *gin.Engine
@@ -75,6 +76,8 @@ func initializeRoutes() {
 		base.GET("/player", GET(NotAPlayerGET))
 
 		base.GET("/player/:name", GET(PlayerStatisticGET))
+
+		base.GET("/wrapped", GET(WrappedGET))
 	}
 
 	apiRoute := base.Group("/api")
@@ -152,6 +155,16 @@ func initializeRoutes() {
 		ss14.GET("/sponsors/:userid", SponsorsGET)
 	}
 
+	wrappedRoute := apiRoute.Group("/wrapped", wrappedNoIndexMiddleware)
+	{
+		wrappedRoute.GET("/years", WrappedYearsAPIGET)
+		wrappedRoute.POST("/server", WrappedServerAPIPOST)
+		wrappedRoute.POST("/player/characters", WrappedPlayerCharactersAPIPOST)
+		wrappedRoute.POST("/search_character", WrappedSearchCharacterAPIPOST)
+		wrappedRoute.POST("/omnibox", WrappedOmniboxAPIPOST)
+		wrappedRoute.POST("/player", WrappedPlayerAPIPOST)
+	}
+
 	// Group using gin.BasicAuth() middleware
 	// gin.Accounts is a shortcut for map[string]string
 	authorized := base.Group("/admin", gin.BasicAuth(gin.Accounts{
@@ -183,5 +196,6 @@ func Run() {
 
 	initializeRoutes()
 
+	go wrapped.RunDossierCache()
 	router.Run(":8080")
 }

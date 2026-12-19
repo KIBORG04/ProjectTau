@@ -40,6 +40,7 @@ var Models = []any{
 	new(ThetaSponsor),
 
 	new(Chronicle),
+	new(WrappedSnapshot),
 }
 
 type MyMigrator interface {

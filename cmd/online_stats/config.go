@@ -5,19 +5,10 @@ import (
 	"os"
 
 	"gopkg.in/yaml.v3"
+	"ssstatistics/internal/errodb"
 )
 
-type DBConfig struct {
-	Host         string `yaml:"host"`
-	Port         int    `yaml:"port"`
-	User         string `yaml:"user"`
-	Password     string `yaml:"password"`
-	DBName       string `yaml:"dbname"`
-	SSHHost      string `yaml:"ssh_host"`
-	SSHPort      int    `yaml:"ssh_port"`
-	SSHUser      string `yaml:"ssh_user"`
-	SSHPublicKey string `yaml:"ssh_public_key"`
-}
+type DBConfig = errodb.DBConfig
 
 type OnlineStatsConfig struct {
 	RemoteDB   DBConfig `yaml:"remote_db"`

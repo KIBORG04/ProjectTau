@@ -136,7 +136,7 @@ type Score struct {
 	CrewDead       int32          `json:"crew_dead"`
 	CrewTotal      int32          `json:"crew_total"`
 	CrewSurvived   int32          `json:"crew_survived"`
-	Captain        pq.StringArray `json:"captain" gorm:"type:varchar(256)[]"`
+	Captain        pq.StringArray `json:"captain" gorm:"type:character varying(256)[]"`
 	Powerbonus     int32          `json:"powerbonus"`
 	Messbonus      int32          `json:"messbonus"`
 	Deadaipenalty  int32          `json:"deadaipenalty"`
@@ -152,14 +152,56 @@ type Score struct {
 	Dmgestkey      string         `json:"dmgestkey"`
 }
 
+func tableColumnFormatTypes(dx *gorm.DB, table string) (map[string]string, error) {
+	type colTypeRow struct {
+		ColumnName string `gorm:"column:column_name"`
+		FormatType string `gorm:"column:format_type"`
+	}
+	var rows []colTypeRow
+	err := dx.Raw(`
+		SELECT a.attname AS column_name, format_type(a.atttypid, a.atttypmod) AS format_type
+		FROM pg_attribute a
+		JOIN pg_class c ON a.attrelid = c.oid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema()
+		  AND c.relkind = 'r'
+		  AND c.relname = ?
+		  AND a.attnum > 0
+		  AND NOT a.attisdropped`, table).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	res := make(map[string]string, len(rows))
+	for _, r := range rows {
+		res[r.ColumnName] = r.FormatType
+	}
+	return res, nil
+}
+
 func (d *Score) ColumnsMigration(dx *gorm.DB) {
-	dx.Migrator().AlterColumn(&d, "Richestname")
-	dx.Migrator().AlterColumn(&d, "Richestjob")
-	dx.Migrator().AlterColumn(&d, "Richestkey")
-	dx.Migrator().AlterColumn(&d, "Richestcash")
-	dx.Migrator().AlterColumn(&d, "Dmgestname")
-	dx.Migrator().AlterColumn(&d, "Dmgestjob")
-	dx.Migrator().AlterColumn(&d, "Dmgestkey")
+	colTypes, err := tableColumnFormatTypes(dx, "scores")
+	if err != nil || len(colTypes) == 0 {
+		return
+	}
+	textCols := []struct {
+		col   string
+		field string
+	}{
+		{"richestname", "Richestname"},
+		{"richestjob", "Richestjob"},
+		{"richestkey", "Richestkey"},
+		{"dmgestname", "Dmgestname"},
+		{"dmgestjob", "Dmgestjob"},
+		{"dmgestkey", "Dmgestkey"},
+	}
+	for _, item := range textCols {
+		if t, ok := colTypes[item.col]; ok && t != "text" {
+			dx.Migrator().AlterColumn(d, item.field)
+		}
+	}
+	if t, ok := colTypes["richestcash"]; ok && t != "numeric" && t != "double precision" {
+		dx.Migrator().AlterColumn(d, "Richestcash")
+	}
 }
 
 type CommunicationLogs struct {
@@ -173,7 +215,13 @@ type CommunicationLogs struct {
 }
 
 func (d *CommunicationLogs) ColumnsMigration(dx *gorm.DB) {
-	dx.Migrator().AlterColumn(&d, "Title")
+	colTypes, err := tableColumnFormatTypes(dx, "communication_logs")
+	if err != nil {
+		return
+	}
+	if t, ok := colTypes["title"]; ok && t != "text" {
+		dx.Migrator().AlterColumn(d, "Title")
+	}
 }
 
 type Damage struct {
@@ -208,7 +256,13 @@ type Deaths struct {
 }
 
 func (d *Deaths) ColumnsMigration(dx *gorm.DB) {
-	dx.Migrator().AlterColumn(&d, "TimeOfDeath")
+	colTypes, err := tableColumnFormatTypes(dx, "deaths")
+	if err != nil {
+		return
+	}
+	if t, ok := colTypes["time_of_death"]; ok && t != "character varying(128)" {
+		dx.Migrator().AlterColumn(d, "TimeOfDeath")
+	}
 }
 
 type Explosions struct {
@@ -246,7 +300,7 @@ type ManifestEntries struct {
 	Age          uint           `json:"age"`
 	AssignedRole string         `json:"assigned_role" gorm:"size:256"`
 	SpecialRole  string         `json:"special_role" gorm:"size:256"`
-	AntagRoles   pq.StringArray `json:"antag_roles" gorm:"type:varchar(256)[]"`
+	AntagRoles   pq.StringArray `json:"antag_roles" gorm:"type:character varying(256)[]"`
 }
 
 type LeaveStats struct {
@@ -256,7 +310,7 @@ type LeaveStats struct {
 	StartTime    string         `json:"start_time" gorm:"size:256"`
 	AssignedRole string         `json:"assigned_role" gorm:"size:256"`
 	SpecialRole  string         `json:"special_role" gorm:"size:256"`
-	AntagRoles   pq.StringArray `json:"antag_roles" gorm:"type:varchar(256)[]"`
+	AntagRoles   pq.StringArray `json:"antag_roles" gorm:"type:character varying(256)[]"`
 	LeaveType    string         `json:"leave_type" gorm:"size:256"`
 	LeaveTime    string         `json:"leave_time" gorm:"size:256"`
 }
