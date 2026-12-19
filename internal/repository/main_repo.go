@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -10,11 +11,23 @@ import (
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
 	"ssstatistics/internal/config"
 	d "ssstatistics/internal/domain"
 	"ssstatistics/internal/service/stats"
 )
+
+// Raw().Scan() can pass expanded SQL to Trace even with ParameterizedQueries.
+// Keep durations and row counts, never pass the statement to the log writer.
+type queryTimingLogger struct{ logger.Interface }
+
+func (l queryTimingLogger) Trace(ctx context.Context, start time.Time, query func() (string, int64), err error) {
+	l.Interface.Trace(ctx, start, func() (string, int64) {
+		_, rows := query()
+		return "[SQL omitted]", rows
+	}, err)
+}
 
 var Database *gorm.DB
 
@@ -93,6 +106,12 @@ func CreateConnection() {
 	Database, err = gorm.Open(
 		postgres.Open(dsn),
 		&gorm.Config{
+			// Background dossier queries contain private character lists.
+			Logger: queryTimingLogger{logger.New(log.Default(), logger.Config{
+				SlowThreshold:        200 * time.Millisecond,
+				LogLevel:             logger.Warn,
+				ParameterizedQueries: true,
+			})},
 			DisableForeignKeyConstraintWhenMigrating: true,
 			PrepareStmt:                              true,
 		})

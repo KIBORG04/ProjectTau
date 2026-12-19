@@ -7,6 +7,7 @@ import (
 	"encoding/gob"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ const (
 	snapshotKindServer = "server"
 	snapshotKindErro   = "erro"
 
-	serverSnapshotSchemaVersion = 1
+	serverSnapshotSchemaVersion = 2
 	erroSnapshotSchemaVersion   = 1
 
 	erroMySQLRefreshTTL = 30 * 24 * time.Hour
@@ -300,14 +301,20 @@ func hashCSVDirFingerprint(dir string) string {
 	sort.Strings(names)
 	h := sha256.New()
 	for _, name := range names {
-		info, err := os.Stat(filepath.Join(dir, name))
+		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
-			continue
+			return ""
 		}
-		fmt.Fprintf(h, "%s:%d:%d;", name, info.Size(), info.ModTime().UnixNano())
+		digest := sha256.New()
+		_, err = io.Copy(digest, f)
+		f.Close()
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(h, "%q:%x;", name, digest.Sum(nil))
 	}
 	sum := h.Sum(nil)
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum)
 }
 
 func currentErroSourceTag(year int) string {
@@ -347,12 +354,15 @@ func currentServerSourceTag(year int) string {
 	if statsDir == "" {
 		statsDir = "config/erro_stats"
 	}
-	if dirExists(statsDir) {
-		if h := hashCSVDirFingerprint(statsDir); h != "" {
-			return erroTag + "|stats:" + h
-		}
+	if r.Database == nil {
+		return ""
 	}
-	return erroTag
+	revision, err := databaseRevision(year)
+	if err != nil {
+		log.Printf("[wrapped] failed to check source revision for %d", year)
+		return ""
+	}
+	return reportFingerprint(year, calculationHash(), revision, erroTag, hashCSVDirFingerprint(statsDir))
 }
 
 func nextServerCacheExpiry(year int) time.Time {
@@ -489,6 +499,9 @@ func RefreshCurrentYearSnapshots() []string {
 	dateFrom, dateTo, _ := YearDateRange(year)
 	bounds, snap := loadServerSnapshotWithBounds(year, dateFrom, dateTo)
 	tag := currentServerSourceTag(year)
+	if tag == "" {
+		return []string{"[wrapped] source revision unavailable"}
+	}
 
 	if snap != nil &&
 		snap.SchemaVersion == serverSnapshotSchemaVersion &&
@@ -499,7 +512,7 @@ func RefreshCurrentYearSnapshots() []string {
 	}
 
 	entry, err, _ := serverFlight.Do(year, func() (cachedServerWrapped, error) {
-		return computeAndStoreServerWrapped(year, nil)
+		return computeAndStoreServerWrapped(year, nil, nil)
 	})
 	if err != nil {
 		return []string{fmt.Sprintf("[wrapped] Failed to refresh snapshots for year %d: %v", year, err)}

@@ -2168,12 +2168,34 @@
 .rank-card.rank-theme-nt { border-left-color: var(--accent); }
 
 .rank-card-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 0.5rem;
-    margin-bottom: 0.25rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .25rem .55rem;
+    align-items: start;
+    margin-bottom: .3rem;
 }
+
+.rank-position {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    display: grid;
+    justify-items: stretch;
+    gap: .2rem;
+    text-align: center;
+    font: 600 var(--fs-meta) var(--archive-mono);
+}
+
+.rank-position .rank-medal {
+    justify-content: center;
+    min-width: 12ch;
+    font-size: inherit;
+    line-height: 1.4;
+    padding: .08rem .32rem;
+}
+
+.rank-position .rank-medal span { font-weight: 500; }
+.rank-tie { color: var(--muted-ink); font-size: .92em; }
+.rank-card-head .rank-card-val { margin: 0; overflow-wrap: anywhere; }
 
 .rank-card-title {
     font-size: var(--fs-sm);
@@ -3607,7 +3629,6 @@
     font-size: .8em;
 }
 .rank-leader .rank-card-val i { color: var(--wrapped-gold-ink); }
-.rank-card-head { flex-wrap: wrap; }
 .rank-card-foot, .rank-card-title { overflow-wrap: anywhere; }
 .case-marks {
     display: grid;
@@ -3670,4 +3691,45 @@
     .brig-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .brig-kpi:first-child { grid-column: 1 / -1; }
     .brig-job { grid-template-columns: 1.6rem minmax(0, 1fr) auto; gap: .35rem; }
+}
+
+/* Only sections received for the current request can be displayed. */
+#server-dashboard.report-partial > :not(#srv-case-pulse),
+#srv-case-pulse:where(.report-partial *) > :not(.section-heading, #station-summary, #station-activity),
+.report-partial:not(.has-activity) #station-activity,
+#player-dashboard.report-partial > :not(#plr-case-cover),
+.report-partial #plr-case-cover > :not(.partial-service, .row),
+.report-partial:not(.has-record) #plr-case-cover > .row,
+.partial-service[hidden], .pending-files:empty { display: none !important; }
+
+.partial-service { padding: 1.3rem; overflow-wrap: anywhere; }
+.service-jobs { margin-top: .65rem; font-weight: 600; }
+.pending-files {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 1rem;
+    margin: 1rem 0;
+}
+.pending-file {
+    background: #101f2d;
+    color: #cedde5;
+    border: 1px dashed #718697;
+    padding: 1.1rem;
+    line-height: 1.5;
+}
+.pending-file strong { display: block; color: #ffcf81; margin-bottom: .4rem; }
+.pending-file strong::before {
+    content: "";
+    display: inline-block;
+    width: .85em;
+    height: .85em;
+    margin-right: .65em;
+    border: 2px solid #526474;
+    border-top-color: currentColor;
+    border-radius: 50%;
+    animation: archive-search 1s linear infinite;
+}
+@keyframes archive-search { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .pending-file strong::before { animation: none; }
 }

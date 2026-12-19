@@ -175,15 +175,15 @@ type PurchaseStat struct {
 
 // CultSummary aggregates Blood Cult metrics for a year.
 type CultSummary struct {
-	Rounds          int         `json:"rounds"`
-	RunesDrawn      int         `json:"runes_drawn"`
-	Converted       int         `json:"converted"`
-	Sacrificed      int         `json:"sacrificed"`
+	Rounds             int         `json:"rounds"`
+	RunesDrawn         int         `json:"runes_drawn"`
+	Converted          int         `json:"converted"`
+	Sacrificed         int         `json:"sacrificed"`
 	NarsieSummons      int         `json:"narsie_summons"`
 	BananaRituals      int         `json:"banana_rituals"`
 	AnomaliesDestroyed int         `json:"anomalies_destroyed"`
 	TopRites           []NameCount `json:"top_rites"`
-	TopAspects      []NameCount `json:"top_aspects"`
+	TopAspects         []NameCount `json:"top_aspects"`
 }
 
 // QuoteItem represents a memorable last phrase or announcement.
@@ -268,26 +268,26 @@ type ServerChaosEconomy struct {
 
 // MapHeatLayer holds Z=2 death, explosion, and EMP points for a single station map.
 type MapHeatLayer struct {
-	MapKey               string        `json:"map_key"`
-	Title                string        `json:"title"`
-	ImageURL             string        `json:"image_url"`
-	TotalDeaths          int           `json:"total_deaths"`
-	TotalAntagDeaths     int           `json:"total_antag_deaths"`
-	TotalSecDeaths       int           `json:"total_sec_deaths"`
-	TotalExplodes        int           `json:"total_explodes"`
-	TotalHeavyExplodes   int           `json:"total_heavy_explodes"`
-	TotalEMPs            int           `json:"total_emps"`
-	DeadliestTile        HeatPoint     `json:"deadliest_tile"`
-	DeathPoints          []HeatPoint   `json:"death_points"`
-	AntagDeathPoints     []HeatPoint   `json:"antag_death_points"`
-	SecDeathPoints       []HeatPoint   `json:"sec_death_points"`
-	ExplosionPoints      []HeatPoint   `json:"explosion_points"`
-	HeavyExplosionPoints []HeatPoint   `json:"heavy_explosion_points"`
-	EMPPoints            []HeatPoint   `json:"emp_points"`
-	DeathHotspots        []HotspotZone `json:"death_hotspots"`
-	AntagHotspots        []HotspotZone `json:"antag_hotspots"`
-	SecHotspots          []HotspotZone `json:"sec_hotspots"`
-	ExplosionHotspots    []HotspotZone `json:"explosion_hotspots"`
+	MapKey               string           `json:"map_key"`
+	Title                string           `json:"title"`
+	ImageURL             string           `json:"image_url"`
+	TotalDeaths          int              `json:"total_deaths"`
+	TotalAntagDeaths     int              `json:"total_antag_deaths"`
+	TotalSecDeaths       int              `json:"total_sec_deaths"`
+	TotalExplodes        int              `json:"total_explodes"`
+	TotalHeavyExplodes   int              `json:"total_heavy_explodes"`
+	TotalEMPs            int              `json:"total_emps"`
+	DeadliestTile        HeatPoint        `json:"deadliest_tile"`
+	DeathPoints          []HeatPoint      `json:"death_points"`
+	AntagDeathPoints     []HeatPoint      `json:"antag_death_points"`
+	SecDeathPoints       []HeatPoint      `json:"sec_death_points"`
+	ExplosionPoints      []HeatPoint      `json:"explosion_points"`
+	HeavyExplosionPoints []HeatPoint      `json:"heavy_explosion_points"`
+	EMPPoints            []HeatPoint      `json:"emp_points"`
+	DeathHotspots        []HotspotZone    `json:"death_hotspots"`
+	AntagHotspots        []HotspotZone    `json:"antag_hotspots"`
+	SecHotspots          []HotspotZone    `json:"sec_hotspots"`
+	ExplosionHotspots    []HotspotZone    `json:"explosion_hotspots"`
 	HeavyExpHotspots     []HotspotZone    `json:"heavy_exp_hotspots"`
 	EMPHotspots          []HotspotZone    `json:"emp_hotspots"`
 	Safety               MapSafetyProfile `json:"safety"`
@@ -610,7 +610,7 @@ type PlayerRankingItem struct {
 	TotalPeers   int     `json:"total_peers"`  // qualified peer count
 	TopPct       int     `json:"top_pct"`      // 1..100 ("Топ-X%")
 	BeatPct      int     `json:"beat_pct"`     // 0..100 ("Обошёл X% игроков")
-	LeaderLabel  string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Лидер: 50 (Vladimir Lazarev)"
+	LeaderLabel  string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Рекорд: 50"
 	Score        float64 `json:"-"`            // internal sorting priority
 	ShortTitle   string  `json:"-"`            // concise label for badges & archetypes
 	RawValue     int     `json:"-"`            // numeric value for threshold checks

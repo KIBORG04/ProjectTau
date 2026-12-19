@@ -931,6 +931,15 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPlayerWrapped(2026, simbaka) failed: %v", err)
 	}
+	for _, report := range []*wrapped.PlayerWrappedResponse{alphaPlr, pendPlr, simbPlr} {
+		monthly := 0
+		for _, m := range report.Crew.Monthly {
+			monthly += m.CrewShifts
+		}
+		if monthly != report.Crew.TotalShifts {
+			t.Errorf("monthly shifts %d differ from yearly count %d", monthly, report.Crew.TotalShifts)
+		}
+	}
 	if alphaPlr.Crew.TotalShifts <= pendPlr.Crew.TotalShifts {
 		t.Errorf("expected alphastrike9 shifts (%d) > pendalf1 shifts (%d)", alphaPlr.Crew.TotalShifts, pendPlr.Crew.TotalShifts)
 	}
@@ -943,8 +952,8 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		return nil
 	}
 	alphaWork := findRanking(alphaPlr.Rankings, "Работяга года (смены)")
-	if alphaWork == nil || alphaWork.Rank != 1 || !strings.Contains(alphaWork.LeaderLabel, "alphastrike9") {
-		t.Errorf("expected alphastrike9 Rank #1 on Работяга года (смены) with alphastrike9 as leader, got %+v", alphaWork)
+	if alphaWork == nil || alphaWork.Rank != 1 || strings.Contains(alphaWork.LeaderLabel, "alphastrike9") {
+		t.Errorf("expected alphastrike9 Rank #1 on Работяга года (смены) with an anonymous record, got %+v", alphaWork)
 	}
 	if alphaPlr.Archetype.Title != "Главный Трудоголик Сектора (#1)" {
 		t.Errorf("expected alphastrike9 to hold Главный Трудоголик Сектора (#1), got %+v", alphaPlr.Archetype)
@@ -959,8 +968,8 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		work := findRanking(other.plr.Rankings, "Работяга года (смены)")
 		if work == nil || work.Rank <= 1 {
 			t.Errorf("expected %s Rank > 1 on Работяга года (смены), got %+v", other.name, work)
-		} else if !strings.Contains(work.LeaderLabel, "alphastrike9") || strings.Contains(work.LeaderLabel, "Wally Tudor") {
-			t.Errorf("expected %s LeaderLabel to show alphastrike9 (not Wally Tudor), got %q", other.name, work.LeaderLabel)
+		} else if strings.Contains(work.LeaderLabel, "alphastrike9") || strings.Contains(work.LeaderLabel, "Wally Tudor") {
+			t.Errorf("expected %s LeaderLabel to omit leader identity, got %q", other.name, work.LeaderLabel)
 		}
 		if other.plr.Archetype.Title == "Главный Трудоголик Сектора (#1)" {
 			t.Errorf("%s should NOT hold Главный Трудоголик Сектора (#1), got %+v", other.name, other.plr.Archetype)
@@ -1155,7 +1164,7 @@ func TestCharacterDiscoveryResolution(t *testing.T) {
 			map[string]map[int32]struct{}{
 				"linton simmons": makeSet(1, 2, 3, 4, 5, 6),
 				"chaarakitaak":   makeSet(1, 2, 3, 10, 11, 12, 13, 14, 15, 16), // 3/10 = 30% co-occur with Linton Simmons
-				"peaceful alt":   makeSet(20, 21, 22, 23, 24, 25),             // 0 co-occur
+				"peaceful alt":   makeSet(20, 21, 22, 23, 24, 25),              // 0 co-occur
 			},
 			roundYear,
 			map[string]map[string]map[int32]struct{}{

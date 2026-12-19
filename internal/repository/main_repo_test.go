@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -312,5 +314,14 @@ func TestSchemaSnapshotReadOnlyIntegration(t *testing.T) {
 		t.Fatalf("expected up-to-date schema plan to be empty, got models=%d legacy=%d trgm=%v fview=%v rview=%v widx=%d",
 			len(plan.modelsToMigrate), len(plan.legacyColumnMigrations), plan.needPgTrgm,
 			plan.needFactionsView, plan.needRolesView, len(plan.wrappedIndexesToCreate))
+	}
+}
+
+func TestQueryTimingLoggerRedactsExpandedSQL(t *testing.T) {
+	var out strings.Builder
+	l := queryTimingLogger{logger.New(log.New(&out, "", 0), logger.Config{LogLevel: logger.Info})}
+	l.Trace(context.Background(), time.Now(), func() (string, int64) { return "SELECT 'private-character'", 3 }, nil)
+	if strings.Contains(out.String(), "private-character") || !strings.Contains(out.String(), "rows:3") {
+		t.Fatal("expected only timing and row count")
 	}
 }

@@ -169,6 +169,7 @@ func SetErroCSVDir(dir string) {
 
 // ClearErroCache clears the cached erro_* bundles and server/player/discover wrapped caches.
 func ClearErroCache() {
+	prepared.Store(nil)
 	erroCacheMu.Lock()
 	erroCache = make(map[int]cachedErroBundle)
 	erroCacheMu.Unlock()
@@ -244,19 +245,33 @@ func loadErroYearRaw(year int) (*errodb.YearRawData, error) {
 	return nil, nil
 }
 
+// Check files during station refresh, not on every profile lookup.
+// An empty CSV directory may be between exports. Retain the last good bundle.
+func checkErroSource(year int) {
+	tag := currentErroSourceTag(year)
+	if tag == "csv:" {
+		return
+	}
+	erroCacheMu.Lock()
+	if old, ok := erroCache[year]; ok && old.sourceTag != tag {
+		delete(erroCache, year)
+	}
+	erroCacheMu.Unlock()
+}
+
 // GetErroYearBundle keeps nonempty telemetry and lookup maps in memory until cleared.
 // Returns nil on graceful degradation (no CSV/MySQL configured or transient error).
 func GetErroYearBundle(year int) *ErroYearBundle {
 	now := time.Now()
 	erroCacheMu.RLock()
-	if entry := erroCache[year]; entry.bundle != nil || now.Before(entry.retryAfter) {
-		erroCacheMu.RUnlock()
+	entry := erroCache[year]
+	erroCacheMu.RUnlock()
+	if entry.bundle != nil || now.Before(entry.retryAfter) {
 		if entry.bundle != nil && shouldRefreshErroMySQL(entry.sourceTag, year, entry.updatedAt, now) {
 			triggerBackgroundErroRefresh(year)
 		}
 		return entry.bundle
 	}
-	erroCacheMu.RUnlock()
 
 	if persistentSnapshotsEnabled() {
 		tag := currentErroSourceTag(year)
@@ -314,7 +329,7 @@ func computeAndStoreErroBundle(year int) (*ErroYearBundle, error) {
 		log.Printf("[wrapped] errodb load failed for year %d (degrading gracefully): %v\n", year, err)
 		erroCacheMu.Lock()
 		erroCache[year] = cachedErroBundle{
-			retryAfter: time.Now().Add(5 * time.Minute),
+			sourceTag: tag, retryAfter: time.Now().Add(5 * time.Minute),
 		}
 		erroCacheMu.Unlock()
 		return nil, err

@@ -192,6 +192,7 @@ func TestReportStream(t *testing.T) {
 		fail               bool
 	}{
 		{"json", "application/json", "42", false},
+		{"partial", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"partial\":7,\"section\":\"overview\"}\n{\"data\":42}\n", false},
 		{"cold", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"data\":42}\n", false},
 		{"error", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"error\":\"failed\"}\n", true},
 	} {
@@ -200,12 +201,18 @@ func TestReportStream(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(w)
 			ctx.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 			ctx.Request.Header.Set("Accept", tc.accept)
-			sendReport(ctx, func(progress wrapped.Progress) (any, error) {
+			if tc.name == "partial" {
+				ctx.Request.Header.Set("X-Wrapped-Preview", "1")
+			}
+			sendReport(ctx, func(progress wrapped.Progress, preview wrapped.Preview) (any, error) {
 				if progress != nil {
 					progress(0, 11, "overview")
 					if !w.Flushed {
 						t.Fatal("progress buffered until completion")
 					}
+				}
+				if preview != nil {
+					preview("overview", 7)
 				}
 				if tc.fail {
 					return nil, errors.New("failed")

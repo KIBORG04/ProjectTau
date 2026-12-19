@@ -22,8 +22,24 @@ const (
 )
 
 type cachedPlayerWrapped struct {
-	data      *PlayerWrappedResponse
-	expiresAt time.Time
+	missingRemote bool
+	data          *PlayerWrappedResponse
+	expiresAt     time.Time
+}
+
+// An incomplete dossier is reusable only while the same remote data is
+// unavailable. Never hide a successful background load behind the player TTL.
+func (entry cachedPlayerWrapped) valid(year int, now time.Time) bool {
+	if !now.Before(entry.expiresAt) {
+		return false
+	}
+	if !entry.missingRemote {
+		return true
+	}
+	erroCacheMu.RLock()
+	remote := erroCache[year]
+	erroCacheMu.RUnlock()
+	return remote.bundle == nil && (remote.retryAfter.IsZero() || now.Before(remote.retryAfter))
 }
 
 type cachedDiscoverChars struct {
@@ -364,16 +380,20 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 	variants := BuildNameVariants(candNames)
 	crewPos := CrewPositions()
 
-	var manifestRows []portraitShift
-	r.Database.Raw(`
-		SELECT DISTINCT m.root_id, m.species, m.gender, m.assigned_role AS job,
+	// Transfer repeated attributes once, retaining all years for ownership checks.
+	var groups []portraitRounds
+	if err := r.Database.Raw(`
+		SELECT array_agg(DISTINCT m.root_id) AS rounds, m.species, m.gender, m.assigned_role AS job,
 		       EXTRACT(YEAR FROM r.date)::int AS yr,
 		       replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') AS char_key
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
-		WHERE lower(m.name) IN ?
-		  AND m.assigned_role IN ?;
-	`, variants, crewPos).Scan(&manifestRows)
+		WHERE lower(m.name) = ANY(?)
+		  AND m.assigned_role IN ? GROUP BY m.species, m.gender, m.assigned_role, yr, char_key
+	`, pq.Array(variants), crewPos).Scan(&groups).Error; err != nil {
+		return nil, err
+	}
+	manifestRows := expandPortraitRounds(groups)
 
 	manifestRounds := make(map[string]map[int32]struct{}, len(displayByKey))
 	roundYear := make(map[int32]int, len(manifestRows))
@@ -511,6 +531,22 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 	}
 
 	return resp, nil
+}
+
+type portraitRounds struct {
+	Rounds                        pq.Int32Array `gorm:"type:integer[]"`
+	Yr                            int
+	CharKey, Species, Job, Gender string
+}
+
+func expandPortraitRounds(groups []portraitRounds) []portraitShift {
+	var rows []portraitShift
+	for _, g := range groups {
+		for _, id := range g.Rounds {
+			rows = append(rows, portraitShift{RootID: id, Yr: g.Yr, CharKey: g.CharKey, Species: g.Species, Job: g.Job, Gender: g.Gender})
+		}
+	}
+	return rows
 }
 
 type portraitShift struct {
@@ -800,27 +836,31 @@ func GetPlayerWrapped(year int, rawCkey string, explicitChars []string) (*Player
 }
 
 func PlayerWithProgress(year int, rawCkey string, explicitChars []string, progress Progress) (*PlayerWrappedResponse, error) {
+	return PlayerWithPreview(year, rawCkey, explicitChars, progress, nil)
+}
+
+func PlayerWithPreview(year int, rawCkey string, explicitChars []string, progress Progress, preview Preview) (*PlayerWrappedResponse, error) {
 	cacheKey := buildPlayerCacheKey(year, rawCkey, explicitChars)
 	now := time.Now()
 	playerCacheMu.RLock()
-	if entry, ok := playerCache[cacheKey]; ok && now.Before(entry.expiresAt) {
+	if entry, ok := playerCache[cacheKey]; ok && entry.valid(year, now) {
 		playerCacheMu.RUnlock()
 		return entry.data, nil
 	}
 	playerCacheMu.RUnlock()
 
 	resp, err, _ := playerFlight.Do(cacheKey, func() (*PlayerWrappedResponse, error) {
-		return computeAndStorePlayerWrapped(year, rawCkey, explicitChars, cacheKey, progress)
+		return computeAndStorePlayerWrapped(year, rawCkey, explicitChars, cacheKey, progress, preview)
 	})
 	return resp, err
 }
 
-func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []string, cacheKey string, progress Progress) (*PlayerWrappedResponse, error) {
+func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []string, cacheKey string, progress Progress, preview Preview) (*PlayerWrappedResponse, error) {
 	const total = 5 + serverPhases + 1
 
 	now := time.Now()
 	playerCacheMu.RLock()
-	if entry, ok := playerCache[cacheKey]; ok && now.Before(entry.expiresAt) {
+	if entry, ok := playerCache[cacheKey]; ok && entry.valid(year, now) {
 		playerCacheMu.RUnlock()
 		return entry.data, nil
 	}
@@ -932,29 +972,77 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 		}
 	}
 
-	progress.start(1, total, "crew")
 	nameVariants := BuildNameVariants(resp.Characters)
 
 	monthlyCrew := make(map[int]int)
 	monthlyAntag := make(map[int]int)
 	monthlyDeaths := make(map[int]int)
 
-	if len(nameVariants) > 0 {
-		useStandardCrew := fillPlayerCrew(resp, nameVariants, dateFrom, dateTo, bounds, monthlyCrew, primary)
-		progress.start(2, total, "deaths")
-		fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, bounds, monthlyDeaths, useStandardCrew)
-		fillPlayerTargeted(resp, nameVariants, dateFrom, dateTo, bounds)
-	}
-	progress.start(3, total, "awards")
-	fillPlayerAwards(resp, nameVariants, dateFrom, dateTo, bounds)
+	// A cold ERRO snapshot can take longer than all personal queries together.
+	// Fetch it independently; only the request goroutine mutates the dossier.
+	arenaReady := make(chan struct{})
+	var arenaBundle *ErroYearBundle
+	var arenaFailure any
+	go func() {
+		defer close(arenaReady)
+		defer func() { arenaFailure = recover() }()
+		arenaBundle = GetErroYearBundle(year)
+	}()
 
-	if resp.Ckey != "" {
-		fillPlayerAntag(resp, dateFrom, dateTo, bounds, monthlyAntag)
-	}
+	// Deaths need the manifest scope and total shifts, but not the bio,
+	// communications or leave statistics. Hand off the scope once resolved.
+	crewScope := make(chan bool, 1)
+	parallelReports(progress, preview, 1, total, func(progress Progress, publish Preview) {
+		defer close(crewScope)
+		progress.start(1, total, "crew")
+		if len(nameVariants) > 0 {
+			useStandardCrew := fillPlayerService(resp, nameVariants, dateFrom, dateTo, bounds, monthlyCrew)
+			crewScope <- useStandardCrew
+			publish("service", map[string]any{
+				"ckey": resp.Ckey, "characters": resp.Characters,
+				"total_shifts": resp.Crew.TotalShifts, "active_days": resp.Crew.ActiveDays,
+				"top_jobs": resp.Crew.TopJobs,
+			})
+			fillPlayerCrewDetails(resp, nameVariants, dateFrom, dateTo, bounds, useStandardCrew, primary)
 
+		}
+	}, func(progress Progress) {
+		progress.start(3, total, "awards")
+		if len(nameVariants) > 0 {
+			fillPlayerTargeted(resp, nameVariants, dateFrom, dateTo, bounds)
+		}
+
+		fillPlayerAwards(resp, nameVariants, dateFrom, dateTo, bounds)
+
+		if resp.Ckey != "" {
+			fillPlayerAntag(resp, dateFrom, dateTo, bounds, monthlyAntag)
+		}
+		if useStandardCrew, ok := <-crewScope; ok {
+			progress.start(2, total, "deaths")
+			fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, bounds, monthlyDeaths, useStandardCrew)
+		}
+	})
+	if preview != nil {
+		preview("record", map[string]any{
+			"ckey": resp.Ckey, "characters": resp.Characters,
+			"crew": map[string]any{
+				"total_shifts": resp.Crew.TotalShifts, "active_days": resp.Crew.ActiveDays,
+				"survival_rate": resp.Crew.SurvivalRate, "top_jobs": resp.Crew.TopJobs,
+			},
+			"deaths": map[string]any{
+				"total_deaths": resp.Deaths.TotalDeaths, "suicides": resp.Deaths.Suicides,
+			},
+			"antag": map[string]any{
+				"antag_rounds": resp.Antag.AntagRounds, "winrate": resp.Antag.Winrate,
+				"year_mmr_delta": resp.Antag.YearMMRDelta,
+			},
+			"targeted": map[string]any{
+				"times_targeted": resp.Targeted.TimesTargeted, "survived_target": resp.Targeted.SurvivedTarget,
+				"survival_pct": resp.Targeted.SurvivalPct,
+			},
+		})
+	}
 	progress.start(4, total, "arena")
-	fillPlayerErroStats(year, resp)
-
 	for m := 1; m <= 12; m++ {
 		resp.Crew.Monthly = append(resp.Crew.Monthly, PlayerMonthlyStat{
 			Month:       m,
@@ -965,6 +1053,23 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 	}
 
 	dists := yearDistributions(year, func(done, _ int, stage string) { progress.start(5+done, total, stage) })
+	// The remote connection may still be retrying after the local dossier
+	// is ready. For arena-only accounts the result is essential, so wait.
+	remoteOptional := (resp.HasCrewData || resp.HasAntagData) && currentErroSourceTag(year) == "mysql"
+	if !remoteOptional {
+		<-arenaReady
+	}
+	missingRemote := remoteOptional
+	select {
+	case <-arenaReady:
+		if arenaFailure != nil {
+			panic(arenaFailure)
+		}
+		fillPlayerErroStats(arenaBundle, resp)
+		missingRemote = remoteOptional && arenaBundle == nil
+	default:
+		// The goroutine only publishes into the year cache, never into resp.
+	}
 	progress.start(total-1, total, "compare")
 	fillPlayerRankingsAndBenchmarks(year, resp, isCustomCharSelection, dists)
 	resp.Archetype = computeArchetype(resp)
@@ -981,83 +1086,53 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 		}
 	}
 	playerCache[cacheKey] = cachedPlayerWrapped{
-		data:      resp,
-		expiresAt: now.Add(playerCacheTTL),
+		missingRemote: missingRemote,
+		data:          resp,
+		expiresAt:     now.Add(playerCacheTTL),
 	}
 	playerCacheMu.Unlock()
 
 	return resp, nil
 }
 
-func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, monthlyCrew map[int]int, primary *PortraitPersona) bool {
-	var summary struct {
-		TotalShifts int
-		ActiveDays  int
+func fillPlayerService(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, monthlyCrew map[int]int) bool {
+	// Decide the fallback once for the entire year, never per month.
+	// DISTINCT keeps duplicate manifest entries from inflating shift counts.
+	var rows []struct {
+		Month, TotalShifts, ActiveDays int
+		Standard                       bool
 	}
-	crewPos := CrewPositions()
 	r.Database.Raw(`
-		SELECT COUNT(DISTINCT m.root_id)::int AS total_shifts,
-		       COUNT(DISTINCT r.date)::int AS active_days
-		FROM manifest_entries m
-		JOIN roots r ON r.round_id = m.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND m.root_id BETWEEN ? AND ?
-		  AND lower(m.name) IN ?
-		  AND m.assigned_role IN ?;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, crewPos).Scan(&summary)
+        WITH matching AS (
+            SELECT m.root_id, r.date, m.assigned_role,
+                   m.assigned_role IN ? AS standard
+            FROM manifest_entries m
+            JOIN roots r ON r.round_id = m.root_id
+            WHERE r.date BETWEEN ? AND ?
+              AND m.root_id BETWEEN ? AND ?
+              AND lower(m.name) IN ?
+        ), scoped AS (
+            SELECT *, bool_or(standard) OVER () AS has_standard FROM matching
+        )
+        SELECT COALESCE(EXTRACT(MONTH FROM date)::int, 0) AS month,
+               COUNT(DISTINCT root_id)::int AS total_shifts,
+               COUNT(DISTINCT date)::int AS active_days,
+               COALESCE(bool_or(standard), false) AS standard
+        FROM scoped
+        WHERE CASE WHEN has_standard THEN standard ELSE assigned_role <> 'MODE' END
+        GROUP BY GROUPING SETS ((EXTRACT(MONTH FROM date)::int), ())
+    `, CrewPositions(), dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&rows)
 
-	useStandardCrew := summary.TotalShifts > 0
-	if !useStandardCrew {
-		r.Database.Raw(`
-			SELECT COUNT(DISTINCT m.root_id)::int AS total_shifts,
-			       COUNT(DISTINCT r.date)::int AS active_days
-			FROM manifest_entries m
-			JOIN roots r ON r.round_id = m.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND m.root_id BETWEEN ? AND ?
-			  AND lower(m.name) IN ?
-			  AND m.assigned_role <> 'MODE';
-		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&summary)
-	}
-
-	resp.Crew.TotalShifts = summary.TotalShifts
-	resp.Crew.ActiveDays = summary.ActiveDays
-	if summary.TotalShifts > 0 {
-		resp.HasCrewData = true
-	}
-
-	// Monthly crew shifts
-	var mRows []struct {
-		Month int
-		Count int
-	}
-	if useStandardCrew {
-		r.Database.Raw(`
-			SELECT EXTRACT(MONTH FROM r.date)::int AS month,
-			       COUNT(DISTINCT m.root_id)::int AS count
-			FROM manifest_entries m
-			JOIN roots r ON r.round_id = m.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND m.root_id BETWEEN ? AND ?
-			  AND lower(m.name) IN ?
-			  AND m.assigned_role IN ?
-			GROUP BY month;
-		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, crewPos).Scan(&mRows)
-	} else {
-		r.Database.Raw(`
-			SELECT EXTRACT(MONTH FROM r.date)::int AS month,
-			       COUNT(DISTINCT m.root_id)::int AS count
-			FROM manifest_entries m
-			JOIN roots r ON r.round_id = m.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND m.root_id BETWEEN ? AND ?
-			  AND lower(m.name) IN ?
-			  AND m.assigned_role <> 'MODE'
-			GROUP BY month;
-		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&mRows)
-	}
-	for _, mr := range mRows {
-		monthlyCrew[mr.Month] = mr.Count
+	useStandardCrew := false
+	for _, row := range rows {
+		if row.Month != 0 {
+			monthlyCrew[row.Month] = row.TotalShifts
+			continue
+		}
+		resp.Crew.TotalShifts = row.TotalShifts
+		resp.Crew.ActiveDays = row.ActiveDays
+		resp.HasCrewData = row.TotalShifts > 0
+		useStandardCrew = row.Standard
 	}
 
 	// Top jobs & departments (exclude synthetic MODE role)
@@ -1096,6 +1171,11 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 		resp.Crew.TopJobs = jobRows
 	}
 
+	return useStandardCrew
+}
+
+func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, useStandardCrew bool, primary *PortraitPersona) {
+	crewPos := CrewPositions()
 	// Captain round finishes (scores.captain)
 	r.Database.Raw(`
 		WITH dedup_scores AS (
@@ -1458,7 +1538,6 @@ func fillPlayerCrew(resp *PlayerWrappedResponse, variants []string, dateFrom, da
 	resp.Crew.BestCash = scoreAwards.BestCash
 	resp.Crew.MostDamagedCount = scoreAwards.MostDamagedCount
 	resp.Crew.WorstDamage = scoreAwards.WorstDamage
-	return useStandardCrew
 }
 
 func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, monthlyDeaths map[int]int, useStandardCrew bool) {
@@ -2292,11 +2371,11 @@ func qualifiesForRoleRank(d *RankedDist) bool {
 	return d != nil && len(d.ValuesDesc) > 1 && d.ValuesDesc[0] >= 4
 }
 
-func leaderLabel(mean, value, leader string, shared int) string {
+func leaderLabel(mean, value string, shared int) string {
 	if shared > 0 {
 		return fmt.Sprintf("Среднее: %s · Рекорд: %s (на первом месте %d)", mean, value, shared+1)
 	}
-	return fmt.Sprintf("Среднее: %s · Лидер: %s (%s)", mean, value, TruncateRunes(leader, 18))
+	return fmt.Sprintf("Среднее: %s · Рекорд: %s", mean, value)
 }
 
 func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool, dists *YearDistributions) {
@@ -2364,7 +2443,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			TopPct:       topPct,
 			BeatPct:      beatPct,
 			SharedWith:   pos.sharedWith,
-			LeaderLabel:  leaderLabel(fmt.Sprintf("%.1f", d.Mean), fmt.Sprint(d.LeaderVal), d.LeaderName, d.standing(d.LeaderVal).sharedWith),
+			LeaderLabel:  leaderLabel(fmt.Sprintf("%.1f", d.Mean), fmt.Sprint(d.LeaderVal), d.standing(d.LeaderVal).sharedWith),
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     val,
 			SubKey:       subKey,
@@ -2395,7 +2474,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			TopPct:       topPct,
 			BeatPct:      beatPct,
 			SharedWith:   pos.sharedWith,
-			LeaderLabel:  leaderLabel(fmtLeader(d.Mean), fmtLeader(d.LeaderVal), d.LeaderName, d.standing(d.LeaderVal, d.leaderTie(), true).sharedWith),
+			LeaderLabel:  leaderLabel(fmtLeader(d.Mean), fmtLeader(d.LeaderVal), d.standing(d.LeaderVal, d.leaderTie(), true).sharedWith),
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     int(math.Round(val)),
 			IsSoleLeader: allowCrown && d.IsSoleLeaderFloat(val, tieVal),
@@ -2687,8 +2766,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 	}
 }
 
-func fillPlayerErroStats(year int, resp *PlayerWrappedResponse) {
-	eb := GetErroYearBundle(year)
+func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 	if eb == nil {
 		return
 	}

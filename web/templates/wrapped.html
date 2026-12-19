@@ -1,6 +1,6 @@
 {{ template "header.html" . }}
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261216.1">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261218.3">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -105,6 +105,7 @@
 
     <!-- Tau Ceti CRT Loading Terminal / Error Banner -->
     <div id="wrapped-status" class="d-none">
+        <div class="pending-files" aria-live="polite"></div>
         <div class="crt-loading-box">
             <div id="report-stage" class="crt-loading-title" role="status">Запрашиваем архив ЦК…</div>
             <progress id="report-progress" class="w-100 mt-2" aria-label="Завершённые этапы расчёта"></progress>
@@ -142,7 +143,7 @@
             </h3>
 
             <!-- 4 Pinned KPI Slips -->
-            <div class="row g-3 mb-3">
+            <div class="row g-3 mb-3" id="station-summary">
                 <div class="col-6 col-lg-3">
                     <div class="kpi-slip">
                         <div class="kpi-label">Смен за год</div>
@@ -180,7 +181,7 @@
             </div>
 
             <!-- Flat Archival Sheet: Activity Charts -->
-            <div class="archive-sheet mb-3">
+            <div class="archive-sheet mb-3" id="station-activity">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЦК-01</span>
@@ -769,6 +770,10 @@
             <!-- Bio Field Note -->
             <div id="plr-bio-box" class="bio-box mb-3 d-none"></div>
 
+            <div class="partial-service archive-sheet mb-3" hidden>
+                <h3 class="sheet-title"></h3>
+                <div class="service-jobs"></div>
+            </div>
             <!-- 4 Pinned KPI Slips -->
             <div class="row g-3">
                 <div class="col-6 col-lg-3">
@@ -1096,4 +1101,4 @@
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261218.1" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261216.6" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261218.3" defer></script>

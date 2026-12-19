@@ -254,7 +254,7 @@
 
     async function requestReport(url, payload, id) {
         const response = await fetch(url, {
-            method: "POST", headers: {"Content-Type": "application/json", Accept: "application/x-ndjson"},
+            method: "POST", headers: {"Content-Type": "application/json", Accept: "application/x-ndjson", "X-Wrapped-Preview": "1"},
             body: JSON.stringify(payload),
         });
         if (!response.ok) throw {responseJSON: await response.json()};
@@ -272,7 +272,12 @@
                 if (!line) continue;
                 const frame = JSON.parse(line);
                 if (frame.error) throw {responseJSON: frame};
+                if (frame.partial) {
+                    showPartial(frame.section, frame.partial);
+                    continue;
+                }
                 if (frame.data) {
+                    clearPartial();
                     stopPhraseRotation();
                     $("#report-progress").attr({max: 1, value: 1});
                     $("#report-stage").text("Сводка получена. Раскладываем улики по столу…");
@@ -285,7 +290,54 @@
         }
     }
 
+    function clearPartial() {
+        const open = $(".report-partial");
+        if (!open.length) return;
+        open.addClass("d-none").removeClass("report-partial has-activity has-record");
+        $(".partial-service").prop("hidden", true);
+        $("#wrapped-status").insertBefore("#wrapped-error").find(".pending-files").empty();
+    }
+
+    function showPartial(section, data) {
+        const station = state.mode === "server";
+        const dashboard = $(station ? "#server-dashboard" : "#player-dashboard");
+        dashboard.addClass("report-partial").removeClass("d-none");
+        $("#wrapped-status").insertAfter(dashboard);
+        const pending = $("#wrapped-status .pending-files").empty();
+        function waiting(title, note) {
+            const card = $("<div>", {class: "pending-file"}).appendTo(pending);
+            $("<strong>").text(title).appendTo(card);
+            $("<span>").text(note).appendTo(card);
+        }
+        if (station) {
+            if (section === "overview") {
+                renderOverview(data);
+                waiting("Хронография смен", "Архивариус разматывает ленту самописца…");
+            } else if (section === "activity") {
+                dashboard.addClass("has-activity");
+                renderActivity(data);
+            }
+            waiting("Карта происшествий", "Детектив соединяет кнопки красной нитью…");
+            waiting("Зал славы", "Центком проверяет, кому достанется премия в 0 кредитов…");
+        } else {
+            const crew = data.crew || data;
+            const card = $(".partial-service").prop("hidden", false);
+            card.find("h3").text(playerIdentity(data) + " · " + pluralRu(crew.total_shifts, "смена", "смены", "смен"));
+            card.find(".service-jobs").text((crew.top_jobs || []).slice(0, 5)
+                .map(j => translateBanJob(j.name) + " × " + fmtNum(j.count)).join("   ·   "));
+            if (section === "record") {
+                renderPlayerNumbers(data);
+                dashboard.addClass("has-record");
+            } else {
+                waiting("Медкарта и роли", "Патологоанатом сверяет показания с протоколом СБ…");
+            }
+            waiting("Аттестация", "Кадровик ищет, за что вас всё-таки можно наградить…");
+            waiting("ID-карта", "Принтер разогревается. Клоуна уже отогнали.");
+        }
+    }
+
     function setLoading(loading, errMsg) {
+        clearPartial();
         reportId++;
         clearInterval(stageTimer);
         stopPhraseRotation();
@@ -1035,8 +1087,7 @@
             .removeClass("d-none");
     }
 
-    function renderServerDashboard(d) {
-        const ov = d.overview;
+    function renderOverview(ov) {
         $("#srv-total-rounds").text(fmtNum(ov.total_rounds));
         setDeltaPill("#srv-rounds-delta", ov.rounds_delta_pct, ov.has_prev_year ? ov.prev_year : 0);
         $("#srv-total-hours")
@@ -1064,7 +1115,9 @@
             `Уникальных персонажей: <b>${fmtNum(ov.unique_characters)}</b> · ` +
             `Сикеев на рольках: <b>${fmtNum(ov.unique_antag_ckeys)}</b>`
         );
+    }
 
+    function renderActivity(d) {
         // Monthly chart
         makeChart("chart-srv-monthly", {
             type: "bar",
@@ -1108,6 +1161,25 @@
             },
             options: paperSingleChartOptions(),
         });
+    }
+
+    function renderPlayerNumbers(d) {
+        // KPI
+        $("#plr-total-shifts").text(fmtNum(d.crew.total_shifts));
+        $("#plr-active-days").text(pluralRu(d.crew.active_days, "активный день", "активных дня", "активных дней"));
+        $("#plr-survival").text(`${d.crew.survival_rate}%`);
+        $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
+        $("#plr-antag-rounds").text(fmtNum(d.antag.antag_rounds));
+        const deltaSign = d.antag.year_mmr_delta >= 0 ? "+" : "";
+        $("#plr-antag-winrate").text(`WR: ${d.antag.winrate}% · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
+        $("#plr-targeted-count").text(fmtNum(d.targeted.times_targeted));
+        $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${d.targeted.survival_pct}%)`);
+    }
+
+    function renderServerDashboard(d) {
+        const ov = d.overview;
+        renderOverview(ov);
+        renderActivity(d);
 
         // Servers (hide redundant 100% bar when only 1 server was active in the year)
         const serversList = d.servers || [];
@@ -3856,16 +3928,7 @@
             $("#plr-bio-box").addClass("d-none");
         }
 
-        // KPI
-        $("#plr-total-shifts").text(fmtNum(d.crew.total_shifts));
-        $("#plr-active-days").text(pluralRu(d.crew.active_days, "активный день", "активных дня", "активных дней"));
-        $("#plr-survival").text(`${d.crew.survival_rate}%`);
-        $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
-        $("#plr-antag-rounds").text(fmtNum(d.antag.antag_rounds));
-        const deltaSign = d.antag.year_mmr_delta >= 0 ? "+" : "";
-        $("#plr-antag-winrate").text(`WR: ${d.antag.winrate}% · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
-        $("#plr-targeted-count").text(fmtNum(d.targeted.times_targeted));
-        $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${d.targeted.survival_pct}%)`);
+        renderPlayerNumbers(d);
 
         // Monthly chart
         makeChart("chart-plr-monthly", {
@@ -4115,26 +4178,18 @@
         if (!rank || rank <= 0) return "";
         if (isInline && rank > 10 && topPct > 25) return "";
 
-        let medalCls = "rank-top";
-        let text = "";
-        if (rank === 1) {
-            medalCls = "rank-1";
-            text = isInline ? "#1" : `№ 1 из ${fmtNum(totalPeers)}`;
-        } else if (rank === 2) {
-            medalCls = "rank-2";
-            text = isInline ? "#2" : `№ 2 из ${fmtNum(totalPeers)}`;
-        } else if (rank === 3) {
-            medalCls = "rank-3";
-            text = isInline ? "#3" : `№ 3 из ${fmtNum(totalPeers)}`;
-        } else if (rank <= 10) {
-            text = isInline ? `#${rank}` : `№ ${rank} из ${fmtNum(totalPeers)}`;
-        } else {
-            text = isInline ? `Топ-${topPct}%` : `№ ${rank} из ${fmtNum(totalPeers)}`;
+        const medalCls = rank <= 3 ? `rank-${rank}` : "rank-top";
+        const tied = sharedWith > 0 ? fmtNum(sharedWith + 1) : "";
+        const title = `№ ${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%` +
+            (tied ? ` · место делят ${tied}` : "");
+        if (isInline) {
+            const text = rank <= 10 ? `#${rank}` : `Топ-${topPct}%`;
+            return `<span class="inline-rank-badge rank-medal ${medalCls}" title="${esc(title)}">${esc(text)}${tied ? " · ещё " + fmtNum(sharedWith) : ""}</span>`;
         }
-        const shared = sharedWith > 0 ? ` · место делят ${fmtNum(sharedWith + 1)}` : "";
-        if (shared) text += isInline ? ` · ещё ${fmtNum(sharedWith)}` : shared;
-        const baseCls = isInline ? "inline-rank-badge rank-medal" : "rank-medal";
-        return `<span class="${baseCls} ${medalCls}" title="#${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%${shared}">${text}</span>`;
+        return `<span class="rank-position" title="${esc(title)}">
+            <span class="rank-medal ${medalCls}">№${fmtNum(rank)} <span>из ${fmtNum(totalPeers)}</span></span>
+            ${tied ? `<span class="rank-tie">Делят ${tied}</span>` : ""}
+        </span>`;
     }
 
     // Personal milestones are not leaderboard positions. Each drawing is a
@@ -4232,8 +4287,8 @@
                         <div class="rank-card-head">
                             <div class="rank-card-title">${esc(r.title)}</div>
                             ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false, r.shared_with)}
+                            <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(r.value_label)}</div>
                         </div>
-                        <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(r.value_label)}</div>
                         <div class="progress wrapped-progress my-1" style="height:6px;">
                             <div class="progress-bar ${barTone}" style="width:${fillPct}%"></div>
                         </div>

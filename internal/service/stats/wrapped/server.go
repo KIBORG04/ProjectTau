@@ -145,8 +145,9 @@ func newCrewDistSet() *CrewDistSet {
 
 // YearDistributions holds cached peer distributions used for rankings, percentiles, and benchmarks.
 type YearDistributions struct {
-	PlayerCrew *CrewDistSet
-	CharCrew   *CrewDistSet
+	DossierCandidates []string
+	PlayerCrew        *CrewDistSet
+	CharCrew          *CrewDistSet
 
 	BestCash    *RankedFloatDist
 	WorstDamage *RankedDist
@@ -281,6 +282,58 @@ func (p Progress) start(done, total int, stage string) {
 	}
 }
 
+// Preview carries completed, immutable fields only. It never enters the cache.
+type Preview func(string, any)
+
+// parallelReports runs two independent sequences. Each start after the first
+// in a sequence completes its previous phase. Only the caller writes to HTTP.
+func parallelReports(progress Progress, preview Preview, done, total int, first func(Progress, Preview), second func(Progress)) {
+	type event struct {
+		section   string
+		data      any
+		stage     string
+		completed int
+		failure   any
+	}
+	events := make(chan event, total+3)
+	run := func(work func(Progress)) {
+		started := 0
+		defer func() { events <- event{completed: started, failure: recover()} }()
+		work(func(_, _ int, stage string) {
+			events <- event{stage: stage, completed: started}
+			started = 1
+		})
+	}
+	go run(func(p Progress) {
+		first(p, func(section string, data any) {
+			if preview != nil {
+				events <- event{section: section, data: data}
+			}
+		})
+	})
+	go run(second)
+	var failure any
+	for remaining := 2; remaining > 0; {
+		e := <-events
+		if e.section != "" {
+			preview(e.section, e.data)
+			continue
+		}
+		done += e.completed
+		if e.stage == "" {
+			remaining--
+			if e.failure != nil {
+				failure = e.failure
+			}
+		} else {
+			progress.start(done, total, e.stage)
+		}
+	}
+	if failure != nil {
+		panic(failure)
+	}
+}
+
 const serverPhases = 11
 
 // GetServerWrapped returns aggregated server-wide statistics for a given calendar year.
@@ -313,6 +366,10 @@ func getYearRoundBounds(dateFrom, dateTo string) roundBounds {
 }
 
 func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, error) {
+	return ServerWithPreview(year, progress, nil)
+}
+
+func ServerWithPreview(year int, progress Progress, preview Preview) (*ServerWrappedResponse, error) {
 	dateFrom, dateTo, _ := YearDateRange(year)
 	now := time.Now()
 
@@ -327,6 +384,9 @@ func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, er
 		if entry.data != nil && entry.dists != nil {
 			bounds := getYearRoundBounds(dateFrom, dateTo)
 			tag := currentServerSourceTag(year)
+			if tag == "" {
+				return entry.data, nil
+			}
 			if bounds.Count == entry.roundCount && bounds.MaxID == entry.maxRoundID && tag == entry.sourceTag {
 				serverCacheMu.Lock()
 				if cur, ok := serverCache[year]; ok && cur.roundCount == entry.roundCount && cur.maxRoundID == entry.maxRoundID && cur.sourceTag == entry.sourceTag {
@@ -366,7 +426,7 @@ func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, er
 				serverCache[year] = cached
 				serverCacheMu.Unlock()
 
-				if !isFresh {
+				if !isFresh && tag != "" {
 					triggerBackgroundServerRefresh(year)
 				}
 				return payload.Data, nil
@@ -375,7 +435,7 @@ func ServerWithProgress(year int, progress Progress) (*ServerWrappedResponse, er
 	}
 
 	computed, err, _ := serverFlight.Do(year, func() (cachedServerWrapped, error) {
-		return computeAndStoreServerWrapped(year, progress)
+		return computeAndStoreServerWrapped(year, progress, preview)
 	})
 	if err != nil {
 		return nil, err
@@ -399,17 +459,18 @@ func triggerBackgroundServerRefresh(year int) {
 			bgRefreshMu.Unlock()
 		}()
 		if _, err, _ := serverFlight.Do(year, func() (cachedServerWrapped, error) {
-			return computeAndStoreServerWrapped(year, nil)
+			return computeAndStoreServerWrapped(year, nil, nil)
 		}); err == nil {
 			invalidateYearPlayerCaches(year)
 		}
 	}()
 }
 
-func computeAndStoreServerWrapped(year int, progress Progress) (cachedServerWrapped, error) {
+func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) (cachedServerWrapped, error) {
 	dateFrom, dateTo, nextYear := YearDateRange(year)
 	bounds := getYearRoundBounds(dateFrom, dateTo)
 	sourceTag := currentServerSourceTag(year)
+	checkErroSource(year)
 
 	resp := &ServerWrappedResponse{
 		Year:        year,
@@ -425,21 +486,32 @@ func computeAndStoreServerWrapped(year int, progress Progress) (cachedServerWrap
 	if err := fillServerOverviewAndChaos(resp, year, dateFrom, dateTo, bounds); err != nil {
 		return cachedServerWrapped{}, err
 	}
-	progress.start(1, serverPhases, "community")
-	erroBundle := GetErroYearBundle(year)
-	resp.Community = stationCommunity(erroBundle, year)
-	progress.start(2, serverPhases, "shifts")
-	fillServerDistributions(resp, dateFrom, dateTo, nextYear, bounds)
-	progress.start(3, serverPhases, "map")
-	fillServerHeatmap(resp, dateFrom, dateTo, bounds, erroBundle)
-	progress.start(4, serverPhases, "antags")
-	fillServerAntagMeta(resp, dateFrom, dateTo, bounds)
-	progress.start(5, serverPhases, "votes")
-	fillServerDemocracy(resp, dateFrom, dateTo, bounds)
-	progress.start(6, serverPhases, "hall")
-	fillServerHallOfFame(resp, year, dateFrom, dateTo, bounds)
-	progress.start(7, serverPhases, "manifest")
-	fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &resp.HallOfFame, progress)
+	// Only the summary writes the hall. Merge job leaders after both readers finish.
+	var erroBundle *ErroYearBundle
+	var jobs ServerHallOfFame
+	if preview != nil {
+		preview("overview", resp.Overview)
+	}
+	parallelReports(progress, preview, 1, serverPhases, func(progress Progress, publish Preview) {
+		progress.start(1, serverPhases, "community")
+		erroBundle = GetErroYearBundle(year)
+		resp.Community = stationCommunity(erroBundle, year)
+		progress.start(2, serverPhases, "shifts")
+		fillServerDistributions(resp, dateFrom, dateTo, nextYear, bounds)
+		publish("activity", map[string]any{"monthly_activity": resp.MonthlyActivity, "hourly_activity": resp.HourlyActivity})
+		progress.start(3, serverPhases, "map")
+		fillServerHeatmap(resp, dateFrom, dateTo, bounds, erroBundle)
+		progress.start(4, serverPhases, "antags")
+		fillServerAntagMeta(resp, dateFrom, dateTo, bounds)
+		progress.start(5, serverPhases, "votes")
+		fillServerDemocracy(resp, dateFrom, dateTo, bounds)
+		progress.start(6, serverPhases, "hall")
+		fillServerHallOfFame(resp, year, dateFrom, dateTo, bounds)
+	}, func(progress Progress) {
+		progress.start(7, serverPhases, "manifest")
+		fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &jobs, progress)
+	})
+	resp.HallOfFame.JobLeaders = jobs.JobLeaders
 	if erroBundle != nil && erroBundle.Telemetry.Available {
 		resp.Telemetry = erroBundle.Telemetry
 		dists.ArenaKills = erroBundle.ArenaKillsDist
@@ -459,7 +531,7 @@ func computeAndStoreServerWrapped(year int, progress Progress) (cachedServerWrap
 	serverCache[year] = entry
 	serverCacheMu.Unlock()
 
-	if persistentSnapshotsEnabled() {
+	if sourceTag != "" && persistentSnapshotsEnabled() {
 		if encoded, err := encodeGobGzip(serverSnapshotPayload{Data: resp, Dists: dists}); err == nil {
 			saveWrappedSnapshot(domain.WrappedSnapshot{
 				Kind:             snapshotKindServer,
@@ -3813,6 +3885,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 			deltaEntries = append(deltaEntries, peerIntEntry{name: ckey, val: delta})
 		}
 	}
+	dists.DossierCandidates = dossierCandidates(playerAcc.crewRounds, antagRoundEntries)
 	dists.AntagRounds = buildRankedIntDist(antagRoundEntries, 1, 1, 1)
 	if len(wrEntries8) >= 10 {
 		dists.AntagWinrate = buildRankedFloatDist(wrEntries8, 5)

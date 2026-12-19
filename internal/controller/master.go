@@ -5,6 +5,7 @@ import (
 	c "ssstatistics/internal/config"
 	"ssstatistics/internal/service/stats/api"
 	"ssstatistics/internal/service/stats/general"
+	"ssstatistics/internal/service/stats/wrapped"
 )
 
 var router *gin.Engine
@@ -195,5 +196,6 @@ func Run() {
 
 	initializeRoutes()
 
+	go wrapped.RunDossierCache()
 	router.Run(":8080")
 }
