@@ -1909,6 +1909,21 @@
     .job-winners { padding-left: 1.4rem; }
 }
 
+.nomination-groups .nom-theme-syndicate .job-title i { color: var(--stamp); }
+.nomination-groups .nom-theme-medbay .job-title i { color: var(--wrapped-medbay); }
+.nomination-groups .nom-theme-gold .job-title i { color: #79530d; }
+.nomination-groups .nom-theme-nt .job-title i { color: var(--accent); }
+.nomination-groups .job-winner .wrapped-char-trigger:first-child {
+    font-size: inherit;
+    font-weight: 600;
+    color: var(--accent);
+}
+.nomination-more {
+    display: block;
+    font-size: var(--fs-sm);
+    color: var(--muted-ink);
+}
+
 /* ==================== PERSONNEL DOSSIER HERO & BIO SLIP ==================== */
 #plr-character-names {
     font: var(--fs-body)/1.4 var(--archive-mono);

@@ -1343,6 +1343,7 @@
 
         // Hall of Fame (clickable names/ckeys)
         const hof = d.hall_of_fame;
+        renderNominationLeaders(hof.nominations || []);
         renderJobLeaders(hof.job_leaders || []);
         renderSimpleRankTable("#srv-hof-workaholics", ["Персонаж", "Смен"], hof.top_workaholics || [], "char");
         renderSimpleRankTable("#srv-hof-victims", ["Персонаж", "Смертей"], hof.top_victims || [], "char");
@@ -2061,6 +2062,75 @@
             .removeClass("row-cols-lg-1 row-cols-lg-2")
             .addClass(`row-cols-1 row-cols-lg-${Math.max(1, Math.min(2, records.length))}`)
             .html(records.join(""));
+    }
+
+    function renderNominationLeaders(boards) {
+        const panel = document.getElementById("srv-nomination-leaders");
+        if (!panel) return;
+        panel.querySelectorAll("[data-podium]").forEach(el => bootstrap.Tooltip.getInstance(el)?.dispose());
+        panel.classList.toggle("d-none", !boards.length);
+        if (!boards.length) {
+            panel.querySelector(".nomination-groups").innerHTML = "";
+            return;
+        }
+        const groups = new Map();
+        for (const board of boards) {
+            if (!groups.has(board.group)) groups.set(board.group, []);
+            groups.get(board.group).push(board);
+        }
+        const row = board => {
+            const leadersAll = board.leaders || [];
+            if (!leadersAll.length) return "";
+            const first = leadersAll.filter(l => l.rank === 1);
+            const totalFirst = board.first_tied > first.length ? board.first_tied : first.length;
+            const visibleFirst = totalFirst > 3 ? first.slice(0, 2) : first;
+            const hiddenFirst = totalFirst - visibleFirst.length;
+            const podiumLines = leadersAll.map(l => {
+                const who = (l.ckey && l.character) ? `${l.ckey} · ${l.character}` : (l.ckey || l.character || "—");
+                const detail = l.detail ? ` (${l.detail})` : "";
+                return `#${l.rank}  ${who} — ${l.value}${detail}`;
+            });
+            if (board.first_tied > first.length) {
+                podiumLines.push(`… и ещё ${fmtNum(board.first_tied - first.length)} на 1-м месте`);
+            }
+            const podium = podiumLines.join("\n");
+
+            const winnersHtml = visibleFirst.map(l => {
+                if (l.ckey) {
+                    const charBtn = l.character
+                        ? `<button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(l.character)}">${esc(l.character)}</button>`
+                        : "";
+                    return `<div class="job-winner">
+                        <button type="button" class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(l.ckey)}" data-podium title="${esc(podium)}">${esc(l.ckey)}</button>
+                        ${charBtn}
+                    </div>`;
+                }
+                return `<div class="job-winner">
+                    <button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(l.character)}" data-podium title="${esc(podium)}">${esc(l.character)}</button>
+                </div>`;
+            }).join("") + (hiddenFirst > 0 ? `<span class="nomination-more">и ещё ${fmtNum(hiddenFirst)}</span>` : "");
+
+            const themeCls = board.theme ? ` nom-theme-${esc(board.theme)}` : "";
+            const topVal = first[0]?.value || leadersAll[0].value;
+            return `<div class="job-entry${themeCls}">
+                <div class="job-title"><i class="fa-solid ${esc(board.icon || "fa-award")} fa-fw" aria-hidden="true"></i> ${esc(board.title)}</div>
+                <div class="job-winners">${winnersHtml}</div>
+                <details class="job-podium">
+                    <summary aria-label="Топ-3 · ${esc(board.title)}"><b>${esc(topVal)}</b> <i class="fa-solid fa-ranking-star" aria-hidden="true"></i></summary>
+                    <div>${esc(podium)}</div>
+                </details>
+            </div>`;
+        };
+        panel.querySelector(".nomination-groups").innerHTML = [...groups].map(([group, items]) =>
+            `<section><h6>${esc(group)}</h6>${items.map(row).join("")}</section>`
+        ).join("");
+        panel.querySelectorAll("[data-podium]").forEach(el => {
+            const tip = new bootstrap.Tooltip(el, {
+                customClass: "job-tooltip", placement: "top", animation: false, html: false,
+            });
+            el.addEventListener("click", () => tip.hide());
+            el.addEventListener("keydown", event => { if (event.key === "Escape") tip.hide(); });
+        });
     }
 
     function renderJobLeaders(boards) {

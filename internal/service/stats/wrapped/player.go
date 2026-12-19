@@ -2371,11 +2371,15 @@ func qualifiesForRoleRank(d *RankedDist) bool {
 	return d != nil && len(d.ValuesDesc) > 1 && d.ValuesDesc[0] >= 4
 }
 
-func leaderLabel(mean, value string, shared int) string {
+func leaderLabel(mean, value, leader string, shared int) string {
 	if shared > 0 {
 		return fmt.Sprintf("Среднее: %s · Рекорд: %s (на первом месте %d)", mean, value, shared+1)
 	}
-	return fmt.Sprintf("Среднее: %s · Рекорд: %s", mean, value)
+	leader = strings.TrimSpace(leader)
+	if leader == "" {
+		return fmt.Sprintf("Среднее: %s · Рекорд: %s", mean, value)
+	}
+	return fmt.Sprintf("Среднее: %s · Лидер: %s (%s)", mean, value, TruncateRunes(leader, 18))
 }
 
 func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool, dists *YearDistributions) {
@@ -2443,7 +2447,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			TopPct:       topPct,
 			BeatPct:      beatPct,
 			SharedWith:   pos.sharedWith,
-			LeaderLabel:  leaderLabel(fmt.Sprintf("%.1f", d.Mean), fmt.Sprint(d.LeaderVal), d.standing(d.LeaderVal).sharedWith),
+			LeaderLabel:  leaderLabel(fmt.Sprintf("%.1f", d.Mean), fmt.Sprint(d.LeaderVal), d.LeaderName, d.standing(d.LeaderVal).sharedWith),
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     val,
 			SubKey:       subKey,
@@ -2474,7 +2478,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			TopPct:       topPct,
 			BeatPct:      beatPct,
 			SharedWith:   pos.sharedWith,
-			LeaderLabel:  leaderLabel(fmtLeader(d.Mean), fmtLeader(d.LeaderVal), d.standing(d.LeaderVal, d.leaderTie(), true).sharedWith),
+			LeaderLabel:  leaderLabel(fmtLeader(d.Mean), fmtLeader(d.LeaderVal), d.LeaderName, d.standing(d.LeaderVal, d.leaderTie(), true).sharedWith),
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     int(math.Round(val)),
 			IsSoleLeader: allowCrown && d.IsSoleLeaderFloat(val, tieVal),
@@ -2589,16 +2593,24 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			items = append(items, *item)
 		}
 	}
+	bestCashDist := dists.BestCash
+	worstDamageDist := dists.WorstDamage
+	awardsTotalDist := dists.AwardsTotal
+	if isSingleCharMode {
+		bestCashDist = dists.CharBestCash
+		worstDamageDist = dists.CharWorstDamage
+		awardsTotalDist = dists.CharAwardsTotal
+	}
 	if resp.Crew.BestCash > 0 {
-		if item := addFloatRank("social", "Богатейший чек смены", "богатство", "fa-sack-dollar", "gold", fmt.Sprintf("%.0f$", resp.Crew.BestCash), resp.Crew.BestCash, 0, dists.BestCash, true, func(v float64) string { return fmt.Sprintf("%.0f$", v) }); item != nil {
+		if item := addFloatRank("social", "Богатейший чек смены", "богатство", "fa-sack-dollar", "gold", fmt.Sprintf("%.0f$", resp.Crew.BestCash), resp.Crew.BestCash, 0, bestCashDist, true, func(v float64) string { return fmt.Sprintf("%.0f$", v) }); item != nil {
 			items = append(items, *item)
 		}
 	}
-	if item := addIntRank("social", "Губка для урона (рекорд)", "по урону", "fa-burst", "medbay", fmt.Sprintf("%d урона", resp.Crew.WorstDamage), resp.Crew.WorstDamage, 100, dists.WorstDamage, "", true); item != nil {
+	if item := addIntRank("social", "Губка для урона (рекорд)", "по урону", "fa-burst", "medbay", fmt.Sprintf("%d урона", resp.Crew.WorstDamage), resp.Crew.WorstDamage, 100, worstDamageDist, "", true); item != nil {
 		items = append(items, *item)
 	}
 	awardsTotal := len(resp.Targeted.Medals) + len(resp.Targeted.Achievements)
-	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, dists.AwardsTotal, "", true); item != nil {
+	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, awardsTotalDist, "", true); item != nil {
 		items = append(items, *item)
 	}
 

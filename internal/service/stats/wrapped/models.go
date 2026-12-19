@@ -378,24 +378,25 @@ type JobDangerStat struct {
 
 // ServerHallOfFame aggregates leaderboards, records, and memorable moments.
 type ServerHallOfFame struct {
-	JobLeaders       []JobLeaderboard    `json:"job_leaders,omitempty"`
-	TopWorkaholics   []NameCount         `json:"top_workaholics"`
-	TopVictims       []NameCount         `json:"top_victims"`
-	TopKillers       []NameCount         `json:"top_killers"`
-	BestWinrateCkey  []AntagStat         `json:"best_winrate_ckeys"`
-	MostActiveAntag  []AntagStat         `json:"most_active_antags"`
-	RichestShift     RecordRound         `json:"richest_shift"`
-	MostDamaged      RecordRound         `json:"most_damaged"`
-	Species          []NameCount         `json:"species"`
-	Departments      []NameCount         `json:"departments"`
-	Medals           []MedalShowcaseItem `json:"medals"`
-	Achievements     []MedalShowcaseItem `json:"achievements"`
-	LastPhrases      []QuoteItem         `json:"last_phrases"`
-	TotalLastPhrases int                 `json:"total_last_phrases"`
-	CentcommVerdicts []NameCount         `json:"centcomm_verdicts"`
-	TopCaptains      []NameCount         `json:"top_captains"`
-	DeadliestJobs    []JobDangerStat     `json:"deadliest_jobs"`
-	SafestJobs       []JobDangerStat     `json:"safest_jobs"`
+	JobLeaders       []JobLeaderboard        `json:"job_leaders,omitempty"`
+	Nominations      []NominationLeaderboard `json:"nominations,omitempty"`
+	TopWorkaholics   []NameCount             `json:"top_workaholics"`
+	TopVictims       []NameCount             `json:"top_victims"`
+	TopKillers       []NameCount             `json:"top_killers"`
+	BestWinrateCkey  []AntagStat             `json:"best_winrate_ckeys"`
+	MostActiveAntag  []AntagStat             `json:"most_active_antags"`
+	RichestShift     RecordRound             `json:"richest_shift"`
+	MostDamaged      RecordRound             `json:"most_damaged"`
+	Species          []NameCount             `json:"species"`
+	Departments      []NameCount             `json:"departments"`
+	Medals           []MedalShowcaseItem     `json:"medals"`
+	Achievements     []MedalShowcaseItem     `json:"achievements"`
+	LastPhrases      []QuoteItem             `json:"last_phrases"`
+	TotalLastPhrases int                     `json:"total_last_phrases"`
+	CentcommVerdicts []NameCount             `json:"centcomm_verdicts"`
+	TopCaptains      []NameCount             `json:"top_captains"`
+	DeadliestJobs    []JobDangerStat         `json:"deadliest_jobs"`
+	SafestJobs       []JobDangerStat         `json:"safest_jobs"`
 }
 
 // RoundReliability summarizes total server rounds, uptime, crashes, and end-of-round online from erro_round/erro_feedback.
@@ -610,7 +611,7 @@ type PlayerRankingItem struct {
 	TotalPeers   int     `json:"total_peers"`  // qualified peer count
 	TopPct       int     `json:"top_pct"`      // 1..100 ("Топ-X%")
 	BeatPct      int     `json:"beat_pct"`     // 0..100 ("Обошёл X% игроков")
-	LeaderLabel  string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Рекорд: 50"
+	LeaderLabel  string  `json:"leader_label"` // e.g. "Среднее: 4.8 · Лидер: 50 (Vladimir Lazarev)" / "(alphastrike9)"
 	Score        float64 `json:"-"`            // internal sorting priority
 	ShortTitle   string  `json:"-"`            // concise label for badges & archetypes
 	RawValue     int     `json:"-"`            // numeric value for threshold checks

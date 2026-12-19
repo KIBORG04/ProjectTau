@@ -415,11 +415,20 @@ func buildRankedDistFromMap(m map[string]int, minVal int) *RankedDist {
 	for i, p := range pairs {
 		vals[i] = p.val
 	}
+	podium, firstTied := buildPodium(
+		len(pairs),
+		func(i, j int) bool { return pairs[i].val == pairs[j].val },
+		func(i, rank int) DistPodiumEntry {
+			return DistPodiumEntry{Rank: rank, Name: pairs[i].name, Val: pairs[i].val}
+		},
+	)
 	return &RankedDist{
 		ValuesDesc: vals,
 		Mean:       float64(sum) / float64(len(pairs)),
 		LeaderName: pairs[0].name,
 		LeaderVal:  pairs[0].val,
+		Podium:     podium,
+		FirstTied:  firstTied,
 	}
 }
 

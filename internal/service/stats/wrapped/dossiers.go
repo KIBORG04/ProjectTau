@@ -18,7 +18,7 @@ import (
 const (
 	crewThreshold  = 100
 	antagThreshold = 50
-	dossierVersion = 1
+	dossierVersion = 2
 	dossierKind    = "dossiers"
 	archiveBudget  = 20 << 20
 )
@@ -117,13 +117,6 @@ func (idx *dossierIndex) lookup(year int, raw string, chars []string) (*PlayerCh
 	}
 	if len(chars) > 0 && buildPlayerCacheKey(year, ck, chars) != buildPlayerCacheKey(year, ck, defaultSelection(pair.Discovery)) {
 		return pair.Discovery, nil
-	}
-	// Old snapshots can be served while the new generation is being built.
-	for i, item := range pair.Report.Rankings {
-		if mean, leader, ok := strings.Cut(item.LeaderLabel, " · Лидер: "); ok {
-			value, _, _ := strings.Cut(leader, " (")
-			pair.Report.Rankings[i].LeaderLabel = mean + " · Рекорд: " + value
-		}
 	}
 	return pair.Discovery, pair.Report
 }

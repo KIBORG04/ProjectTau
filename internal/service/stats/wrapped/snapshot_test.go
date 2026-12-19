@@ -163,6 +163,17 @@ func TestGobSnapshotRoundTripPreservesJSONContract(t *testing.T) {
 						Leaders:    []JobLeader{{Rank: 1, Ckey: "ace", Character: "Ace", Shifts: 40}},
 					},
 				},
+				Nominations: []NominationLeaderboard{
+					{
+						Group:   "Экипаж и дисциплина",
+						Title:   "Работяга года (смены)",
+						Icon:    "fa-clock-rotate-left",
+						Theme:   "nt",
+						Mean:    "25.0",
+						Peers:   3,
+						Leaders: []NominationLeader{{Rank: 1, Ckey: "ace", Character: "Ace", Value: "50 смен"}},
+					},
+				},
 				TopWorkaholics:   []NameCount{{Name: "Ace", Count: 40}},
 				TopVictims:       []NameCount{},
 				TopKillers:       []NameCount{},
@@ -182,7 +193,13 @@ func TestGobSnapshotRoundTripPreservesJSONContract(t *testing.T) {
 
 		origDists := &YearDistributions{
 			PlayerCrew: &CrewDistSet{
-				CrewShifts: &RankedDist{ValuesDesc: []int{50, 20, 5}, Mean: 25, LeaderName: "Ace", LeaderVal: 50},
+				CrewShifts: &RankedDist{
+					ValuesDesc: []int{50, 20, 5},
+					Mean:       25,
+					LeaderName: "Ace",
+					LeaderVal:  50,
+					Podium:     []DistPodiumEntry{{Rank: 1, Name: "ace", Val: 50}, {Rank: 2, Name: "bob", Val: 20}, {Rank: 3, Name: "cat", Val: 5}},
+				},
 				SurvivalRate: &RankedFloatDist{
 					ValuesDesc:  []float64{95.5, 80.0},
 					TieValsDesc: []int{40, 20},
@@ -194,6 +211,9 @@ func TestGobSnapshotRoundTripPreservesJSONContract(t *testing.T) {
 				DeptShifts: map[string]*RankedDist{"Командование": {ValuesDesc: []int{40}, Mean: 40, LeaderName: "Ace", LeaderVal: 40}},
 			},
 			CharCrew:        newCrewDistSet(),
+			CharBestCash:    &RankedFloatDist{ValuesDesc: []float64{12000, 3000}, Mean: 7500, LeaderName: "Ace Char", LeaderVal: 12000},
+			CharWorstDamage: &RankedDist{ValuesDesc: []int{420, 120}, Mean: 270, LeaderName: "Ace Char", LeaderVal: 420},
+			CharAwardsTotal: &RankedDist{ValuesDesc: []int{9, 2}, Mean: 5.5, LeaderName: "Ace Char", LeaderVal: 9},
 			AntagRoleCounts: map[string]*RankedDist{"Traitor": {ValuesDesc: []int{25, 10}, Mean: 17.5, LeaderName: "ace", LeaderVal: 25}},
 			ArenaKills:      &RankedDist{ValuesDesc: []int{10, 4}, Mean: 7, LeaderName: "ace", LeaderVal: 10},
 		}
@@ -226,6 +246,21 @@ func TestGobSnapshotRoundTripPreservesJSONContract(t *testing.T) {
 		}
 		if decoded.Dists.PlayerCrew.JobShifts["Captain"] == nil || decoded.Dists.PlayerCrew.JobShifts["Captain"].LeaderVal != 40 {
 			t.Fatalf("expected JobShifts[Captain] preserved after gob round-trip")
+		}
+		if decoded.Dists.CharBestCash == nil || decoded.Dists.CharBestCash.LeaderName != "Ace Char" {
+			t.Fatalf("expected CharBestCash preserved after gob round-trip")
+		}
+		if decoded.Dists.CharWorstDamage == nil || decoded.Dists.CharWorstDamage.LeaderName != "Ace Char" {
+			t.Fatalf("expected CharWorstDamage preserved after gob round-trip")
+		}
+		if decoded.Dists.CharAwardsTotal == nil || decoded.Dists.CharAwardsTotal.LeaderName != "Ace Char" {
+			t.Fatalf("expected CharAwardsTotal preserved after gob round-trip")
+		}
+		if len(decoded.Data.HallOfFame.Nominations) != 1 || decoded.Data.HallOfFame.Nominations[0].Leaders[0].Ckey != "ace" || decoded.Data.HallOfFame.Nominations[0].Leaders[0].Character != "Ace" {
+			t.Fatalf("expected Nominations preserved after gob round-trip: %+v", decoded.Data.HallOfFame.Nominations)
+		}
+		if len(decoded.Dists.PlayerCrew.CrewShifts.Podium) != 3 || decoded.Dists.PlayerCrew.CrewShifts.Podium[0].Name != "ace" {
+			t.Fatalf("expected Podium preserved after gob round-trip: %+v", decoded.Dists.PlayerCrew.CrewShifts.Podium)
 		}
 	})
 
@@ -505,5 +540,53 @@ func TestShouldRefreshErroMySQLMonthlyPolicy(t *testing.T) {
 				t.Fatalf("shouldRefreshErroMySQL(%q, %d, %v, %v) = %v, want %v", tc.tag, tc.year, tc.updatedAt, now, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeCommunityCleansLibraryText(t *testing.T) {
+	dirtyBooks := func() []errodb.LibraryBook {
+		return []errodb.LibraryBook{
+			{ID: 1, Category: "Non-Fiction", Title: "Рубаи Часть 1", Author: "Омар Хай&#1103;м", Chars: 500},
+			{ID: 2, Category: "Fiction", Title: "Си&#255;ние", Author: "Си&amp;#xFF;й<br>Автор", Chars: 400},
+			{ID: 3, Category: "Fiction", Title: "  <br>  ", Author: "Пустой", Chars: 100},
+		}
+	}
+
+	srv := &ServerWrappedResponse{
+		Community: &errodb.CommunityStats{
+			Bans:          nil,
+			FeaturedBooks: dirtyBooks(),
+			RecentBooks:   dirtyBooks(),
+		},
+	}
+	normalizeServerWrappedResponse(srv)
+
+	bundle := &ErroYearBundle{
+		Community: errodb.CommunityStats{
+			Bans:          nil,
+			FeaturedBooks: dirtyBooks(),
+			RecentBooks:   dirtyBooks(),
+		},
+	}
+	normalizeErroYearBundle(bundle)
+
+	for name, comm := range map[string]*errodb.CommunityStats{
+		"server": srv.Community,
+		"erro":   &bundle.Community,
+	} {
+		for field, books := range map[string][]errodb.LibraryBook{
+			"featured": comm.FeaturedBooks,
+			"recent":   comm.RecentBooks,
+		} {
+			if len(books) != 2 {
+				t.Fatalf("%s %s: expected 2 books after dropping blank title, got %+v", name, field, books)
+			}
+			if books[0].Title != "Рубаи Часть 1" || books[0].Author != "Омар Хайям" {
+				t.Fatalf("%s %s book 0 mismatch: %+v", name, field, books[0])
+			}
+			if books[1].Title != "Сияние" || books[1].Author != "Сияй Автор" {
+				t.Fatalf("%s %s book 1 mismatch: %+v", name, field, books[1])
+			}
+		}
 	}
 }

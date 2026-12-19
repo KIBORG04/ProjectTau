@@ -113,4 +113,22 @@ func TestCommunityLibraryTextCleaning(t *testing.T) {
 			t.Fatalf("book %d mismatch: got %+v, want id=%d title=%q author=%q", i, got, w.id, w.title, w.author)
 		}
 	}
+
+	directCases := []struct {
+		raw  string
+		want string
+	}{
+		{"Омар Хай&amp;#1103;м", "Омар Хайям"},
+		{"Си&amp;#255;ние", "Сияние"},
+		{"Си&#xFF;ние", "Сияние"},
+		{"Си&#xff;ние", "Сияние"},
+		{"Си&#0255;ние", "Сияние"},
+		{`&#34;A &amp; B&#34;`, `"A & B"`},
+		{"Омар Хай&#1103;м<br>Часть 1", "Омар Хайям Часть 1"},
+	}
+	for _, tc := range directCases {
+		if got := CleanLibraryText(tc.raw); got != tc.want {
+			t.Fatalf("CleanLibraryText(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
 }

@@ -12,7 +12,7 @@ import (
 	r "ssstatistics/internal/repository"
 )
 
-//go:embed server.go player.go helpers.go job_leaders.go models.go safety.go erro_source.go dossiers.go snapshot.go fingerprint.go
+//go:embed server.go player.go helpers.go job_leaders.go nominations.go models.go safety.go erro_source.go dossiers.go snapshot.go fingerprint.go
 var calculationSources embed.FS
 
 var calculationHash = sync.OnceValue(func() string {

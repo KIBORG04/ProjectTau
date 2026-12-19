@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func TestDossierCandidates(t *testing.T) {
 		"ckey:large": shifts(101), "ckey:edge": shifts(100), "ckey:small": shifts(99),
 		"char:unknown": shifts(300), "ckey:tied": shifts(100),
 	}
-	got := dossierCandidates(crew, []peerIntEntry{{"large", 60}, {"antag", 50}, {"other", 49}})
+	got := dossierCandidates(crew, []peerIntEntry{{name: "large", val: 60}, {name: "antag", val: 50}, {name: "other", val: 49}})
 	if !slices.Equal(got, []string{"large", "edge", "tied", "antag"}) {
 		t.Fatalf("unexpected candidates %v", got)
 	}
@@ -79,18 +80,108 @@ func TestDossierArchive(t *testing.T) {
 	}
 }
 
-func TestAnonymousRecord(t *testing.T) {
-	want := "Среднее: 7 · Рекорд: 33"
-	if leaderLabel("7", "33", 0) != want || leaderLabel("7", "33", 1) != want+" (на первом месте 2)" {
-		t.Fatal("unexpected record or tie")
+func TestLeaderLabelFormatAndDossierLookup(t *testing.T) {
+	if got := leaderLabel("7", "33", "alphastrike9", 0); got != "Среднее: 7 · Лидер: 33 (alphastrike9)" {
+		t.Fatalf("single leader label mismatch: %q", got)
 	}
-	old, err := packPair(preparedPair{&PlayerCharactersResponse{ResolvedCkey: "test"}, &PlayerWrappedResponse{Year: 2026, Ckey: "test", Rankings: []PlayerRankingItem{{LeaderLabel: "Среднее: 7 · Лидер: 33 (example)"}}}})
+	longName := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	wantTrunc := "Среднее: 7 · Лидер: 33 (" + TruncateRunes(longName, 18) + ")"
+	if got := leaderLabel("7", "33", longName, 0); got != wantTrunc {
+		t.Fatalf("truncated leader label mismatch: got %q, want %q", got, wantTrunc)
+	}
+	if got := leaderLabel("7", "33", "   ", 0); got != "Среднее: 7 · Рекорд: 33" {
+		t.Fatalf("empty leader label mismatch: %q", got)
+	}
+	if got := leaderLabel("7", "33", "alphastrike9", 1); got != "Среднее: 7 · Рекорд: 33 (на первом месте 2)" {
+		t.Fatalf("tied leader label mismatch: %q", got)
+	}
+
+	label := "Среднее: 7 · Лидер: 33 (example)"
+	saved, err := packPair(preparedPair{
+		&PlayerCharactersResponse{ResolvedCkey: "test"},
+		&PlayerWrappedResponse{Year: 2026, Ckey: "test", Rankings: []PlayerRankingItem{{LeaderLabel: label}}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx := dossierIndex{Year: 2026, Items: map[string][]byte{"test": old}}
+	idx := dossierIndex{Year: 2026, Items: map[string][]byte{"test": saved}}
 	_, d := idx.lookup(2026, "test", nil)
-	if d == nil || d.Rankings[0].LeaderLabel != want {
-		t.Fatal("legacy record not anonymized")
+	if d == nil || d.Rankings[0].LeaderLabel != label {
+		t.Fatalf("prepared dossier did not preserve leader label: %+v", d)
+	}
+}
+
+func TestFillPlayerRankingsLeaderScope(t *testing.T) {
+	dists := &YearDistributions{
+		PlayerCrew: &CrewDistSet{
+			CrewShifts: &RankedDist{ValuesDesc: []int{50, 20}, Mean: 35, LeaderName: "alphastrike9", LeaderVal: 50},
+		},
+		CharCrew: &CrewDistSet{
+			CrewShifts: &RankedDist{ValuesDesc: []int{40, 15}, Mean: 27.5, LeaderName: "Wally Tudor", LeaderVal: 40},
+		},
+		BestCash:        &RankedFloatDist{ValuesDesc: []float64{9000, 1000}, Mean: 5000, LeaderName: "richckey", LeaderVal: 9000},
+		CharBestCash:    &RankedFloatDist{ValuesDesc: []float64{9000, 1000}, Mean: 5000, LeaderName: "Richie Rich", LeaderVal: 9000},
+		WorstDamage:     &RankedDist{ValuesDesc: []int{500, 150}, Mean: 325, LeaderName: "tankckey", LeaderVal: 500},
+		CharWorstDamage: &RankedDist{ValuesDesc: []int{500, 150}, Mean: 325, LeaderName: "Damage Sponge", LeaderVal: 500},
+		AwardsTotal:     &RankedDist{ValuesDesc: []int{12, 3}, Mean: 7.5, LeaderName: "medalckey", LeaderVal: 12},
+		CharAwardsTotal: &RankedDist{ValuesDesc: []int{12, 3}, Mean: 7.5, LeaderName: "Hero Name", LeaderVal: 12},
+		AntagRounds:     &RankedDist{ValuesDesc: []int{30, 10}, Mean: 20, LeaderName: "traitorckey", LeaderVal: 30},
+		ArenaKills:      &RankedDist{ValuesDesc: []int{25, 25, 5}, Mean: 18.3, LeaderName: "arenackey", LeaderVal: 25},
+	}
+
+	find := func(items []PlayerRankingItem, title string) *PlayerRankingItem {
+		for i := range items {
+			if items[i].Title == title {
+				return &items[i]
+			}
+		}
+		return nil
+	}
+
+	ckeyResp := &PlayerWrappedResponse{
+		Year:         2026,
+		Ckey:         "viewer",
+		Characters:   []string{"Viewer Char"},
+		HasCrewData:  true,
+		HasAntagData: true,
+		HasArenaData: true,
+		Crew:         PlayerCrewDossier{TotalShifts: 20, BestCash: 1000, WorstDamage: 150},
+		Targeted:     PlayerTargetedDossier{Medals: []MedalShowcaseItem{{}, {}, {}}},
+		Antag:        PlayerAntagDossier{AntagRounds: 10},
+		Arena:        PlayerArenaDossier{Kills: 25},
+	}
+	fillPlayerRankingsAndBenchmarks(2026, ckeyResp, false, dists)
+	for title, want := range map[string]string{
+		"Работяга года (смены)":    "(alphastrike9)",
+		"Богатейший чек смены":     "(richckey)",
+		"Губка для урона (рекорд)": "(tankckey)",
+		"Награды и ачивки года":    "(medalckey)",
+		"Активность на рольках":    "(traitorckey)",
+		"Гладиатор Арены (EORG)":   "(на первом месте 2)",
+	} {
+		item := find(ckeyResp.Rankings, title)
+		if item == nil || !strings.Contains(item.LeaderLabel, want) {
+			t.Errorf("ckey mode %q: got %+v, want substring %q", title, item, want)
+		}
+	}
+
+	charResp := &PlayerWrappedResponse{
+		Year:        2026,
+		Characters:  []string{"Viewer Char"},
+		HasCrewData: true,
+		Crew:        PlayerCrewDossier{TotalShifts: 15, BestCash: 1000, WorstDamage: 150},
+		Targeted:    PlayerTargetedDossier{Medals: []MedalShowcaseItem{{}, {}, {}}},
+	}
+	fillPlayerRankingsAndBenchmarks(2026, charResp, false, dists)
+	for title, want := range map[string]string{
+		"Работяга года (смены)":    "(Wally Tudor)",
+		"Богатейший чек смены":     "(Richie Rich)",
+		"Губка для урона (рекорд)": "(Damage Sponge)",
+		"Награды и ачивки года":    "(Hero Name)",
+	} {
+		item := find(charResp.Rankings, title)
+		if item == nil || !strings.Contains(item.LeaderLabel, want) {
+			t.Errorf("character mode %q: got %+v, want substring %q", title, item, want)
+		}
 	}
 }

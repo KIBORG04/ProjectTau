@@ -25,8 +25,8 @@ const (
 	snapshotKindServer = "server"
 	snapshotKindErro   = "erro"
 
-	serverSnapshotSchemaVersion = 2
-	erroSnapshotSchemaVersion   = 1
+	serverSnapshotSchemaVersion = 5
+	erroSnapshotSchemaVersion   = 3
 
 	erroMySQLRefreshTTL = 30 * 24 * time.Hour
 	closedYearCacheTTL  = 24 * time.Hour
@@ -138,16 +138,36 @@ func normalizeTelemetry(tel *ServerTelemetry) {
 	ensureSlice(&tel.Arena.TopKD)
 }
 
+func cleanLibraryBooks(books []errodb.LibraryBook) []errodb.LibraryBook {
+	if len(books) == 0 {
+		return books
+	}
+	out := make([]errodb.LibraryBook, 0, len(books))
+	for _, b := range books {
+		b.Title = errodb.CleanLibraryText(b.Title)
+		if b.Title == "" {
+			continue
+		}
+		b.Author = errodb.CleanLibraryText(b.Author)
+		out = append(out, b)
+	}
+	return out
+}
+
 func normalizeCommunity(c *errodb.CommunityStats) {
-	if c == nil || c.Bans == nil {
+	if c == nil {
 		return
 	}
-	if c.Bans.ByType == nil {
-		c.Bans.ByType = make(map[string]int)
+	if c.Bans != nil {
+		if c.Bans.ByType == nil {
+			c.Bans.ByType = make(map[string]int)
+		}
+		if c.Bans.ByJob == nil {
+			c.Bans.ByJob = make(map[string]int)
+		}
 	}
-	if c.Bans.ByJob == nil {
-		c.Bans.ByJob = make(map[string]int)
-	}
+	c.FeaturedBooks = cleanLibraryBooks(c.FeaturedBooks)
+	c.RecentBooks = cleanLibraryBooks(c.RecentBooks)
 }
 
 // normalizeServerWrappedResponse restores non-nil empty slices/maps after gob decoding
@@ -210,6 +230,9 @@ func normalizeServerWrappedResponse(resp *ServerWrappedResponse) {
 
 	for i := range resp.HallOfFame.JobLeaders {
 		ensureSlice(&resp.HallOfFame.JobLeaders[i].Leaders)
+	}
+	for i := range resp.HallOfFame.Nominations {
+		ensureSlice(&resp.HallOfFame.Nominations[i].Leaders)
 	}
 	ensureSlice(&resp.HallOfFame.TopWorkaholics)
 	ensureSlice(&resp.HallOfFame.TopVictims)

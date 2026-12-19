@@ -10,12 +10,25 @@ import (
 	"strings"
 )
 
-var libraryBreakTagRe = regexp.MustCompile(`(?i)<\s*br\s*/?\s*>`)
+var (
+	libraryBreakTagRe = regexp.MustCompile(`(?i)<\s*br\s*/?\s*>`)
+	libraryCP1251YaRe = regexp.MustCompile(`(?i)&#(?:0*255|x0*ff);`)
+)
 
-func cleanLibraryText(raw string) string {
-	// BYOND CP1251 encodes Cyrillic 'я' (0xFF) as &#255;, which html.UnescapeString turns into 'ÿ'.
-	s := strings.ReplaceAll(raw, "&#255;", "я")
-	s = html.UnescapeString(s)
+// CleanLibraryText decodes HTML entities stored in BYOND library metadata
+// (including CP1251 'я' encoded as &#255;/&#xFF; and double-escaped entities),
+// replaces <br> tags with spaces, and collapses whitespace.
+func CleanLibraryText(raw string) string {
+	s := raw
+	for range 2 {
+		// BYOND CP1251 encodes Cyrillic 'я' (0xFF) as &#255;, which html.UnescapeString turns into 'ÿ'.
+		next := libraryCP1251YaRe.ReplaceAllString(s, "я")
+		next = html.UnescapeString(next)
+		if next == s {
+			break
+		}
+		s = next
+	}
 	s = libraryBreakTagRe.ReplaceAllString(s, " ")
 	return strings.Join(strings.Fields(s), " ")
 }
@@ -238,7 +251,7 @@ func (s *CommunityStats) add(table string, cols map[string]int, row []string) {
 		}
 		s.Library[str("category")] = BookStats{num("books_count"), num("total_chars")}
 	case "erro_library_books":
-		title := cleanLibraryText(str("title"))
+		title := CleanLibraryText(str("title"))
 		if title == "" {
 			return
 		}
@@ -246,7 +259,7 @@ func (s *CommunityStats) add(table string, cols map[string]int, row []string) {
 			ID:       num("id"),
 			Category: str("category"),
 			Title:    title,
-			Author:   cleanLibraryText(str("author")),
+			Author:   CleanLibraryText(str("author")),
 			Chars:    num("chars_count"),
 		})
 	}

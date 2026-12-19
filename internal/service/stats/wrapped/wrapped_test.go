@@ -952,8 +952,8 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		return nil
 	}
 	alphaWork := findRanking(alphaPlr.Rankings, "Работяга года (смены)")
-	if alphaWork == nil || alphaWork.Rank != 1 || strings.Contains(alphaWork.LeaderLabel, "alphastrike9") {
-		t.Errorf("expected alphastrike9 Rank #1 on Работяга года (смены) with an anonymous record, got %+v", alphaWork)
+	if alphaWork == nil || alphaWork.Rank != 1 || !strings.Contains(alphaWork.LeaderLabel, "alphastrike9") {
+		t.Errorf("expected alphastrike9 Rank #1 on Работяга года (смены) with alphastrike9 as leader, got %+v", alphaWork)
 	}
 	if alphaPlr.Archetype.Title != "Главный Трудоголик Сектора (#1)" {
 		t.Errorf("expected alphastrike9 to hold Главный Трудоголик Сектора (#1), got %+v", alphaPlr.Archetype)
@@ -968,8 +968,8 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		work := findRanking(other.plr.Rankings, "Работяга года (смены)")
 		if work == nil || work.Rank <= 1 {
 			t.Errorf("expected %s Rank > 1 on Работяга года (смены), got %+v", other.name, work)
-		} else if strings.Contains(work.LeaderLabel, "alphastrike9") || strings.Contains(work.LeaderLabel, "Wally Tudor") {
-			t.Errorf("expected %s LeaderLabel to omit leader identity, got %q", other.name, work.LeaderLabel)
+		} else if !strings.Contains(work.LeaderLabel, "alphastrike9") || strings.Contains(work.LeaderLabel, "Wally Tudor") {
+			t.Errorf("expected %s LeaderLabel to show alphastrike9 (not Wally Tudor), got %q", other.name, work.LeaderLabel)
 		}
 		if other.plr.Archetype.Title == "Главный Трудоголик Сектора (#1)" {
 			t.Errorf("%s should NOT hold Главный Трудоголик Сектора (#1), got %+v", other.name, other.plr.Archetype)

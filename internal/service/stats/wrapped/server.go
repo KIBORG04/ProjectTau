@@ -9,13 +9,52 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lib/pq"
 	"ssstatistics/internal/domain"
 	r "ssstatistics/internal/repository"
 	"ssstatistics/internal/service/stats"
+
+	"github.com/lib/pq"
 )
 
 const serverCacheTTL = 30 * time.Minute
+
+const maxPodiumEntries = 10
+
+// DistPodiumEntry stores a top-3 podium entry with competitive ranking and entity kind.
+type DistPodiumEntry struct {
+	Rank   int
+	Name   string
+	IsChar bool
+	Val    int
+	FVal   float64
+	TieVal int
+}
+
+func buildPodium(n int, sameValue func(i, j int) bool, makeEntry func(i, rank int) DistPodiumEntry) ([]DistPodiumEntry, int) {
+	if n == 0 {
+		return nil, 0
+	}
+	firstCount := 1
+	for firstCount < n && sameValue(firstCount, 0) {
+		firstCount++
+	}
+	firstTied := 0
+	if firstCount > 1 {
+		firstTied = firstCount
+	}
+	podium := make([]DistPodiumEntry, 0, min(n, maxPodiumEntries))
+	rank := 1
+	for i := range n {
+		if i > 0 && !sameValue(i, i-1) {
+			rank = i + 1
+		}
+		if rank > 3 || len(podium) >= maxPodiumEntries {
+			break
+		}
+		podium = append(podium, makeEntry(i, rank))
+	}
+	return podium, firstTied
+}
 
 // RankedDist holds a descending-sorted integer distribution plus peer summary metrics.
 type RankedDist struct {
@@ -23,6 +62,8 @@ type RankedDist struct {
 	Mean       float64
 	LeaderName string
 	LeaderVal  int
+	Podium     []DistPodiumEntry
+	FirstTied  int
 }
 
 // A tie occupies [first, end) in the sorted distribution. Only strictly lower
@@ -74,6 +115,8 @@ type RankedFloatDist struct {
 	Mean        float64
 	LeaderName  string
 	LeaderVal   float64
+	Podium      []DistPodiumEntry
+	FirstTied   int
 }
 
 func (d *RankedFloatDist) standing(val float64, tieVal int, breakTies bool) standing {
@@ -149,9 +192,12 @@ type YearDistributions struct {
 	PlayerCrew        *CrewDistSet
 	CharCrew          *CrewDistSet
 
-	BestCash    *RankedFloatDist
-	WorstDamage *RankedDist
-	AwardsTotal *RankedDist
+	BestCash        *RankedFloatDist
+	WorstDamage     *RankedDist
+	AwardsTotal     *RankedDist
+	CharBestCash    *RankedFloatDist
+	CharWorstDamage *RankedDist
+	CharAwardsTotal *RankedDist
 
 	AntagRounds          *RankedDist
 	AntagWinrate         *RankedFloatDist
@@ -489,6 +535,7 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 	// Only the summary writes the hall. Merge job leaders after both readers finish.
 	var erroBundle *ErroYearBundle
 	var jobs ServerHallOfFame
+	var nomChars nominationCharLookup
 	if preview != nil {
 		preview("overview", resp.Overview)
 	}
@@ -509,7 +556,7 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 		fillServerHallOfFame(resp, year, dateFrom, dateTo, bounds)
 	}, func(progress Progress) {
 		progress.start(7, serverPhases, "manifest")
-		fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &jobs, progress)
+		fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &jobs, &nomChars, progress)
 	})
 	resp.HallOfFame.JobLeaders = jobs.JobLeaders
 	if erroBundle != nil && erroBundle.Telemetry.Available {
@@ -517,6 +564,7 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 		dists.ArenaKills = erroBundle.ArenaKillsDist
 		dists.ArenaDeaths = erroBundle.ArenaDeathsDist
 	}
+	resp.HallOfFame.Nominations = buildNominationLeaders(year, dists, &nomChars)
 
 	entry := cachedServerWrapped{
 		data:       resp,
@@ -878,7 +926,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			Date:    trimDate(bloodRow.Date),
 			Value:   float64(bloodRow.Deaths),
 			Label:   fmt.Sprintf("%d погибших", bloodRow.Deaths),
-			SubText: fmt.Sprintf("уник. жертв (без зомби) · %s · %s", NormalizeMapName(bloodRow.Map), bloodRow.Mode),
+			SubText: fmt.Sprintf("уник. жертв · %s · %s", NormalizeMapName(bloodRow.Map), bloodRow.Mode),
 		}
 	}
 
@@ -2883,14 +2931,16 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 }
 
 type peerIntEntry struct {
-	name string
-	val  int
+	name   string
+	val    int
+	isChar bool
 }
 
 type peerFloatEntry struct {
 	name   string
 	val    float64
 	tieVal int
+	isChar bool
 }
 
 func buildRankedIntDist(entries []peerIntEntry, minVal, fallbackMinVal, minPeersForPrimary int) *RankedDist {
@@ -2922,11 +2972,20 @@ func buildRankedIntDist(entries []peerIntEntry, minVal, fallbackMinVal, minPeers
 		vals[i] = e.val
 		sum += int64(e.val)
 	}
+	podium, firstTied := buildPodium(
+		len(filtered),
+		func(i, j int) bool { return filtered[i].val == filtered[j].val },
+		func(i, rank int) DistPodiumEntry {
+			return DistPodiumEntry{Rank: rank, Name: filtered[i].name, IsChar: filtered[i].isChar, Val: filtered[i].val}
+		},
+	)
 	return &RankedDist{
 		ValuesDesc: vals,
 		Mean:       math.Round((float64(sum)/float64(len(filtered)))*10) / 10,
 		LeaderName: filtered[0].name,
 		LeaderVal:  filtered[0].val,
+		Podium:     podium,
+		FirstTied:  firstTied,
 	}
 }
 
@@ -2955,11 +3014,22 @@ func buildRankedFloatDist(entries []peerFloatEntry, minPeers int) *RankedFloatDi
 		}
 		sum += e.val
 	}
+	podium, firstTied := buildPodium(
+		len(entries),
+		func(i, j int) bool {
+			return math.Abs(entries[i].val-entries[j].val) <= 1e-6 && entries[i].tieVal == entries[j].tieVal
+		},
+		func(i, rank int) DistPodiumEntry {
+			return DistPodiumEntry{Rank: rank, Name: entries[i].name, IsChar: entries[i].isChar, FVal: entries[i].val, TieVal: entries[i].tieVal}
+		},
+	)
 	dist := &RankedFloatDist{
 		ValuesDesc: vals,
 		Mean:       math.Round((sum/float64(len(entries)))*10) / 10,
 		LeaderName: entries[0].name,
 		LeaderVal:  entries[0].val,
+		Podium:     podium,
+		FirstTied:  firstTied,
 	}
 	if hasTie {
 		dist.TieValsDesc = tieVals
@@ -3176,7 +3246,7 @@ func buildYearCharOwnerMap(year int, crewPos []string, yearCrewChars map[string]
 	return charOwner
 }
 
-func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds roundBounds, dists *YearDistributions, hall *ServerHallOfFame, progress Progress) {
+func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds roundBounds, dists *YearDistributions, hall *ServerHallOfFame, nomChars *nominationCharLookup, progress Progress) {
 	if dists == nil {
 		return
 	}
@@ -3556,6 +3626,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 	}
 
 	finalizeCrewScope := func(acc *crewScopeAcc, target *CrewDistSet) {
+		isCharEntity := func(key string) bool { return acc == charAcc || !strings.HasPrefix(key, "ckey:") }
 		shiftEntries := make([]peerIntEntry, 0, len(acc.crewRounds))
 		dayEntries := make([]peerIntEntry, 0, len(acc.crewDays))
 		survEntries := make([]peerFloatEntry, 0)
@@ -3566,8 +3637,9 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 				continue
 			}
 			disp := acc.display[key]
-			shiftEntries = append(shiftEntries, peerIntEntry{name: disp, val: shifts})
-			dayEntries = append(dayEntries, peerIntEntry{name: disp, val: len(acc.crewDays[key])})
+			isChar := isCharEntity(key)
+			shiftEntries = append(shiftEntries, peerIntEntry{name: disp, val: shifts, isChar: isChar})
+			dayEntries = append(dayEntries, peerIntEntry{name: disp, val: len(acc.crewDays[key]), isChar: isChar})
 			if shifts > 10 {
 				died := 0
 				if dset := acc.deathRounds[key]; len(dset) > 0 {
@@ -3584,6 +3656,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 					name:   disp,
 					val:    roundPct(shifts-died, shifts),
 					tieVal: shifts,
+					isChar: isChar,
 				})
 			}
 			if shifts >= 10 {
@@ -3595,6 +3668,7 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 					name:   disp,
 					val:    roundPct(stayed, shifts),
 					tieVal: shifts,
+					isChar: isChar,
 				})
 			}
 		}
@@ -3607,15 +3681,16 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 		uniqEntries := make([]peerIntEntry, 0, len(acc.jobCounts))
 		for key, jmap := range acc.jobCounts {
 			disp := acc.display[key]
+			isChar := isCharEntity(key)
 			// Use the same confirmed owners as the station job podium. Unlinked
 			// characters still participate in character-only comparisons.
 			if acc == charAcc || strings.HasPrefix(key, "ckey:") {
 				for job, cnt := range jmap {
-					byJob[job] = append(byJob[job], peerIntEntry{name: disp, val: cnt})
+					byJob[job] = append(byJob[job], peerIntEntry{name: disp, val: cnt, isChar: isChar})
 				}
 			}
 			if len(acc.crewRounds[key]) >= 5 {
-				uniqEntries = append(uniqEntries, peerIntEntry{name: disp, val: len(jmap)})
+				uniqEntries = append(uniqEntries, peerIntEntry{name: disp, val: len(jmap), isChar: isChar})
 			}
 		}
 		for job, entries := range byJob {
@@ -3628,8 +3703,9 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 		byDept := make(map[string][]peerIntEntry)
 		for key, dmap := range acc.deptCounts {
 			disp := acc.display[key]
+			isChar := isCharEntity(key)
 			for dept, cnt := range dmap {
-				byDept[dept] = append(byDept[dept], peerIntEntry{name: disp, val: cnt})
+				byDept[dept] = append(byDept[dept], peerIntEntry{name: disp, val: cnt, isChar: isChar})
 			}
 		}
 		for dept, entries := range byDept {
@@ -3640,51 +3716,55 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 
 		capEntries := make([]peerIntEntry, 0, len(acc.capRounds))
 		for key, rset := range acc.capRounds {
-			capEntries = append(capEntries, peerIntEntry{name: acc.display[key], val: len(rset)})
+			capEntries = append(capEntries, peerIntEntry{name: acc.display[key], val: len(rset), isChar: isCharEntity(key)})
 		}
 		target.CaptainFinishes = buildRankedIntDist(capEntries, 1, 1, 1)
 
 		deathEntries := make([]peerIntEntry, 0, len(acc.totalDeaths))
 		for key, cnt := range acc.totalDeaths {
-			deathEntries = append(deathEntries, peerIntEntry{name: acc.display[key], val: cnt})
+			deathEntries = append(deathEntries, peerIntEntry{name: acc.display[key], val: cnt, isChar: isCharEntity(key)})
 		}
 		target.Deaths = buildRankedIntDist(deathEntries, 3, 1, 25)
 
 		killEntries := make([]peerIntEntry, 0, len(acc.kills))
 		for key, cnt := range acc.kills {
-			killEntries = append(killEntries, peerIntEntry{name: acc.display[key], val: cnt})
+			killEntries = append(killEntries, peerIntEntry{name: acc.display[key], val: cnt, isChar: isCharEntity(key)})
 		}
 		target.Kills = buildRankedIntDist(killEntries, 2, 1, 20)
 
 		cryoEntries := make([]peerIntEntry, 0, len(acc.cryoLeaves))
 		for key, cnt := range acc.cryoLeaves {
 			if cnt > 0 {
-				cryoEntries = append(cryoEntries, peerIntEntry{name: acc.display[key], val: cnt})
+				cryoEntries = append(cryoEntries, peerIntEntry{name: acc.display[key], val: cnt, isChar: isCharEntity(key)})
 			}
 		}
 		target.CryoCount = buildRankedIntDist(cryoEntries, 3, 1, 20)
 
 		targetEntries := make([]peerIntEntry, 0, len(acc.targeted))
 		for key, cnt := range acc.targeted {
-			targetEntries = append(targetEntries, peerIntEntry{name: acc.display[key], val: cnt})
+			targetEntries = append(targetEntries, peerIntEntry{name: acc.display[key], val: cnt, isChar: isCharEntity(key)})
 		}
 		target.TargetedCount = buildRankedIntDist(targetEntries, 2, 1, 20)
 
 		commsEntries := make([]peerIntEntry, 0, len(acc.commsTotal))
 		for key, cnt := range acc.commsTotal {
-			commsEntries = append(commsEntries, peerIntEntry{name: acc.display[key], val: cnt})
+			commsEntries = append(commsEntries, peerIntEntry{name: acc.display[key], val: cnt, isChar: isCharEntity(key)})
 		}
 		target.CommsTotal = buildRankedIntDist(commsEntries, 2, 1, 20)
 
 		faxesEntries := make([]peerIntEntry, 0, len(acc.faxesSent))
 		for key, cnt := range acc.faxesSent {
-			faxesEntries = append(faxesEntries, peerIntEntry{name: acc.display[key], val: cnt})
+			faxesEntries = append(faxesEntries, peerIntEntry{name: acc.display[key], val: cnt, isChar: isCharEntity(key)})
 		}
 		target.FaxesSent = buildRankedIntDist(faxesEntries, 1, 1, 1)
 	}
 
 	finalizeCrewScope(charAcc, dists.CharCrew)
 	finalizeCrewScope(playerAcc, dists.PlayerCrew)
+	if nomChars != nil {
+		nomChars.mainByCkey = buildCkeyMainChars(charOwner, charAcc.display, charAcc.crewRounds, charAcc.jobCounts)
+		nomChars.deptByCkey = buildDeptMainChars(charOwner, charAcc.display, charAcc.deptCounts)
+	}
 	progress.start(9, serverPhases, "jobs")
 	hall.JobLeaders = buildJobLeaders(crewPos, charOwner, charAcc.display, charAcc.jobCounts)
 
@@ -3694,8 +3774,9 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 		richMinDate = stats.TopRichStareDate
 	}
 	var richPeerRows []struct {
-		Name string
-		Cash float64
+		Ckey     string
+		CharName string
+		Cash     float64
 	}
 	r.Database.Raw(`
 		WITH dedup_scores AS (
@@ -3704,24 +3785,62 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
-		SELECT COALESCE(NULLIF(regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g'), ''), lower(s.richestname)) AS name,
+		SELECT COALESCE(NULLIF(regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g'), ''), '') AS ckey,
+		       COALESCE(s.richestname, '') AS char_name,
 		       MAX(s.richestcash)::float8 AS cash
 		FROM dedup_scores s
 		JOIN roots r ON r.round_id = s.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND s.richestcash > 0
 		  AND (s.richestkey <> '' OR s.richestname <> '')
-		GROUP BY 1;
+		GROUP BY 1, 2
+		ORDER BY 1, 2;
 	`, bounds.MinID, bounds.MaxID, richMinDate, dateTo).Scan(&richPeerRows)
-	richEntries := make([]peerFloatEntry, 0, len(richPeerRows))
+	richPlayerMax := make(map[string]float64, len(richPeerRows))
+	richPlayerDisp := make(map[string]string, len(richPeerRows))
+	richCharMax := make(map[string]float64, len(richPeerRows))
+	richCharDisp := make(map[string]string, len(richPeerRows))
 	for _, rr := range richPeerRows {
-		richEntries = append(richEntries, peerFloatEntry{name: CleanText(rr.Name), val: rr.Cash})
+		cleanName := CleanText(rr.CharName)
+		charKey := strings.ToLower(cleanName)
+		pKey, pDisp := "", ""
+		if rr.Ckey != "" {
+			pKey, pDisp = "ckey:"+rr.Ckey, rr.Ckey
+		} else if charKey != "" {
+			pKey, pDisp = entityFor(charKey, cleanName)
+		}
+		if pKey != "" {
+			if richPlayerDisp[pKey] == "" {
+				richPlayerDisp[pKey] = pDisp
+			}
+			if rr.Cash > richPlayerMax[pKey] {
+				richPlayerMax[pKey] = rr.Cash
+			}
+		}
+		if charKey != "" && !isStationMobOrJunk(cleanName) {
+			if richCharDisp[charKey] == "" {
+				richCharDisp[charKey] = cleanName
+			}
+			if rr.Cash > richCharMax[charKey] {
+				richCharMax[charKey] = rr.Cash
+			}
+		}
+	}
+	richEntries := make([]peerFloatEntry, 0, len(richPlayerMax))
+	for k, cash := range richPlayerMax {
+		richEntries = append(richEntries, peerFloatEntry{name: richPlayerDisp[k], val: cash, isChar: !strings.HasPrefix(k, "ckey:")})
 	}
 	dists.BestCash = buildRankedFloatDist(richEntries, 1)
+	richCharEntries := make([]peerFloatEntry, 0, len(richCharMax))
+	for k, cash := range richCharMax {
+		richCharEntries = append(richCharEntries, peerFloatEntry{name: richCharDisp[k], val: cash, isChar: true})
+	}
+	dists.CharBestCash = buildRankedFloatDist(richCharEntries, 1)
 
 	var dmgPeerRows []struct {
-		Name string
-		Dmg  int
+		Ckey     string
+		CharName string
+		Dmg      int
 	}
 	r.Database.Raw(`
 		WITH dedup_scores AS (
@@ -3730,54 +3849,126 @@ func fillPercentileDistributions(year int, dateFrom, dateTo string, bounds round
 			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
-		SELECT COALESCE(NULLIF(regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g'), ''), lower(s.dmgestname)) AS name,
+		SELECT COALESCE(NULLIF(regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g'), ''), '') AS ckey,
+		       COALESCE(s.dmgestname, '') AS char_name,
 		       MAX(s.dmgestdamage)::int AS dmg
 		FROM dedup_scores s
 		JOIN roots r ON r.round_id = s.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND s.dmgestdamage > 0
 		  AND (s.dmgestkey <> '' OR s.dmgestname <> '')
-		GROUP BY 1;
+		GROUP BY 1, 2
+		ORDER BY 1, 2;
 	`, bounds.MinID, bounds.MaxID, dateFrom, dateTo).Scan(&dmgPeerRows)
-	dmgEntries := make([]peerIntEntry, 0, len(dmgPeerRows))
+	dmgPlayerMax := make(map[string]int, len(dmgPeerRows))
+	dmgPlayerDisp := make(map[string]string, len(dmgPeerRows))
+	dmgCharMax := make(map[string]int, len(dmgPeerRows))
+	dmgCharDisp := make(map[string]string, len(dmgPeerRows))
 	for _, dr := range dmgPeerRows {
-		dmgEntries = append(dmgEntries, peerIntEntry{name: CleanText(dr.Name), val: dr.Dmg})
+		cleanName := CleanText(dr.CharName)
+		charKey := strings.ToLower(cleanName)
+		pKey, pDisp := "", ""
+		if dr.Ckey != "" {
+			pKey, pDisp = "ckey:"+dr.Ckey, dr.Ckey
+		} else if charKey != "" {
+			pKey, pDisp = entityFor(charKey, cleanName)
+		}
+		if pKey != "" {
+			if dmgPlayerDisp[pKey] == "" {
+				dmgPlayerDisp[pKey] = pDisp
+			}
+			if dr.Dmg > dmgPlayerMax[pKey] {
+				dmgPlayerMax[pKey] = dr.Dmg
+			}
+		}
+		if charKey != "" && !isStationMobOrJunk(cleanName) {
+			if dmgCharDisp[charKey] == "" {
+				dmgCharDisp[charKey] = cleanName
+			}
+			if dr.Dmg > dmgCharMax[charKey] {
+				dmgCharMax[charKey] = dr.Dmg
+			}
+		}
+	}
+	dmgEntries := make([]peerIntEntry, 0, len(dmgPlayerMax))
+	for k, dmg := range dmgPlayerMax {
+		dmgEntries = append(dmgEntries, peerIntEntry{name: dmgPlayerDisp[k], val: dmg, isChar: !strings.HasPrefix(k, "ckey:")})
 	}
 	dists.WorstDamage = buildRankedIntDist(dmgEntries, 1, 1, 1)
+	dmgCharEntries := make([]peerIntEntry, 0, len(dmgCharMax))
+	for k, dmg := range dmgCharMax {
+		dmgCharEntries = append(dmgCharEntries, peerIntEntry{name: dmgCharDisp[k], val: dmg, isChar: true})
+	}
+	dists.CharWorstDamage = buildRankedIntDist(dmgCharEntries, 1, 1, 1)
 
 	// 9. Medals + Achievements per recipient key/name
 	var awardRows []struct {
-		Owner string
-		Cnt   int
+		Ckey     string
+		CharName string
+		Cnt      int
 	}
 	r.Database.Raw(`
-		SELECT owner, SUM(cnt)::int AS cnt FROM (
-			SELECT COALESCE(NULLIF(regexp_replace(lower(m.key), '[^a-z0-9]', '', 'g'), ''), lower(m.target_name)) AS owner,
+		SELECT ckey, char_name, SUM(cnt)::int AS cnt FROM (
+			SELECT COALESCE(NULLIF(regexp_replace(lower(m.key), '[^a-z0-9]', '', 'g'), ''), '') AS ckey,
+			       COALESCE(m.target_name, '') AS char_name,
 			       COUNT(*)::int AS cnt
 			FROM medals m
 			JOIN roots r ON r.round_id = m.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND m.root_id BETWEEN ? AND ?
 			  AND (m.key <> '' OR m.target_name <> '')
-			GROUP BY 1
+			GROUP BY 1, 2
 			UNION ALL
-			SELECT COALESCE(NULLIF(regexp_replace(lower(a.key), '[^a-z0-9]', '', 'g'), ''), lower(a.name)) AS owner,
+			SELECT COALESCE(NULLIF(regexp_replace(lower(a.key), '[^a-z0-9]', '', 'g'), ''), '') AS ckey,
+			       COALESCE(a.name, '') AS char_name,
 			       COUNT(*)::int AS cnt
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND a.root_id BETWEEN ? AND ?
 			  AND (a.key <> '' OR a.name <> '')
-			GROUP BY 1
+			GROUP BY 1, 2
 		) u
-		WHERE owner <> ''
-		GROUP BY owner;
+		WHERE ckey <> '' OR char_name <> ''
+		GROUP BY ckey, char_name
+		ORDER BY 1, 2;
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&awardRows)
-	awardEntries := make([]peerIntEntry, 0, len(awardRows))
+	awardPlayerSum := make(map[string]int, len(awardRows))
+	awardPlayerDisp := make(map[string]string, len(awardRows))
+	awardCharSum := make(map[string]int, len(awardRows))
+	awardCharDisp := make(map[string]string, len(awardRows))
 	for _, ar := range awardRows {
-		awardEntries = append(awardEntries, peerIntEntry{name: ar.Owner, val: ar.Cnt})
+		cleanName := CleanText(ar.CharName)
+		charKey := strings.ToLower(cleanName)
+		pKey, pDisp := "", ""
+		if ar.Ckey != "" {
+			pKey, pDisp = "ckey:"+ar.Ckey, ar.Ckey
+		} else if charKey != "" {
+			pKey, pDisp = entityFor(charKey, cleanName)
+		}
+		if pKey != "" {
+			if awardPlayerDisp[pKey] == "" {
+				awardPlayerDisp[pKey] = pDisp
+			}
+			awardPlayerSum[pKey] += ar.Cnt
+		}
+		if charKey != "" && !isStationMobOrJunk(cleanName) {
+			if awardCharDisp[charKey] == "" {
+				awardCharDisp[charKey] = cleanName
+			}
+			awardCharSum[charKey] += ar.Cnt
+		}
+	}
+	awardEntries := make([]peerIntEntry, 0, len(awardPlayerSum))
+	for k, cnt := range awardPlayerSum {
+		awardEntries = append(awardEntries, peerIntEntry{name: awardPlayerDisp[k], val: cnt, isChar: !strings.HasPrefix(k, "ckey:")})
 	}
 	dists.AwardsTotal = buildRankedIntDist(awardEntries, 1, 1, 1)
+	awardCharEntries := make([]peerIntEntry, 0, len(awardCharSum))
+	for k, cnt := range awardCharSum {
+		awardCharEntries = append(awardCharEntries, peerIntEntry{name: awardCharDisp[k], val: cnt, isChar: true})
+	}
+	dists.CharAwardsTotal = buildRankedIntDist(awardCharEntries, 1, 1, 1)
 
 	progress.start(10, serverPhases, "ranks")
 	// 10. Antagonist distributions (matching fillPlayerAntag logic exactly)

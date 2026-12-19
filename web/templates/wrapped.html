@@ -1,6 +1,6 @@
 {{ template "header.html" . }}
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261218.3">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261220.2">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -639,11 +639,23 @@
                 </div>
             </div>
 
+            <!-- Nomination Leaders Sheet -->
+            <div class="archive-sheet sheet-manila mb-3 d-none" id="srv-nomination-leaders">
+                <div class="sheet-header">
+                    <div class="sheet-header-left">
+                        <span class="sheet-form-code">ФОРМА НО-02</span>
+                        <h4 class="sheet-title">Номинации года</h4>
+                    </div>
+                    <span class="sheet-meta">наведение на ckey или клик по значению раскроет топ-3</span>
+                </div>
+                <div class="job-groups nomination-groups"></div>
+            </div>
+
             <!-- Job Leaders Sheet -->
             <div class="archive-sheet sheet-manila mb-3 d-none" id="srv-job-leaders">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
-                        <span class="sheet-form-code">ФОРМА НО-02</span>
+                        <span class="sheet-form-code">ФОРМА НО-03</span>
                         <h4 class="sheet-title">Лидеры профессий по числу смен</h4>
                     </div>
                     <span class="sheet-meta">наведение на ckey или клик по числу смен раскроет топ-3</span>
@@ -657,7 +669,7 @@
                     <div class="archive-sheet sheet-manila h-100">
                         <div class="sheet-header">
                             <div class="sheet-header-left">
-                                <span class="sheet-form-code">ФОРМА НО-03</span>
+                                <span class="sheet-form-code">ФОРМА НО-04</span>
                                 <h4 class="sheet-title">Медали и ачивки</h4>
                             </div>
                             <span class="sheet-meta" id="srv-awards-totals"></span>
@@ -1101,4 +1113,4 @@
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261218.1" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261220.8" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261220.11" defer></script>
