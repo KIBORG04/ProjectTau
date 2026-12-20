@@ -646,6 +646,7 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 				ruJob, _, _ := TranslateJobMeta(jobName)
 				if hi > 0 {
 					lobbyDemandMap[ruJob] += hi
+					tel.Lobby.TotalDemand += hi
 				}
 				if ban > 0 {
 					lobbyBannedMap[ruJob] += ban
@@ -765,7 +766,7 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		}
 		chemIntMap[TranslateChemicalName(id)] += rounded
 	}
-	tel.Chemicals.TopChemicals = topMapCounts(chemIntMap, 10)
+	tel.Chemicals.TopChemicals = topMapCounts(chemIntMap, 0)
 
 	tel.Robotics.CyborgModules = topMapCounts(cyborgModMap, 9)
 	tel.Robotics.MechsBuilt = topMapCounts(mechMap, 8)

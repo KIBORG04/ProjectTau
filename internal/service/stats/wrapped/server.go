@@ -569,6 +569,8 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 		resp.Telemetry = erroBundle.Telemetry
 		dists.ArenaKills = erroBundle.ArenaKillsDist
 		dists.ArenaDeaths = erroBundle.ArenaDeathsDist
+	} else if erroBundle == nil && archiveFallbackEnabled() && currentErroSourceTag(year) == "mysql" {
+		resp.Telemetry = archivedStationLists(year, loadErroSnapshot(year))
 	}
 	resp.HallOfFame.Nominations = buildNominationLeaders(year, dists, &nomChars)
 
@@ -585,7 +587,7 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 	serverCache[year] = entry
 	serverCacheMu.Unlock()
 
-	if sourceTag != "" && persistentSnapshotsEnabled() {
+	if sourceTag != "" && persistentSnapshotsEnabled() && resp.Telemetry.ArchivedAt == "" {
 		if encoded, err := encodeGobGzip(serverSnapshotPayload{Data: resp, Dists: dists}); err == nil {
 			saveWrappedSnapshot(domain.WrappedSnapshot{
 				Kind:             snapshotKindServer,
@@ -603,8 +605,43 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 	return entry, nil
 }
 
+// InventoryRates excludes missing score rows and preserves measured zeroes.
+type InventoryRates struct {
+	Ore       *float64
+	Shipped   *float64
+	Harvest   *float64
+	Research  *float64
+	Meals     *float64
+	Food      *float64
+	MessRate  *float64
+	ClownRate *float64
+	Outages   *float64
+	Events    *float64
+}
+
+func (r InventoryRates) values() map[string]float64 {
+	values := map[string]float64{}
+	for key, val := range map[string]*float64{
+		"ore_mined":         r.Ore,
+		"stuff_shipped":     r.Shipped,
+		"stuff_harvested":   r.Harvest,
+		"research_done":     r.Research,
+		"meals_cooked":      r.Meals,
+		"food_eaten":        r.Food,
+		"mess_uncleaned":    r.MessRate,
+		"clown_abuse":       r.ClownRate,
+		"power_loss_events": r.Outages, "events_endured": r.Events,
+	} {
+		if val != nil {
+			values[key] = *val
+		}
+	}
+	return values
+}
+
 func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom, dateTo string, bounds roundBounds) error {
 	var agg struct {
+		InventoryRates     `gorm:"embedded"`
 		TotalRounds        int
 		TotalMinutes       int64
 		CrewTotal          int64
@@ -641,6 +678,11 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		)
 		SELECT
 			COUNT(r.round_id)::int AS total_rounds,
+			AVG(s.oremined) AS ore, AVG(s.stuffshipped) AS shipped,
+			AVG(s.stuffharvested) AS harvest, AVG(s.researchdone) AS research,
+			AVG(s.meals) AS meals, AVG(s.foodeaten) AS food,
+			AVG(s.mess) AS mess_rate, AVG(s.clownabuse) AS clown_rate,
+			AVG(s.powerloss) AS outages, AVG(s.eventsendured) AS events,
 			COALESCE(SUM(CASE WHEN r.duration ~ '^\d+:\d+$' THEN split_part(r.duration, ':', 1)::int * 60 + split_part(r.duration, ':', 2)::int ELSE 0 END), 0)::bigint AS total_minutes,
 			COALESCE(SUM(s.crew_total), 0)::bigint AS crew_total,
 			COALESCE(ROUND(AVG(s.crew_total) FILTER (WHERE s.crew_total > 0)), 0)::int AS avg_crew,
@@ -673,6 +715,7 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		return err
 	}
 
+	resp.ChaosEconomy.PerShift = agg.InventoryRates.values()
 	resp.Overview.TotalRounds = agg.TotalRounds
 	resp.Overview.TotalHours = int(agg.TotalMinutes / 60)
 	if agg.TotalRounds > 0 {
@@ -708,23 +751,30 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 	prevFrom, prevTo, _ := YearDateRange(year - 1)
 	prevBounds := getYearRoundBounds(prevFrom, prevTo)
 	var prevAgg struct {
-		TotalRounds int
-		AvgCrew     int
+		InventoryRates `gorm:"embedded"`
+		TotalRounds    int
+		AvgCrew        int
 	}
 	r.Database.Raw(`
 		WITH dedup_scores AS (
-			SELECT DISTINCT ON (root_id) root_id, crew_total
+			SELECT DISTINCT ON (root_id) root_id, crew_total, oremined, stuffshipped, stuffharvested, researchdone, meals, foodeaten, mess, clownabuse, powerloss, eventsendured
 			FROM scores
 			WHERE root_id BETWEEN ? AND ?
 			ORDER BY root_id, id DESC
 		)
 		SELECT COUNT(r.round_id)::int AS total_rounds,
+			AVG(s.oremined) AS ore, AVG(s.stuffshipped) AS shipped,
+			AVG(s.stuffharvested) AS harvest, AVG(s.researchdone) AS research,
+			AVG(s.meals) AS meals, AVG(s.foodeaten) AS food,
+			AVG(s.mess) AS mess_rate, AVG(s.clownabuse) AS clown_rate,
+			AVG(s.powerloss) AS outages, AVG(s.eventsendured) AS events,
 		       COALESCE(ROUND(AVG(s.crew_total) FILTER (WHERE s.crew_total > 0)), 0)::int AS avg_crew
 		FROM roots r
 		LEFT JOIN dedup_scores s ON s.root_id = r.round_id
 		WHERE r.date BETWEEN ? AND ?;
 	`, prevBounds.MinID, prevBounds.MaxID, prevFrom, prevTo).Scan(&prevAgg)
 	if prevAgg.TotalRounds > 0 {
+		resp.ChaosEconomy.PreviousPerShift = prevAgg.InventoryRates.values()
 		prevAvg := prevAgg.AvgCrew
 		resp.Overview.HasPrevYear = true
 		resp.Overview.PrevYear = year - 1
@@ -768,14 +818,23 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 		Mode     string
 		Mins     int
 	}
-	r.Database.Raw(`
+	if err := r.Database.Raw(`
+		WITH crew AS (
+			SELECT m.root_id, COUNT(DISTINCT replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"'))::int AS characters
+			FROM manifest_entries m
+			WHERE m.root_id BETWEEN ? AND ? AND m.assigned_role IN ?
+			  AND btrim(m.name) <> '' AND lower(m.name) NOT LIKE 'maintenance drone%' AND lower(m.name) NOT LIKE 'syndicate drone%'
+			GROUP BY m.root_id
+		)
 		SELECT r.round_id, r.date::text AS date, r.duration, r.map, r.mode,
 		       (split_part(r.duration, ':', 1)::int * 60 + split_part(r.duration, ':', 2)::int) AS mins
-		FROM roots r
+		FROM roots r JOIN crew ON crew.root_id = r.round_id AND crew.characters >= 5
 		WHERE r.date BETWEEN ? AND ? AND r.duration ~ '^\d+:\d+$'
-		ORDER BY mins DESC
+		ORDER BY mins DESC, r.round_id DESC
 		LIMIT 1;
-	`, dateFrom, dateTo).Scan(&longest)
+	`, bounds.MinID, bounds.MaxID, crewPos, dateFrom, dateTo).Scan(&longest).Error; err != nil {
+		return err
+	}
 	if longest.RoundID > 0 {
 		resp.Overview.LongestRound = RecordRound{
 			RoundID: longest.RoundID,
@@ -932,39 +991,60 @@ func fillServerOverviewAndChaos(resp *ServerWrappedResponse, year int, dateFrom,
 			Date:    trimDate(bloodRow.Date),
 			Value:   float64(bloodRow.Deaths),
 			Label:   fmt.Sprintf("%d погибших", bloodRow.Deaths),
-			SubText: fmt.Sprintf("уник. жертв · %s · %s", NormalizeMapName(bloodRow.Map), bloodRow.Mode),
+			SubText: fmt.Sprintf("%s · %s", NormalizeMapName(bloodRow.Map), bloodRow.Mode),
 		}
 	}
 
-	// Biggest explosion
-	var expRow struct {
-		RoundID    int32
-		Date       string
-		Map        string
-		Mode       string
-		DevRange   int
-		HeavyRange int
-		LightRange int
+	resp.Overview.BloodiestRound = resp.ChaosEconomy.BloodiestRound
+	// Keep the three radii from one event. The reference is an actual blast
+	// with the median positive devastation radius, not three separate medians.
+	var blasts []struct {
+		BlastFootprint `gorm:"embedded"`
+		Mode           string
+		Example        bool
 	}
-	r.Database.Raw(`
-		SELECT r.round_id, r.date::text AS date, r.map, r.mode,
-		       e.devastation_range AS dev_range,
-		       e.heavy_impact_range AS heavy_range,
-		       e.light_impact_range AS light_range
-		FROM explosions e
-		JOIN roots r ON r.round_id = e.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND e.root_id BETWEEN ? AND ?
-		ORDER BY e.devastation_range DESC, e.heavy_impact_range DESC, e.light_impact_range DESC
-		LIMIT 1;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&expRow)
-	if expRow.RoundID > 0 {
+	if err := r.Database.Raw(`
+		WITH events AS (
+			SELECT e.id, r.round_id, r.date::text AS date, r.map, r.mode, e.occurred_time AS time,
+			       e.epicenter_x AS x, e.epicenter_y AS y, e.epicenter_z AS z,
+			       e.devastation_range AS dev, e.heavy_impact_range AS heavy, e.light_impact_range AS light,
+			       COUNT(*) OVER (PARTITION BY e.devastation_range, e.heavy_impact_range, e.light_impact_range) AS matches,
+			       (e.epicenter_z = 2 AND e.epicenter_x BETWEEN 1 AND 255 AND e.epicenter_y BETWEEN 1 AND 255
+			        AND r.map ~ '^(Box|Gamma|Prometheus|Falcon) Station') AS mapped
+			FROM explosions e JOIN roots r ON r.round_id = e.root_id
+			WHERE r.date BETWEEN ? AND ? AND e.root_id BETWEEN ? AND ?
+			  AND GREATEST(e.devastation_range, e.heavy_impact_range, e.light_impact_range) > 0
+		), record AS (
+			SELECT * FROM events
+			WHERE NOT (dev = heavy AND heavy = light)
+			ORDER BY dev DESC NULLS LAST, heavy DESC NULLS LAST, light DESC NULLS LAST,
+			         mapped DESC NULLS LAST, round_id DESC, id DESC LIMIT 1
+		), typical AS (
+			SELECT * FROM events
+			WHERE dev = (SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY dev) FROM events WHERE dev > 0)
+			  AND dev < (SELECT dev FROM record)
+			ORDER BY mapped DESC NULLS LAST, matches DESC, round_id DESC, id DESC LIMIT 1
+		)
+		SELECT *, false AS example FROM record
+		UNION ALL SELECT *, true AS example FROM typical;
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&blasts).Error; err != nil {
+		return err
+	}
+	for _, row := range blasts {
+		b := row.BlastFootprint
+		b.Map, b.Date = NormalizeMapName(b.Map), trimDate(b.Date)
+		if b.Z == 2 && b.X >= 1 && b.X <= 255 && b.Y >= 1 && b.Y <= 255 {
+			_, _, b.ImageURL = StationMapImage(b.Map)
+		}
+		if row.Example {
+			resp.ChaosEconomy.MedianBlast = &b
+			continue
+		}
+		resp.ChaosEconomy.Blast = &b
 		resp.ChaosEconomy.BiggestExplosion = RecordRound{
-			RoundID: expRow.RoundID,
-			Date:    trimDate(expRow.Date),
-			Value:   float64(expRow.DevRange),
-			Label:   fmt.Sprintf("%d / %d / %d", expRow.DevRange, expRow.HeavyRange, expRow.LightRange),
-			SubText: fmt.Sprintf("Радиус (dev/heavy/light) · %s · %s", NormalizeMapName(expRow.Map), expRow.Mode),
+			RoundID: b.RoundID, Date: b.Date, Value: float64(b.Dev),
+			Label:   fmt.Sprintf("%d / %d / %d", b.Dev, b.Heavy, b.Light),
+			SubText: fmt.Sprintf("Радиус (dev/heavy/light) · %s · %s", b.Map, row.Mode),
 		}
 	}
 
@@ -2651,8 +2731,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 			ORDER BY m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"'), m.id
 		) t
 		GROUP BY name
-		ORDER BY count DESC
-		LIMIT 8;
+		ORDER BY count DESC, name;
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, crewPos).Scan(&rawSpecies)
 	resp.HallOfFame.Species = rawSpecies
 
@@ -2864,47 +2943,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 	}
 
 	// Memorable last phrases (spread deterministically across the whole year)
-	var phraseRows []struct {
-		RoundID      int32
-		Date         string
-		Author       string
-		AssignedRole string
-		LastPhrase   string
-		TotalPhrases int
-	}
-	r.Database.Raw(`
-		SELECT round_id, date, author, assigned_role, last_phrase, COUNT(*) OVER () AS total_phrases
-		FROM (
-			SELECT DISTINCT ON (d.root_id, lower(btrim(d.last_phrase)))
-				d.root_id AS round_id,
-				r.date::text AS date,
-				d.mind_name AS author,
-				d.assigned_role,
-				d.last_phrase
-			FROM deaths d
-			JOIN roots r ON r.round_id = d.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND d.root_id BETWEEN ? AND ?
-			  AND btrim(d.last_phrase) <> ''
-			  AND d.mind_name <> ''
-			  AND lower(d.mind_name) <> 'unknown'
-			ORDER BY d.root_id DESC, lower(btrim(d.last_phrase)), d.id
-		) t
-		ORDER BY md5(round_id::text || last_phrase), round_id, last_phrase
-		LIMIT 160;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&phraseRows)
-	if len(phraseRows) > 0 {
-		resp.HallOfFame.TotalLastPhrases = phraseRows[0].TotalPhrases
-	}
-	for _, p := range phraseRows {
-		resp.HallOfFame.LastPhrases = append(resp.HallOfFame.LastPhrases, QuoteItem{
-			RoundID: p.RoundID,
-			Date:    trimDate(p.Date),
-			Author:  CleanText(p.Author),
-			Role:    p.AssignedRole,
-			Text:    CleanText(p.LastPhrase),
-		})
-	}
+	resp.HallOfFame.LastPhrases, resp.HallOfFame.TotalLastPhrases = lastWords(dateFrom, dateTo, bounds, nil)
 
 	// Keep slices non-nil in JSON
 	if resp.HallOfFame.Medals == nil {

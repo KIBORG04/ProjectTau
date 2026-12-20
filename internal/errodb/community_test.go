@@ -71,10 +71,10 @@ func TestCommunityNewFormatCSV(t *testing.T) {
 	if clown == nil || clown.Total != 3 || clown.Single != 3 || clown.Batch != 0 || clown.Unbanned != 1 || clown.Minutes != 1440 || s.Bans.ByJob["Clown"] != 3 {
 		t.Fatalf("unexpected Clown detail: %+v, ByJob=%+v", clown, s.Bans.ByJob)
 	}
-	if len(s.FeaturedBooks) != 5 || s.FeaturedBooks[0].ID != 6 || s.FeaturedBooks[4].ID != 2 {
+	if len(s.FeaturedBooks) != 7 || s.FeaturedBooks[0].ID != 6 || s.FeaturedBooks[4].ID != 2 {
 		t.Fatalf("unexpected FeaturedBooks: %+v", s.FeaturedBooks)
 	}
-	if len(s.RecentBooks) != 5 || s.RecentBooks[0].ID != 7 || s.RecentBooks[4].ID != 3 {
+	if len(s.RecentBooks) != 7 || s.RecentBooks[0].ID != 7 || s.RecentBooks[4].ID != 3 {
 		t.Fatalf("unexpected RecentBooks: %+v", s.RecentBooks)
 	}
 }

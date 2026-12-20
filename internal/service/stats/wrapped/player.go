@@ -1901,38 +1901,79 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 
 	// The client shuffles the full pool. Collapse duplicate records of the
 	// same line by the same character in one round, including reruns of imports.
-	var pRows []struct {
-		RoundID      int32
-		Date         string
-		Author       string
-		AssignedRole string
-		LastPhrase   string
+	if len(variants) > 0 {
+		resp.Deaths.LastPhrases, _ = lastWords(dateFrom, dateTo, bounds, variants)
 	}
-	r.Database.Raw(`
-		SELECT DISTINCT ON (d.root_id, lower(d.mind_name), lower(btrim(d.last_phrase)))
-			d.root_id AS round_id, r.date::text AS date, d.mind_name AS author,
-			d.assigned_role, d.last_phrase
-		FROM deaths d
-		JOIN roots r ON r.round_id = d.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND d.root_id BETWEEN ? AND ?
-		  AND lower(d.mind_name) IN ?
-		  AND btrim(d.last_phrase) <> ''
-		ORDER BY d.root_id DESC, lower(d.mind_name), lower(btrim(d.last_phrase)), d.id
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&pRows)
-	for _, pr := range pRows {
-		phrase := CleanText(pr.LastPhrase)
-		if phrase == "" {
-			continue
+}
+
+// The station draws a bounded sample, a character gets their full pool.
+// Select the exact death before joining damage and the same round's manifest.
+func lastWords(from, to string, bounds roundBounds, variants []string) ([]QuoteItem, int) {
+	distinct := "d.root_id, lower(btrim(d.last_phrase))"
+	filter := "AND d.mind_name <> '' AND lower(d.mind_name) <> 'unknown'"
+	order := "ORDER BY md5(round_id::text || last_phrase), round_id, last_phrase LIMIT 160"
+	args := []any{from, to, bounds.MinID, bounds.MaxID}
+	if len(variants) > 0 {
+		distinct = "d.root_id, lower(d.mind_name), lower(btrim(d.last_phrase))"
+		filter = "AND lower(d.mind_name) IN ?"
+		order = "ORDER BY round_id DESC, id"
+		args = append(args, variants)
+	}
+	var rows []lastWordRow
+	query := `
+		WITH dedup AS (
+			SELECT DISTINCT ON (` + distinct + `)
+			       d.id, d.root_id AS round_id, r.date::text AS date, d.mind_name AS author,
+			       d.assigned_role, d.last_phrase, d.last_attacker_name AS attacker
+			FROM deaths d JOIN roots r ON r.round_id = d.root_id
+			WHERE r.date BETWEEN ? AND ? AND d.root_id BETWEEN ? AND ?
+			  AND btrim(d.last_phrase) <> '' ` + filter + `
+			ORDER BY ` + distinct + `, d.id
+		), sample AS (
+			SELECT *, COUNT(*) OVER () AS total_phrases FROM dedup ` + order + `
+		)
+		SELECT q.*, dm.brute, dm.fire, dm.toxin, dm.oxy, dm.brain, dm.clone,
+		       (SELECT CASE WHEN COUNT(DISTINCT m.assigned_role) = 1 THEN MIN(m.assigned_role) END
+		        FROM manifest_entries m
+		        WHERE m.root_id = q.round_id AND lower(btrim(m.name)) = lower(btrim(q.attacker))
+		          AND m.assigned_role NOT IN ('', 'MODE')) AS attacker_role
+		FROM sample q LEFT JOIN damages dm ON dm.deaths_id = q.id
+		ORDER BY q.round_id DESC, q.id`
+	r.Database.Raw(query, args...).Scan(&rows)
+	out := make([]QuoteItem, 0, len(rows))
+	total := 0
+	for _, row := range rows {
+		total = row.TotalPhrases
+		quote := row.quote()
+		if quote.Text != "" {
+			out = append(out, quote)
 		}
-		resp.Deaths.LastPhrases = append(resp.Deaths.LastPhrases, QuoteItem{
-			RoundID: pr.RoundID,
-			Date:    trimDate(pr.Date),
-			Author:  CleanText(pr.Author),
-			Role:    pr.AssignedRole,
-			Text:    phrase,
-		})
 	}
+	return out, total
+}
+
+type lastWordRow struct {
+	RoundID                                                        int32
+	Date, Author, AssignedRole, LastPhrase, Attacker, AttackerRole string
+	TotalPhrases                                                   int
+	DamageBreakdown                                                `gorm:"embedded"`
+}
+
+func (row lastWordRow) quote() QuoteItem {
+	q := QuoteItem{RoundID: row.RoundID, Date: trimDate(row.Date), Author: CleanText(row.Author), Role: CleanText(row.AssignedRole), Text: CleanText(row.LastPhrase)}
+	if q.Role == "MODE" || CanonicalKey(q.Role) == "unknown" {
+		q.Role = ""
+	}
+	if key := CanonicalKey(row.Attacker); key != "" && key != "unknown" && key != "none" && key != "null" {
+		q.Attacker = CleanText(row.Attacker)
+		q.AttackerRole = CleanText(row.AttackerRole)
+	}
+	d := row.DamageBreakdown
+	q.DamageValue = max(0, d.Brute, d.Fire, d.Toxin, d.Oxy, d.Clone, d.Brain)
+	if q.DamageValue > 0 {
+		q.DamageType, _, _ = strings.Cut(dominantDamageLabel(d), " (")
+	}
+	return q
 }
 
 func fillPlayerTargeted(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds) {

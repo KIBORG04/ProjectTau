@@ -304,7 +304,8 @@ func RoundGET(c *gin.Context) (int, string, gin.H) {
 		}
 	}
 	return 200, "round.html", gin.H{
-		"root": root,
+		"root":      root,
+		"roundDate": utils.TrimPGDate(root.Date),
 	}
 }
 

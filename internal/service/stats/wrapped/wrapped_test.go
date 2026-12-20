@@ -507,6 +507,28 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 	if srv.ChaosEconomy.ClownAbuseMax <= 0 {
 		t.Errorf("expected ClownAbuseMax > 0, got %d", srv.ChaosEconomy.ClownAbuseMax)
 	}
+	if strings.Contains(srv.Overview.LongestRound.SubText, "персонаж") || strings.Contains(srv.Overview.BloodiestRound.SubText, "уник.") {
+		t.Fatal("redundant record subtitles")
+	}
+	var distinctCrew int
+	if err := r.Database.Raw(`SELECT COUNT(DISTINCT lower(btrim(name))) FROM manifest_entries WHERE root_id=? AND assigned_role IN ? AND btrim(name)<>''`, srv.Overview.LongestRound.RoundID, wrapped.CrewPositions()).Scan(&distinctCrew).Error; err != nil || distinctCrew < 5 {
+		t.Fatalf("longest shift crew=%d err=%v", distinctCrew, err)
+	}
+	if srv.Overview.BloodiestRound.RoundID != srv.ChaosEconomy.BloodiestRound.RoundID {
+		t.Fatal("inconsistent preview record")
+	}
+	if b := srv.ChaosEconomy.Blast; b == nil || (b.Dev == b.Heavy && b.Heavy == b.Light) || float64(b.Dev) != srv.ChaosEconomy.BiggestExplosion.Value || b.Z != 2 && b.ImageURL != "" {
+		t.Fatalf("invalid blast: %+v", b)
+	}
+	if b := srv.ChaosEconomy.MedianBlast; b != nil {
+		var n int
+		if err := r.Database.Raw(`SELECT COUNT(*) FROM explosions WHERE root_id=? AND devastation_range=? AND heavy_impact_range=? AND light_impact_range=? AND epicenter_x=? AND epicenter_y=? AND epicenter_z=?`, b.RoundID, b.Dev, b.Heavy, b.Light, b.X, b.Y, b.Z).Scan(&n).Error; err != nil || n < 1 || b.Dev <= 0 || b.Dev >= srv.ChaosEconomy.Blast.Dev {
+			t.Fatalf("invalid reference explosion: %+v", b)
+		}
+	}
+	if srv.ChaosEconomy.PerShift["ore_mined"] <= 0 || srv.ChaosEconomy.PreviousPerShift["ore_mined"] <= 0 {
+		t.Fatal("missing per-shift inventory")
+	}
 	if !strings.Contains(srv.Overview.LongestRound.Label, "ч") && !strings.Contains(srv.Overview.LongestRound.Label, "мин") {
 		t.Errorf("expected LongestRound.Label to contain units (ч/мин), got %q", srv.Overview.LongestRound.Label)
 	}

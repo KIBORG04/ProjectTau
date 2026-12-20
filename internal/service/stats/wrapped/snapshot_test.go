@@ -14,6 +14,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"ssstatistics/internal/domain"
 	"ssstatistics/internal/errodb"
 	r "ssstatistics/internal/repository"
 	"ssstatistics/internal/service/stats"
@@ -593,5 +594,32 @@ func TestNormalizeCommunityCleansLibraryText(t *testing.T) {
 				t.Fatalf("%s %s book 1 mismatch: %+v", name, field, books[1])
 			}
 		}
+	}
+}
+
+func TestArchivedStationLists(t *testing.T) {
+	raw, err := encodeGobGzip(ErroYearBundle{Telemetry: ServerTelemetry{
+		Available: true, Chemicals: ChemicalTelemetry{TopChemicals: []NameCount{{Name: "Tea", Count: 10}}},
+		Lobby: LobbyTelemetry{TopDemand: []NameCount{{Name: "Mime", Count: 2}}, TopBanned: []NameCount{{Name: "Mime", Count: 1}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := domain.WrappedSnapshot{Kind: snapshotKindErro, Year: 2026, SchemaVersion: 3, SourceTag: "csv:example", UpdatedAt: time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC), Payload: raw}
+	got := archivedStationLists(2026, &snap)
+	if got.ArchivedAt != "2026-12-19" || got.Available || len(got.Chemicals.TopChemicals) != 1 || len(got.Lobby.TopDemand) != 1 || len(got.Lobby.TopBanned) != 0 {
+		t.Fatal("expected only dated public lists")
+	}
+	if archivedStationLists(2025, &snap).ArchivedAt != "" {
+		t.Fatal("wrong year")
+	}
+	snap.SchemaVersion = 99
+	if archivedStationLists(2026, &snap).ArchivedAt != "" {
+		t.Fatal("unknown schema")
+	}
+	snap.SchemaVersion = 3
+	snap.SourceTag = "mysql"
+	if archivedStationLists(2026, &snap).ArchivedAt != "" {
+		t.Fatal("not a CSV archive")
 	}
 }

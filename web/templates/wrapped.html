@@ -1,6 +1,6 @@
 {{ template "header.html" . }}
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261220.3">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261220.8">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -58,7 +58,7 @@
                     <i class="fa-regular fa-copy me-1" aria-hidden="true"></i> Копировать PNG
                 </button>
                 <a href="#poster-section" class="btn btn-sm dossier-action-btn btn-dossier-outline d-none" id="btn-jump-poster">
-                    <i class="fa-solid fa-image me-1" aria-hidden="true"></i> Постер
+                    <i class="fa-solid fa-image me-1" aria-hidden="true"></i> ID-карта
                 </a>
             </div>
         </div>
@@ -144,7 +144,7 @@
 
             <!-- 4 Pinned KPI Slips -->
             <div class="row g-3 mb-3" id="station-summary">
-                <div class="col-6 col-lg-3">
+                <div class="col-6 col-md-4 col-xl">
                     <div class="kpi-slip">
                         <div class="kpi-label">Смен за год</div>
                         <div class="d-flex align-items-baseline gap-2 flex-wrap">
@@ -154,7 +154,7 @@
                         <div class="kpi-sub" id="srv-total-hours">Всего 0 дней раундов</div>
                     </div>
                 </div>
-                <div class="col-6 col-lg-3">
+                <div class="col-6 col-md-4 col-xl">
                     <div class="kpi-slip">
                         <div class="kpi-label" title="Суммарное число сотрудников по всем сменам года">Человеко-смен</div>
                         <div class="d-flex align-items-baseline gap-2 flex-wrap">
@@ -164,18 +164,25 @@
                         <div class="kpi-sub" id="srv-peak-crew">Пик: 0 чел.</div>
                     </div>
                 </div>
-                <div class="col-6 col-lg-3">
+                <div class="col-6 col-md-4 col-xl">
                     <div class="kpi-slip is-medbay">
                         <div class="kpi-label">Выживаемость</div>
                         <div class="kpi-value" id="srv-survival-rate">0%</div>
                         <div class="kpi-sub" id="srv-escape-rate">На шаттле: 0%</div>
                     </div>
                 </div>
-                <div class="col-6 col-lg-3">
+                <div class="col-6 col-md-4 col-xl">
                     <div class="kpi-slip is-gold">
-                        <div class="kpi-label">Самая долгая смена</div>
+                        <div class="kpi-label">Самая долгая смена · 5+</div>
                         <div class="kpi-value" id="srv-longest-val">00:00</div>
                         <div class="kpi-sub" id="srv-longest-sub">—</div>
+                    </div>
+                </div>
+                <div class="col-12 col-md-4 col-xl">
+                    <div class="kpi-slip is-alert">
+                        <div class="kpi-label">Кровавая баня года</div>
+                        <div class="kpi-value is-stamp" id="srv-blood-val">—</div>
+                        <div class="kpi-sub" id="srv-blood-sub"></div>
                     </div>
                 </div>
             </div>
@@ -211,7 +218,6 @@
                         <span class="sheet-form-code">ФОРМА ЦК-02</span>
                         <h4 class="sheet-title">Секторы, режимы и хроника</h4>
                     </div>
-                    <span class="sheet-meta">распределение смен по площадкам и событиям</span>
                 </div>
                 <div class="sheet-grid sheet-grid-3" id="srv-meta-grid">
                     <div class="sheet-col" id="srv-col-maps">
@@ -219,15 +225,15 @@
                         <div id="srv-servers-block" class="mb-3">
                             <div id="srv-servers-list"></div>
                         </div>
-                        <table class="wrapped-table" id="srv-maps-table" aria-label="Карты по числу смен"></table>
+                        <div id="srv-maps-table"></div>
                     </div>
                     <div class="sheet-col" id="srv-col-modes">
                         <h6 class="sheet-col-title">Топ режимов</h6>
-                        <table class="wrapped-table" id="srv-modes-table"></table>
+                        <div id="srv-modes-table"></div>
                     </div>
                     <div class="sheet-col" id="srv-col-chronicles">
                         <h6 class="sheet-col-title">Хроника года</h6>
-                        <div id="srv-chronicles-list"></div>
+                        <div id="srv-chronicles-list" tabindex="0" role="region" aria-label="Хроника года"></div>
                     </div>
                 </div>
             </div>
@@ -245,9 +251,8 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ОК-14</span>
-                        <h4 class="sheet-title">Кадровый состав и заявки в лобби</h4>
+                        <h4 class="sheet-title">Состав экипажа и лобби</h4>
                     </div>
-                    <span class="sheet-meta">отделы, расы и приоритеты на старте смены</span>
                 </div>
                 <div class="sheet-grid sheet-grid-3" id="srv-staff-grid">
                     <div class="sheet-col">
@@ -259,12 +264,8 @@
                         <div id="srv-species-bars"></div>
                     </div>
                     <div class="sheet-col d-none" id="srv-lobby-group">
-                        <h6 class="sheet-col-title">Лобби: спрос и ограничения</h6>
-                        <div class="sheet-sublabel">Приоритет HIGH в лобби</div>
-                        <div id="srv-tel-lobby-demand" class="mb-3"></div>
-                        <hr class="sheet-divider">
-                        <div class="sheet-sublabel">Джоббаны у готовых к смене игроков</div>
-                        <div id="srv-tel-lobby-banned"></div>
+                        <h6 class="sheet-col-title">Спрос в лобби</h6>
+                        <div id="srv-tel-lobby-demand" tabindex="0" role="region" aria-label="Спрос в лобби"></div>
                     </div>
                 </div>
             </div>
@@ -276,7 +277,6 @@
                         <span class="sheet-form-code">ФОРМА СН-08</span>
                         <h4 class="sheet-title">Вещественные доказательства</h4>
                     </div>
-                    <span class="sheet-meta">сверка складских ведомостей</span>
                 </div>
                 <div class="sheet-grid sheet-grid-2" id="srv-economy-grid">
                     <div class="sheet-col">
@@ -284,10 +284,9 @@
                         <div id="srv-economy-ledger"></div>
                     </div>
                     <div class="sheet-col d-none" id="srv-chem-group">
-                        <h6 class="sheet-col-title">Химия, чай и рамен</h6>
-                        <div class="sheet-note mb-2">Объём реагентов, <code>u</code>.</div>
+                        <h6 class="sheet-col-title">Реагенты по объёму</h6>
                         <div id="srv-tel-chem-callout" class="mb-2"></div>
-                        <div id="srv-tel-chem-bars"></div>
+                        <div id="srv-tel-chem-bars" tabindex="0" role="region" aria-label="Реагенты по объёму"></div>
                     </div>
                 </div>
             </div>
@@ -355,7 +354,7 @@
             </div>
 
             <!-- Shift Records -->
-            <div class="archive-sheet mb-4" id="srv-rich-dmg-records"></div>
+            <div class="archive-sheet mb-3 d-none" id="srv-blast"></div>
 
             <!-- Tactical NanoMap CRT Console -->
             <div class="heatmap-console dossier-crt">
@@ -600,44 +599,12 @@
         </section>
 
         <!-- CASE VI: AWARDS, HALL OF FAME & LAST WORDS -->
-        <section class="dossier-case" id="srv-case-hall" data-toc-title="Зал славы и награды">
+        <section class="dossier-case" id="srv-case-hall" data-toc-title="Награды и последние слова">
             <h3 class="section-heading">
                 <span class="section-code" data-case-code>ДЕЛО VI</span>
-                Зал славы и последние слова
+                Награды и последние слова
                 <span class="section-meta-note">Нажмите на имя или ckey для досье</span>
             </h3>
-
-            <!-- Station Leaders Manila Sheet -->
-            <div class="archive-sheet sheet-manila mb-3">
-                <div class="sheet-header">
-                    <div class="sheet-header-left">
-                        <span class="sheet-form-code">ФОРМА НО-01</span>
-                        <h4 class="sheet-title">Зал славы</h4>
-                    </div>
-                    <span class="sheet-meta">лидеры года по сменам, гибели и винрейту</span>
-                </div>
-                <div class="sheet-grid sheet-grid-2">
-                    <div class="sheet-col">
-                        <h6 class="sheet-col-title">Больше всего смен</h6>
-                        <table class="wrapped-table" id="srv-hof-workaholics"></table>
-                    </div>
-                    <div class="sheet-col">
-                        <h6 class="sheet-col-title">Чаще всех погибали</h6>
-                        <table class="wrapped-table" id="srv-hof-victims"></table>
-                    </div>
-                </div>
-                <hr class="sheet-divider my-3">
-                <div class="sheet-grid sheet-grid-2">
-                    <div class="sheet-col">
-                        <h6 class="sheet-col-title">Самые смертоносные</h6>
-                        <table class="wrapped-table" id="srv-hof-killers"></table>
-                    </div>
-                    <div class="sheet-col">
-                        <h6 class="sheet-col-title">Лучшие агенты (WR%)</h6>
-                        <table class="wrapped-table" id="srv-hof-best-antags"></table>
-                    </div>
-                </div>
-            </div>
 
             <!-- Nomination Leaders Sheet -->
             <div class="archive-sheet sheet-manila mb-3 d-none" id="srv-nomination-leaders">
@@ -689,7 +656,7 @@
                     </div>
                 </div>
                 <div class="col-lg-6">
-                    <div class="archive-sheet last-transmission h-100">
+                    <div class="archive-sheet last-transmission">
                         <div class="sheet-header">
                             <div class="sheet-header-left">
                                 <span class="sheet-form-code">ДИКТОФОН</span>
@@ -936,7 +903,7 @@
                         </div>
                         <div class="sheet-grid sheet-grid-2">
                             <div class="sheet-col">
-                                <h6 class="sheet-col-title">Полученный урон (6 типов)</h6>
+                                <h6 class="sheet-col-title" id="plr-damage-title">Полученный урон</h6>
                                 <div class="chart-box chart-box-sm"><canvas id="chart-plr-damage"></canvas></div>
                                 <hr class="sheet-divider">
                                 <div id="plr-death-timing"></div>
@@ -1078,7 +1045,7 @@
     <section id="poster-section" class="share-card archive-sheet d-none" aria-labelledby="share-title">
         <div class="share-card-actions">
             <span class="sheet-form-code">ВЫПИСКА // 1200×630 PNG</span>
-            <h2 id="share-title"><i class="fa-solid fa-share-nodes me-1" aria-hidden="true"></i> ID-карта</h2>
+            <h2 id="share-title"><i class="fa-solid fa-id-card me-1" aria-hidden="true"></i> ID-карта сотрудника</h2>
             <p class="sheet-note mb-3">Скопируйте или скачайте PNG для Discord и Telegram.</p>
             <div class="d-flex flex-wrap gap-2">
                 <button type="button" class="btn btn-sm btn-dossier-outline" id="btn-copy-poster-img">
@@ -1113,4 +1080,4 @@
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261218.1" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261220.12" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261220.17" defer></script>

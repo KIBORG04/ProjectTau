@@ -25,8 +25,8 @@ const (
 	snapshotKindServer = "server"
 	snapshotKindErro   = "erro"
 
-	serverSnapshotSchemaVersion = 6
-	erroSnapshotSchemaVersion   = 3
+	serverSnapshotSchemaVersion = 9
+	erroSnapshotSchemaVersion   = 5
 
 	erroMySQLRefreshTTL = 30 * 24 * time.Hour
 	closedYearCacheTTL  = 24 * time.Hour
@@ -373,6 +373,9 @@ func currentErroSourceTag(year int) string {
 
 func currentServerSourceTag(year int) string {
 	erroTag := currentErroSourceTag(year)
+	if erroTag == "mysql" && archiveFallbackEnabled() {
+		erroTag += ":archive-fallback"
+	}
 	statsDir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_STATS_DIR"))
 	if statsDir == "" {
 		statsDir = "config/erro_stats"
@@ -542,4 +545,36 @@ func RefreshCurrentYearSnapshots() []string {
 	}
 	invalidateYearPlayerCaches(year)
 	return []string{fmt.Sprintf("[wrapped] Refreshed snapshots for year %d (rounds=%d)", year, entry.roundCount)}
+}
+
+func archiveFallbackEnabled() bool {
+	return os.Getenv("WRAPPED_ERRO_ARCHIVE_FALLBACK") == "1" && persistentSnapshotsEnabled()
+}
+
+// A partial CSV archive is only suitable for the two public lists. Never supply
+// archived accounts, rankings or a complete telemetry bundle to live reports.
+func archivedStationLists(year int, snap *domain.WrappedSnapshot) ServerTelemetry {
+	if snap == nil || snap.Kind != snapshotKindErro || snap.Year != year || snap.UpdatedAt.IsZero() ||
+		!strings.HasPrefix(snap.SourceTag, "csv:") || (snap.SchemaVersion < 3 || snap.SchemaVersion > erroSnapshotSchemaVersion) {
+		return ServerTelemetry{}
+	}
+	var saved struct {
+		Telemetry struct {
+			Available bool
+			Chemicals ChemicalTelemetry
+			Lobby     LobbyTelemetry
+		}
+	}
+	if decodeGobGzip(snap.Payload, &saved) != nil || !saved.Telemetry.Available {
+		return ServerTelemetry{}
+	}
+	t := saved.Telemetry
+	if len(t.Chemicals.TopChemicals) == 0 && len(t.Lobby.TopDemand) == 0 {
+		return ServerTelemetry{}
+	}
+	return ServerTelemetry{
+		ArchivedAt: snap.UpdatedAt.UTC().Format("2006-01-02"),
+		Chemicals:  t.Chemicals,
+		Lobby:      LobbyTelemetry{TopDemand: t.Lobby.TopDemand, TotalDemand: t.Lobby.TotalDemand},
+	}
 }

@@ -278,7 +278,7 @@ func (s *CommunityStats) finalize() {
 		}
 	}
 	if len(s.allBooks) > 0 {
-		const maxShowcase = 5
+		const maxShowcase = 100
 		byChars := append([]LibraryBook(nil), s.allBooks...)
 		sort.Slice(byChars, func(i, j int) bool {
 			if byChars[i].Chars == byChars[j].Chars {

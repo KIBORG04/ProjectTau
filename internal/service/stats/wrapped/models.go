@@ -188,13 +188,17 @@ type CultSummary struct {
 
 // QuoteItem represents a memorable last phrase or announcement.
 type QuoteItem struct {
-	RoundID   int32  `json:"round_id"`
-	Date      string `json:"date"`
-	Author    string `json:"author"`
-	Role      string `json:"role"`
-	Text      string `json:"text"`
-	FullText  string `json:"full_text,omitempty"`
-	ExtraInfo string `json:"extra_info,omitempty"`
+	DamageType   string  `json:"damage_type,omitempty"`
+	DamageValue  float64 `json:"damage_value,omitempty"`
+	Attacker     string  `json:"attacker,omitempty"`
+	AttackerRole string  `json:"attacker_role,omitempty"`
+	RoundID      int32   `json:"round_id"`
+	Date         string  `json:"date"`
+	Author       string  `json:"author"`
+	Role         string  `json:"role"`
+	Text         string  `json:"text"`
+	FullText     string  `json:"full_text,omitempty"`
+	ExtraInfo    string  `json:"extra_info,omitempty"`
 }
 
 // MedalShowcaseItem represents an awarded medal or achievement.
@@ -210,6 +214,7 @@ type MedalShowcaseItem struct {
 
 // ServerOverview holds headline numbers for the server's year.
 type ServerOverview struct {
+	BloodiestRound   RecordRound `json:"bloodiest_round"`
 	TotalRounds      int         `json:"total_rounds"`
 	TotalHours       int         `json:"total_hours"`
 	AvgDurationMin   int         `json:"avg_duration_min"`
@@ -230,40 +235,60 @@ type ServerOverview struct {
 	UniqueAntagCkeys int         `json:"unique_antag_ckeys"`
 }
 
+// BlastFootprint stores nominal game ranges, before caps and obstruction.
+type BlastFootprint struct {
+	RoundID  int32  `json:"round_id"`
+	Date     string `json:"date"`
+	Time     string `json:"time,omitempty"`
+	Matches  int    `json:"matches"`
+	X        int    `json:"x"`
+	Y        int    `json:"y"`
+	Z        int    `json:"z"`
+	Map      string `json:"map"`
+	ImageURL string `json:"image_url,omitempty"`
+	Dev      int    `json:"dev"`
+	Heavy    int    `json:"heavy"`
+	Light    int    `json:"light"`
+}
+
 // ServerChaosEconomy holds station-wide destruction & production stats.
 type ServerChaosEconomy struct {
-	NukedCount         int         `json:"nuked_count"`
-	NarsieCount        int         `json:"narsie_count"`
-	TotalDeaths        int         `json:"total_deaths"`
-	SuicidesCount      int         `json:"suicides_count"`
-	ExplosionsCount    int         `json:"explosions_count"`
-	BigExplosionsCount int         `json:"big_explosions_count"`
-	EMPsCount          int         `json:"emps_count"`
-	OreMined           int64       `json:"ore_mined"`
-	StuffShipped       int64       `json:"stuff_shipped"`
-	StuffHarvested     int64       `json:"stuff_harvested"`
-	ResearchDone       int64       `json:"research_done"`
-	FoodEaten          int64       `json:"food_eaten"`
-	MealsCooked        int64       `json:"meals_cooked"`
-	MessUncleaned      int64       `json:"mess_uncleaned"`
-	PowerLossEvents    int64       `json:"power_loss_events"`
-	EventsEndured      int64       `json:"events_endured"`
-	ClownAbuse         int64       `json:"clown_abuse"`
-	ClownAbuseMax      int64       `json:"clown_abuse_max"`
-	MedalsAwarded      int         `json:"medals_awarded"`
-	AchievementsGot    int         `json:"achievements_got"`
-	AnomaliesDestroyed int64       `json:"anomalies_destroyed"`
-	OpsKilled          int64       `json:"ops_killed"`
-	DeadCommand        int64       `json:"dead_command"`
-	RoundsWithCaptain  int         `json:"rounds_with_captain"`
-	CaptainlessPct     float64     `json:"captainless_pct"`
-	FaxesSent          int         `json:"faxes_sent"`
-	FaxesAnswered      int         `json:"faxes_answered"`
-	StationAnnounces   int         `json:"station_announces"`
-	UniqueCommits      int         `json:"unique_commits"`
-	UniqueTestMerges   int         `json:"unique_test_merges"`
-	BloodiestRound     RecordRound `json:"bloodiest_round"`
-	BiggestExplosion   RecordRound `json:"biggest_explosion"`
+	MedianBlast        *BlastFootprint    `json:"median_blast,omitempty"`
+	Blast              *BlastFootprint    `json:"blast,omitempty"`
+	PerShift           map[string]float64 `json:"per_shift"`
+	PreviousPerShift   map[string]float64 `json:"previous_per_shift"`
+	NukedCount         int                `json:"nuked_count"`
+	NarsieCount        int                `json:"narsie_count"`
+	TotalDeaths        int                `json:"total_deaths"`
+	SuicidesCount      int                `json:"suicides_count"`
+	ExplosionsCount    int                `json:"explosions_count"`
+	BigExplosionsCount int                `json:"big_explosions_count"`
+	EMPsCount          int                `json:"emps_count"`
+	OreMined           int64              `json:"ore_mined"`
+	StuffShipped       int64              `json:"stuff_shipped"`
+	StuffHarvested     int64              `json:"stuff_harvested"`
+	ResearchDone       int64              `json:"research_done"`
+	FoodEaten          int64              `json:"food_eaten"`
+	MealsCooked        int64              `json:"meals_cooked"`
+	MessUncleaned      int64              `json:"mess_uncleaned"`
+	PowerLossEvents    int64              `json:"power_loss_events"`
+	EventsEndured      int64              `json:"events_endured"`
+	ClownAbuse         int64              `json:"clown_abuse"`
+	ClownAbuseMax      int64              `json:"clown_abuse_max"`
+	MedalsAwarded      int                `json:"medals_awarded"`
+	AchievementsGot    int                `json:"achievements_got"`
+	AnomaliesDestroyed int64              `json:"anomalies_destroyed"`
+	OpsKilled          int64              `json:"ops_killed"`
+	DeadCommand        int64              `json:"dead_command"`
+	RoundsWithCaptain  int                `json:"rounds_with_captain"`
+	CaptainlessPct     float64            `json:"captainless_pct"`
+	FaxesSent          int                `json:"faxes_sent"`
+	FaxesAnswered      int                `json:"faxes_answered"`
+	StationAnnounces   int                `json:"station_announces"`
+	UniqueCommits      int                `json:"unique_commits"`
+	UniqueTestMerges   int                `json:"unique_test_merges"`
+	BloodiestRound     RecordRound        `json:"bloodiest_round"`
+	BiggestExplosion   RecordRound        `json:"biggest_explosion"`
 }
 
 // MapHeatLayer holds Z=2 death, explosion, and EMP points for a single station map.
@@ -445,8 +470,9 @@ type RoboticsTelemetry struct {
 
 // LobbyTelemetry summarizes ready-player job demand and lobby job-ban counts.
 type LobbyTelemetry struct {
-	TopDemand []NameCount `json:"top_demand"`
-	TopBanned []NameCount `json:"top_banned"`
+	TotalDemand int         `json:"total_demand"`
+	TopDemand   []NameCount `json:"top_demand"`
+	TopBanned   []NameCount `json:"top_banned"`
 }
 
 // NuclearWarEvent captures a formal NUCLEAR_WAR declaration from erro_feedback.
@@ -498,6 +524,7 @@ type ServerArenaStats struct {
 
 // ServerTelemetry aggregates blackbox/game-server metrics from erro_round, erro_feedback, and erro_death.
 type ServerTelemetry struct {
+	ArchivedAt     string                  `json:"archived_at,omitempty"`
 	Available      bool                    `json:"available"`
 	Source         string                  `json:"source,omitempty"`
 	Reliability    RoundReliability        `json:"reliability"`

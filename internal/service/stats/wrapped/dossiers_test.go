@@ -227,3 +227,13 @@ func TestCharacterAntagScope(t *testing.T) {
 	}
 	t.Fatalf("missing character-only rank %+v", p.Rankings)
 }
+
+func TestLastWordContext(t *testing.T) {
+	q := (lastWordRow{Author: "Witness", Attacker: "O&#39;Neill", AttackerRole: "Detective", AssignedRole: "Clown", DamageBreakdown: DamageBreakdown{Brute: 12, Fire: 73}}).quote()
+	if q.DamageType != "Ожоги" || q.DamageValue != 73 || q.Attacker != "O'Neill" || q.AttackerRole != "Detective" || q.Role != "Clown" {
+		t.Fatalf("quote: %+v", q)
+	}
+	if q := (lastWordRow{Attacker: "unknown", AssignedRole: "MODE"}).quote(); q.DamageType != "" || q.Attacker != "" || q.Role != "" {
+		t.Fatalf("missing context: %+v", q)
+	}
+}

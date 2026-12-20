@@ -1,6 +1,7 @@
 package wrapped
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,5 +54,22 @@ func TestStationCommunityMergeAndPrecedence(t *testing.T) {
 	}
 	if len(got.FeaturedBooks) != 1 || got.FeaturedBooks[0].Title != "Test Book" || len(got.RecentBooks) != 1 {
 		t.Fatalf("expected FeaturedBooks and RecentBooks from override, got featured=%+v recent=%+v", got.FeaturedBooks, got.RecentBooks)
+	}
+}
+
+func TestStaffAndChemistryLists(t *testing.T) {
+	data := &errodb.YearRawData{}
+	for i := 1; i <= 120; i++ {
+		data.Feedback = append(data.Feedback, errodb.FeedbackRow{VarName: "chemical_reaction", Details: fmt.Sprintf("sample%d|%d", i, i)}, errodb.FeedbackRow{VarName: "job_preferences", Details: fmt.Sprintf("|Job%d|HIGH=1|MEDIUM=0|LOW=0|NEVER=0|BANNED=2|YOUNG=0|", i)})
+	}
+	tel := buildErroYearBundle(data).Telemetry
+	if len(tel.Chemicals.TopChemicals) != 120 || tel.Chemicals.TotalUnits != 7260 || tel.Lobby.TotalDemand != 120 || len(tel.Lobby.TopDemand) != 8 {
+		t.Fatalf("invalid top lengths or denominators: %d/%d, %d/%d", len(tel.Chemicals.TopChemicals), tel.Chemicals.TotalUnits, len(tel.Lobby.TopDemand), tel.Lobby.TotalDemand)
+	}
+	zero := 0.0
+	rates := InventoryRates{Ore: &zero}
+	values := rates.values()
+	if v, ok := values["ore_mined"]; !ok || v != 0 || len(values) != 1 {
+		t.Fatal("missing inventory must not be treated as measured zero")
 	}
 }
