@@ -1122,7 +1122,7 @@
 .blast-layout {
     display: grid;
     grid-template-columns: minmax(14rem, 23rem) minmax(0, 1fr);
-    align-items: center;
+    align-items: start;
     gap: clamp(1rem, 3vw, 2.6rem);
 }
 .blast-map {
@@ -1165,33 +1165,43 @@
 #srv-blast .sheet-title { overflow-wrap: anywhere; }
 #srv-blast .blast-note { color: var(--stamp); font-weight: 600; }
 .blast-controls {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-    gap: .65rem;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .4rem;
+    border-bottom: 2px solid #1c587f;
     margin-bottom: 1rem;
 }
-.blast-switch {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 3px;
-    border: 1px solid #35485b60;
-    border-radius: .35rem;
-    background: #35485b0d;
-}
+.blast-switch { display: flex; align-self: stretch; }
 .blast-switch button {
-    background: transparent;
-    border: 0;
-    border-radius: .2rem;
-    color: var(--ink);
+    color: #1c587f;
+    background: #1c587f0d;
+    border: 1px solid #1c587f55;
+    border-bottom: 0;
+    border-radius: 5px 5px 0 0;
+    padding: .48rem 1.1rem;
     font-weight: 700;
-    line-height: 1.2;
-    padding: .45rem .2rem;
 }
-.blast-switch small { display: block; font: .78rem var(--archive-mono); margin-top: .15rem; }
-.blast-switch [aria-pressed="false"]:hover { background: #1c587f18; }
-.blast-switch button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.blast-switch button + button { margin-left: .2rem; }
+.blast-switch [aria-pressed="false"]:hover { background: #1c587f22; }
 .blast-switch [aria-pressed="true"] { background: #1c587f; color: white; }
-.blast-switch [data-radius][aria-pressed="true"] { background: #86551b; }
+.blast-cap {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    cursor: pointer;
+    font-weight: 650;
+    color: var(--ink);
+    margin: 0 0 0 auto;
+    min-height: 2.25rem;
+}
+.blast-cap input { accent-color: #1c587f; width: 1.1rem; height: 1.1rem; margin: 0; }
+.blast-info .wrapped-table .blast-active { background: #1c587f12; color: #164c70; font-weight: 700; }
+@media (max-width: 520px) {
+    .blast-controls { font-size: .83rem; }
+    .blast-switch button { padding: .5rem .45rem; }
+    .blast-info .wrapped-table :is(td, th) { padding: .32rem .2rem; font-size: .8rem; }
+}
 #srv-meta-grid { row-gap: .6rem; }
 #srv-col-chronicles {
     grid-column: 1 / -1;
@@ -2460,6 +2470,12 @@
     box-shadow: inset 0 2px 12px #000d, 0 4px 0 #11181a, 0 10px 24px #0008;
 }
 
+.syndie-crt,
+.thunderdome-crt {
+    --cabinet-top: 1.35rem;
+    border-top-width: var(--cabinet-top);
+}
+
 .syndie-crt {
     --cabinet-light: #796064;
     --cabinet-mid: #4b3236;
@@ -2486,6 +2502,11 @@
     background: linear-gradient(#1b2021, #3c4141);
     box-shadow: 0 1px 2px #e4efea48;
     pointer-events: none;
+}
+
+:is(.syndie-crt, .thunderdome-crt) .crt-indicators {
+    top: calc(var(--cabinet-top) / -2);
+    transform: translateY(-50%);
 }
 
 .crt-indicators::before,
@@ -3177,8 +3198,6 @@
 
 /* ==================== CRT 2: SYNDICATE UPLINK TERMINAL ==================== */
 .syndie-section {
-    position: relative;
-    overflow: hidden;
     background-color: #4d0304;
     background-image:
         url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZlcnNpb249IjEuMCIgdmlld0JveD0iMCAwIDIwMCAyODkuNzQyIiBvcGFjaXR5PSIuMjIiPjxwYXRoIGZpbGw9IiNmZjQ0NDQiIGQ9Ik05My41MzggMGMtMTguMTEzIDAtMzQuMjIgMy4xMTItNDguMzI0IDkuMzM0LTEzLjk2NSA2LjIyMi0yNC42MTIgMTUuMDcyLTMxLjk0IDI2LjU0N0M2LjA4NCA0Ny4yMiAyLjk3MiA2MC42MzEgMi45NzIgNzYuMTE2YzAgMTAuNjQ3IDIuNzI1IDIwLjQ2NSA4LjE3NSAyOS40NTMgNS42MTYgOC45ODcgMTQuMDM5IDE3LjM1MiAyNS4yNyAyNS4wOTQgMTEuMjMgNy42MDYgMjYuNTA3IDE1LjQxOSA0NS44MyAyMy40MzggMTkuOTg0IDguMjk2IDM0Ljg0OSAxNS41NTUgNDQuNTkzIDIxLjc3NiA5Ljc0NCA2LjIyMyAxNi43NjEgMTIuODU5IDIxLjA1NSAxOS45MSA0LjI5NSA3LjA1MiA2LjQ0MiAxNS43NjQgNi40NDIgMjYuMTM0IDAgMTYuMTc4LTUuMjAyIDI4LjQ4My0xNS42MDYgMzYuOTE3LTEwLjI0IDguNDM1LTI1LjAyMiAxMi42NTMtNDQuMzQ1IDEyLjY1My0xNC4wMzkgMC0yNS41MTYtMS42Ni0zNC40MzQtNC45NzgtOC45MTgtMy40NTctMTYuMTg2LTguNzExLTIxLjgtMTUuNzYzLTUuNjE2LTcuMDUyLTEwLjA3Ni0xNi42NjEtMTMuMzc5LTI4LjgyOUgwdjU2LjgyN2MzMy44NTcgNy4zMjggNjMuNzQ5IDEwLjk5NCA4OS42NzggMTAuOTk0IDE2LjAyIDAgMzAuNzItMS4zODMgNDQuMDk4LTQuMTQ4IDEzLjU0Mi0yLjkwNCAyNS4xMDQtNy40NjcgMzQuNjgzLTEzLjY5IDkuNzQ0LTYuMzU5IDE3LjM0LTE0LjUxOSAyMi43OS0yNC40NzQgNS40NS0xMC4wOTMgOC4xNzUtMjIuNCA4LjE3NS0zNi45MTcgMC0xMi45OTctMy4zMDItMjQuMzM1LTkuOTA4LTM0LjAxNC02LjQ0LTkuODE4LTE1LjUyNS0xOC41MjctMjcuMjUxLTI2LjEzMi0xMS41NjEtNy42MDQtMjcuOTExLTE1LjgzMS00OS4wNTEtMjQuNjgtMTcuNTA2LTcuMTktMzAuNzItMTMuNjktMzkuNjM4LTE5LjQ5N1M1NC45NjkgOTMuNzU2IDQ5LjQ3OSA4Ny4zMTZjLTUuNDI2LTYuMzY2LTkuNjU4LTE1LjA3LTkuNjU4LTEyLjg4NyAwLTkuMjY0IDIuMDc1LTE3LjIxNCA2LjIyMy0yMy44NUM1Ny4xNDIgMjQuMTggODcuMzMxIDM2Ljc4MiA5MS4xMiA2Mi45MjVjNC44NCA2Ljc3NSA4Ljg1IDE2LjI0NyAxMi4wMyAyOC40MTVoMjAuNTMydi01NmMtNC40NzktNS45MjQtOS45NTUtMTAuNjMxLTE1LjkwOS0xNC4zNzMgMS42NC40NzkgMy4xOSAxLjAyMyA0LjYzOSAxLjY0IDYuNDk4IDIuNjI2IDEyLjE2OCA3LjMyNyAxNy4wMDcgMTQuMTAzIDQuODQgNi43NzUgOC44NSAxNi4yNDYgMTIuMDMgMjguNDE0IDAgMCA4LjQ4LS4xMjkgOC40OS0uMDAyLjQxNyA2LjQxNS0xLjc1NCA5LjQ1My00LjEyNCAxMi41NjEtMi40MTcgMy4xNy01LjE0NSA2Ljc5LTQuMDAzIDEzLjAwMyAxLjUwOCA4LjIwMyAxMC4xODQgMTAuNTk3IDE0LjYyMiA5LjMxMi0zLjMxOC0uNS01LjMxOC0xLjc1LTUuMzE4LTEuNzVzMS44NzYuOTk5IDUuNjUtMS4zNmMtMy4yNzYuOTU2LTEwLjcwNC0uNzk3LTExLjgtNi43NjMtLjk1OC01LjIwOC45NDYtNy4yOTUgMy40LTEwLjUxNCAyLjQ1NS0zLjIyIDUuMjg1LTYuOTU5IDQuNjg1LTE0LjQ4OWwuMDAzLjAwMmg4LjkyN3YtNTZjLTE1LjA3Mi0zLjg3MS0yNy42NTMtNi4zNi0zNy43NDctNy40NjVDMTE0LjI3OS41NTIgMTA0LjA0NiAwIDkzLjUzNyAwem0iLz48L3N2Zz4="),
@@ -3258,8 +3277,6 @@
 
 /* ==================== CRT 3: THUNDERDOME AMBER ARENA MONITOR (EORG) ==================== */
 .thunderdome-section {
-    position: relative;
-    overflow: hidden;
     background:
         repeating-linear-gradient(0deg, rgba(255, 182, 39, 0.045) 0 1px, transparent 1px 4px),
         radial-gradient(ellipse at 50% 0%, #2b1f09 0%, #151005 62%, #0c0903 100%);

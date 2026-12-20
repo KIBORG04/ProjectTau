@@ -201,7 +201,7 @@
     }
 
     // Compare logged radii, not an estimate of the tiles actually destroyed.
-    function renderBlast(ce, example = false, capped = false) {
+    function renderBlast(ce, example = false, preferCap = false, showStation = false) {
         const panel = $("#srv-blast").empty();
         const record = ce.blast;
         const typical = ce.median_blast;
@@ -215,6 +215,8 @@
             ["Тяжёлый урон", "heavy", "#ffb638", 7],
             ["Лёгкий урон", "light", "#65dcfc", 14],
         ];
+        const canCap = zones.some(([, key,, limit]) => b[key] > limit);
+        const capped = canCap && preferCap;
         const radius = (blast, key, limit) => capped ? Math.min(blast[key], limit) : blast[key];
         const mapped = !!b.image_url;
         const outer = Math.max(...zones.map(([, key,, limit]) => radius(b, key, limit)), 1);
@@ -230,7 +232,8 @@
         const circles = [...rings].map(([r, color]) =>
             `<circle cx="${x}" cy="${y}" r="${r}" fill="${color}" fill-opacity=".13" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>`).join("");
         const view = `${x - span/2} ${y - span/2} ${span} ${span}`;
-        const fit = mapped && outer <= Math.min(x, y, 256 - x, 256 - y) && !capped;
+        // A schematic has no station view, but keep the choice for the next mapped blast.
+        const fit = mapped && showStation;
         const whole = "0 0 256 256";
         const cell = (blast, key, limit) => {
             const value = radius(blast, key, limit);
@@ -241,6 +244,15 @@
             <h4 class="sheet-title">Самый мощный потенциальный взрыв</h4></div>
             <a class="wrapped-link" href="/round/${b.round_id}">#${b.round_id} · ${esc(b.date)} ${esc(b.time || "")}</a>
         </div>
+        ${typical || canCap ? `<div class="blast-controls">
+            ${typical ? `<div class="blast-switch" role="group" aria-label="Взрыв на карте">
+                <button type="button" aria-pressed="${!example}" data-blast="record">Рекорд</button>
+                <button type="button" aria-pressed="${example}" data-blast="median">Медианный</button>
+            </div>` : ""}
+            ${canCap ? `<label class="blast-cap" title="Ограничить радиусы до 3, 7 и 14 тайлов">
+                <input type="checkbox" ${capped ? "checked" : ""}> С капом
+            </label>` : ""}
+        </div>` : ""}
         <div class="blast-layout">
             <div class="blast-map">
                 <svg viewBox="${fit ? whole : view}" role="img" aria-label="Эпицентр и радиусы ${capped ? "со стандартным лимитом" : "из журнала"}">
@@ -254,43 +266,34 @@
                 ${mapped ? `<button class="btn btn-sm btn-dossier-outline" type="button" aria-pressed="${!fit}">${fit ? "Все радиусы" : "Вся станция"}</button>` : ""}
             </div>
             <div class="blast-info">
-                <div class="blast-controls">
-                    ${typical ? `<div class="blast-switch" role="group" aria-label="Взрыв на карте">
-                        <button type="button" aria-pressed="${!example}" data-blast="record">Рекорд <small>#${record.round_id}</small></button>
-                        <button type="button" aria-pressed="${example}" data-blast="median">Обычный <small>#${typical.round_id}</small></button>
-                    </div>` : ""}
-                    <div class="blast-switch" role="group" aria-label="Расчёт радиусов">
-                        <button type="button" data-radius="raw" aria-pressed="${!capped}">По журналу</button>
-                        <button type="button" data-radius="cap" aria-pressed="${capped}">С капом <small>3 / 7 / 14</small></button>
-                    </div>
-                </div>
                 <b>${esc(b.map)} · X ${b.x} · Y ${b.y} · Z ${b.z}</b>
                 ${mapped ? "" : '<div class="sheet-note">Для этого уровня нет карты. Показана схема.</div>'}
-                <table class="wrapped-table"><thead><tr><th>Радиус, тайлы</th><th>Рекорд</th>${typical ? "<th>Обычный</th>" : ""}</tr></thead>
+                <table class="wrapped-table"><thead><tr><th>Радиус, тайлы</th><th class="${!example ? "blast-active" : ""}">Рекорд</th>${typical ? `<th class="${example ? "blast-active" : ""}">Медианный</th>` : ""}</tr></thead>
                 <tbody>${zones.map(([label,key,color,limit]) =>
-                    `<tr><td><i style="background:${color}"></i>${label}</td><td><b>${cell(record, key, limit)}</b></td>${typical ? `<td>${cell(typical, key, limit)}</td>` : ""}</tr>`).join("")}</tbody></table>
+                    `<tr><td><i style="background:${color}"></i>${label}</td><td class="${!example ? "blast-active" : ""}">${cell(record, key, limit)}</td>${typical ? `<td class="${example ? "blast-active" : ""}">${cell(typical, key, limit)}</td>` : ""}</tr>`).join("")}</tbody></table>
                 ${!example && !capped && record.matches > 1 ? `<p>Такой рекорд в журнале встречается ${pluralRu(record.matches,"раз","раза","раз")}.</p>` : ""}
-                ${!capped && typical ? `<p>Радиус разрушения — <b>${fmtNum(Math.round(record.dev / typical.dev * 10) / 10)}×</b> от медианы за год. Для сравнения взят реальный взрыв с медианным радиусом. Учтены только взрывы с разрушениями.</p>` : ""}
+                ${!capped && typical ? `<p>Радиус разрушения — <b>${fmtNum(Math.round(record.dev / typical.dev * 10) / 10)}×</b> от медианы за год. Учтены только взрывы с разрушениями.</p>` : ""}
                 ${b.dev === b.heavy && b.heavy === b.light ? `<p class="blast-note">Все три радиуса в журнале совпадают. Источник взрыва неизвестен.</p>` : ""}
                 <div class="sheet-note">${capped
-                    ? "Модель со стандартным капом сборки 2026 года. В этом раунде кап мог отличаться или не применяться."
-                    : "Радиусы записаны до применения капа. Взрывы с тремя одинаковыми радиусами исключены из рекорда."}</div>
+                    ? "Применён стандартный кап 2026 года — 3 / 7 / 14 тайлов. В этом раунде ограничения могли отличаться."
+                    : "В журнале указаны радиусы до применения капа. Взрывы с тремя равными радиусами вне зачёта."}</div>
             </div>
         </div>`);
         panel.find("[data-blast]").on("click", function () {
-            renderBlast(ce, this.dataset.blast === "median", capped);
-            panel.find('[aria-pressed="true"][data-blast]').trigger("focus");
+            if (this.getAttribute("aria-pressed") === "true") return;
+            renderBlast(ce, this.dataset.blast === "median", preferCap, showStation);
+            panel.find('[data-blast][aria-pressed="true"]')[0].focus({preventScroll: true});
         });
-        panel.find("[data-radius]").on("click", function () {
-            renderBlast(ce, example, this.dataset.radius === "cap");
-            panel.find('[aria-pressed="true"][data-radius]').trigger("focus");
+        panel.find(".blast-cap input").on("change", function () {
+            renderBlast(ce, example, this.checked, showStation);
+            panel.find(".blast-cap input")[0].focus({preventScroll: true});
         });
         panel.find(".blast-map button").on("click", function () {
-            const wide = this.getAttribute("aria-pressed") !== "true";
-            this.setAttribute("aria-pressed", String(wide));
-            this.textContent = wide ? "Вся станция" : "Все радиусы";
-            panel.find("svg").attr("viewBox", wide ? view : whole);
-            panel.find("svg g").attr("transform", `translate(${x} ${y}) scale(${wide ? span / 256 : 1})`);
+            showStation = !showStation;
+            this.setAttribute("aria-pressed", String(!showStation));
+            this.textContent = showStation ? "Все радиусы" : "Вся станция";
+            panel.find("svg").attr("viewBox", showStation ? whole : view);
+            panel.find("svg g").attr("transform", `translate(${x} ${y}) scale(${showStation ? 1 : span / 256})`);
         });
     }
 
