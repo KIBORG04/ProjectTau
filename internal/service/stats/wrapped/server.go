@@ -1171,6 +1171,7 @@ func fillServerDistributions(resp *ServerWrappedResponse, dateFrom, dateTo, next
 
 // HeatmapPhraseSample holds a Z=2 last phrase sample at a map tile for hotspot enrichment.
 type HeatmapPhraseSample struct {
+	ID      int32
 	X       int
 	Y       int
 	RoundID int32
@@ -1403,7 +1404,7 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 		}
 
 		var samplePhrase, sampleAuthor string
-		var sampleRound int32
+		var sampleRound, sampleID int32
 		bestPhraseDist := zoneRadiusSq + 1
 		for _, ph := range phrases {
 			dx := ph.X - px
@@ -1413,7 +1414,7 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 				bestPhraseDist = d2
 				samplePhrase = TruncateRunes(CleanText(ph.Phrase), 90)
 				sampleAuthor = CleanText(ph.Author)
-				sampleRound = ph.RoundID
+				sampleRound, sampleID = ph.RoundID, ph.ID
 			}
 		}
 
@@ -1427,6 +1428,7 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 			TopRole:      topRole,
 			AntagPct:     antagPct,
 			MaxRange:     maxRange,
+			SourceID:     sampleID,
 			SamplePhrase: samplePhrase,
 			SampleAuthor: sampleAuthor,
 			SampleRound:  sampleRound,
@@ -1566,6 +1568,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, bou
 	}
 
 	var phraseRows []struct {
+		ID      int32
 		MapName string
 		X       int
 		Y       int
@@ -1574,7 +1577,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, bou
 		Phrase  string
 	}
 	r.Database.Raw(`
-		SELECT r.map AS map_name, d.death_x AS x, d.death_y AS y,
+		SELECT d.id, r.map AS map_name, d.death_x AS x, d.death_y AS y,
 		       d.root_id AS round_id, d.mind_name AS author, d.last_phrase AS phrase
 		FROM deaths d
 		JOIN roots r ON r.round_id = d.root_id
@@ -1593,6 +1596,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, bou
 	for _, row := range phraseRows {
 		if acc, ok := accByMap[NormalizeMapName(row.MapName)]; ok {
 			acc.phrases = append(acc.phrases, HeatmapPhraseSample{
+				ID:      row.ID,
 				X:       row.X,
 				Y:       row.Y,
 				RoundID: row.RoundID,
@@ -2885,6 +2889,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 
 	// Medals showcase
 	var medalRows []struct {
+		ID         int32
 		RoundID    int32
 		Date       string
 		Title      string
@@ -2894,7 +2899,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		Reason     string
 	}
 	r.Database.Raw(`
-		SELECT m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
+		SELECT m.id, m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
 		       m.key AS recipient, m.target_name, m.parent_name, m.reason
 		FROM medals m
 		JOIN roots r ON r.round_id = m.root_id
@@ -2904,6 +2909,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&medalRows)
 	for _, md := range medalRows {
 		resp.HallOfFame.Medals = append(resp.HallOfFame.Medals, MedalShowcaseItem{
+			SourceID:   md.ID,
 			RoundID:    md.RoundID,
 			Date:       trimDate(md.Date),
 			Title:      CleanText(md.Title),
@@ -2916,6 +2922,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 
 	// Achievements showcase (spread deterministically across the whole year)
 	var achRows []struct {
+		ID        int32
 		RoundID   int32
 		Date      string
 		Title     string
@@ -2924,7 +2931,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 		Desc      string
 	}
 	r.Database.Raw(`
-		SELECT a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
+		SELECT a.id, a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 		FROM achievements a
 		JOIN roots r ON r.round_id = a.root_id
 		WHERE r.date BETWEEN ? AND ?
@@ -2933,6 +2940,7 @@ func fillServerHallOfFame(resp *ServerWrappedResponse, year int, dateFrom, dateT
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID).Scan(&achRows)
 	for _, ac := range achRows {
 		resp.HallOfFame.Achievements = append(resp.HallOfFame.Achievements, MedalShowcaseItem{
+			SourceID:   ac.ID,
 			RoundID:    ac.RoundID,
 			Date:       trimDate(ac.Date),
 			Title:      CleanText(ac.Title),

@@ -2489,6 +2489,11 @@
         ["Удушье", "Oxy"], ["Повреждение мозга", "Brain"], ["Клон-урон", "Clone"],
     ]);
 
+    function voteFor(kind, item) {
+        const id = Number(item?.source_id);
+        return id > 0 ? `<card-vote kind="${kind}" source-id="${id}"></card-vote>` : "";
+    }
+
     function renderQuoteBatch(scope, list, deck, animate, total = list.length) {
         const size = 4;
         const notes = $(`#${scope}-last-phrases`);
@@ -2507,7 +2512,7 @@
                 ? `<span>Последняя атака · <b>${esc(q.attacker)}</b>${q.attacker_role ? ` (${esc(translateBanJob(q.attacker_role))})` : ""}</span>`
                 : "";
             return `<figure class="quote-slip${animate ? " quote-slip-new" : ""}">
-                <blockquote>«${esc(q.text)}»</blockquote>
+                <blockquote>${voteFor("phrase", q)}«${esc(q.text)}»</blockquote>
                 <figcaption>
                     <div class="quote-byline">${author}${q.role ? `<span>${esc(translateBanJob(q.role))}</span>` : ""}
                         <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a><time>${esc(q.date)}</time>
@@ -2599,7 +2604,7 @@
                     ? ` · <a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}`
                     : (it.date ? ` · ${esc(it.date)}` : "");
                 maHtml += `<div class="quote-card is-medal">
-                    <div class="quote-card-title"><span class="rubber-tag is-gold me-1">Медаль</span> <b>${esc(it.title || "Медаль")}</b> → ${targetHtml}</div>
+                    <div class="quote-card-title">${voteFor("medal", it)}<span class="rubber-tag is-gold me-1">Медаль</span> <b>${esc(it.title || "Медаль")}</b> → ${targetHtml}</div>
                     ${reasonHtml}
                     <div class="quote-card-meta">От: ${esc(it.parent_name || "ЦК")}${rndMeta}</div>
                 </div>`;
@@ -2614,7 +2619,7 @@
                     ? `<div class="quote-card-meta"><a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}</div>`
                     : "";
                 maHtml += `<div class="quote-card is-achievement">
-                    <div class="quote-card-title"><span class="rubber-tag is-ink me-1">Ачивка</span> <b>${esc(it.title || "Ачивка")}</b> ${recHtml}</div>
+                    <div class="quote-card-title">${voteFor("achievement", it)}<span class="rubber-tag is-ink me-1">Ачивка</span> <b>${esc(it.title || "Ачивка")}</b> ${recHtml}</div>
                     ${reasonHtml}
                     ${rndHtml}
                 </div>`;
@@ -3531,14 +3536,14 @@
                 ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="text-muted">(#${h.sample_round})</span>` : ""}</div>`
                 : "";
 
-            hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}">
+            hsHtml += `<div class="vote-hotspot"><button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}">
                 <div class="hm-hotspot-head">
                     <span><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span> <b>${fmtNum(h.zone_count)}</b> ${esc(unit)}</span>
                     <span class="text-info">${h.share_pct}% сектора</span>
                 </div>
                 <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
                 ${quoteHtml}
-            </button>`;
+            </button>${quoteHtml ? voteFor("phrase", h) : ""}</div>`;
         });
         $("#srv-hm-hotspots").html(hsHtml);
     }
@@ -4140,6 +4145,7 @@
             if (bio.gender) attrs.push(bio.gender);
             if (bio.age > 0) attrs.push(`${bio.age} лет`);
             $("#plr-bio-box").html(`
+                ${bio.flavor_preview ? voteFor("flavor", bio) : ""}
                 <div class="d-flex flex-wrap align-items-baseline gap-2 gap-md-3">
                     <span class="bio-hand-name">${esc(bio.name)}</span>
                     <span class="bio-attrs">${esc(attrs.join(" · ") || "сотрудник")}</span>
@@ -4239,7 +4245,7 @@
                 samples.slice(0, 2).map(s => {
                     const hasFull = Boolean(s.full_text && s.full_text !== s.text);
                     return `<div class="col-md-6"><div class="quote-card h-100 mb-0">
-                        <div class="quote-card-meta mb-1">${esc(s.role || "Сообщение")} · <a class="wrapped-link" href="/round/${s.round_id}">#${s.round_id}</a></div>
+                        <div class="quote-card-meta mb-1">${voteFor("announcement", s)}${esc(s.role || "Сообщение")} · <a class="wrapped-link" href="/round/${s.round_id}">#${s.round_id}</a></div>
                         <div class="quote-card-reason announce-preview">«${esc(s.text)}»</div>
                         ${hasFull ? `<div class="quote-card-reason announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(s.full_text)}»</div>
                         <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
@@ -4268,13 +4274,13 @@
         </div>`;
         for (const m of (d.targeted.medals || []).slice(0, 3)) {
             taHtml += `<div class="quote-card is-medal py-1 px-2">
-                <div class="quote-card-title"><span class="rubber-tag is-gold me-1">Медаль</span> <b>${esc(m.title)}</b></div>
+                <div class="quote-card-title">${voteFor("medal", m)}<span class="rubber-tag is-gold me-1">Медаль</span> <b>${esc(m.title)}</b></div>
                 <div class="quote-card-reason">${esc(m.reason)} (<a class="wrapped-link" href="/round/${m.round_id}">#${m.round_id}</a>)</div>
             </div>`;
         }
         for (const a of (d.targeted.achievements || []).slice(0, 3)) {
             taHtml += `<div class="quote-card is-achievement py-1 px-2">
-                <div class="quote-card-title"><span class="rubber-tag is-ink me-1">Ачивка</span> <b>${esc(a.title)}</b></div>
+                <div class="quote-card-title">${voteFor("achievement", a)}<span class="rubber-tag is-ink me-1">Ачивка</span> <b>${esc(a.title)}</b></div>
                 <div class="quote-card-reason">${esc(a.reason)} (<a class="wrapped-link" href="/round/${a.round_id}">#${a.round_id}</a>)</div>
             </div>`;
         }

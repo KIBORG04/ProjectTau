@@ -63,6 +63,7 @@ type HeatPoint struct {
 
 // HotspotZone represents a spatially clustered peak activity zone on a station map.
 type HotspotZone struct {
+	SourceID     int32   `json:"source_id,omitempty"`
 	Rank         int     `json:"rank"`
 	X            int     `json:"x"`
 	Y            int     `json:"y"`
@@ -188,6 +189,7 @@ type CultSummary struct {
 
 // QuoteItem represents a memorable last phrase or announcement.
 type QuoteItem struct {
+	SourceID     int32   `json:"source_id,omitempty"`
 	DamageType   string  `json:"damage_type,omitempty"`
 	DamageValue  float64 `json:"damage_value,omitempty"`
 	Attacker     string  `json:"attacker,omitempty"`
@@ -203,6 +205,7 @@ type QuoteItem struct {
 
 // MedalShowcaseItem represents an awarded medal or achievement.
 type MedalShowcaseItem struct {
+	SourceID   int32  `json:"source_id,omitempty"`
 	RoundID    int32  `json:"round_id"`
 	Date       string `json:"date"`
 	Title      string `json:"title"`
@@ -608,6 +611,7 @@ type OmniboxResponse struct {
 
 // CharacterBio holds descriptive character metadata for the player's main persona.
 type CharacterBio struct {
+	SourceID      int32  `json:"source_id,omitempty"`
 	Name          string `json:"name"`
 	Species       string `json:"species"`
 	Gender        string `json:"gender"`

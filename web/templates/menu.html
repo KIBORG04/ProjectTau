@@ -28,7 +28,14 @@
                     </ul>
                 </li>
                 <li class="nav-item"><a class="nav-link" href="/rounds">Раунды</a></li>
-                <li class="nav-item"><a class="nav-link" href="/tops">Рейтинги</a></li>
+                <li class="nav-item dropdown">
+                    <button class="nav-link dropdown-toggle" type="button" id="ratings-menu"
+                            data-bs-toggle="dropdown" aria-expanded="false">Рейтинги</button>
+                    <ul class="dropdown-menu" aria-labelledby="ratings-menu">
+                        <li><a class="dropdown-item" href="/tops">Игроки</a></li>
+                        <li><a class="dropdown-item" href="/card-ratings">Карточки экипажа</a></li>
+                    </ul>
+                </li>
                 <li class="nav-item"><a class="nav-link" href="/mmr">MMR</a></li>
                 <li class="nav-item"><a class="nav-link" href="/finder"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Finder</a></li>
             </ul>

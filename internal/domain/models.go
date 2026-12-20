@@ -41,6 +41,8 @@ var Models = []any{
 
 	new(Chronicle),
 	new(WrappedSnapshot),
+	new(CardVote),
+	new(CardVoteKey),
 }
 
 type MyMigrator interface {

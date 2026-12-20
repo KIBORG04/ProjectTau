@@ -54,6 +54,7 @@ func initializeRoutes() {
 		base.GET("/round", GET(general.RoundsGET))
 
 		base.GET("/tops", GET(general.TopsGET))
+		base.GET("/card-ratings", func(ctx *gin.Context) { ctx.HTML(200, "card-ratings.html", gin.H{"baseUrl": c.Config.BaseUrl}) })
 		base.POST("/tops", POST(general.TopsGET))
 
 		base.GET("/mmr", GET(general.MmrGET))
@@ -98,6 +99,9 @@ func initializeRoutes() {
 		apiRoute.GET("/uplink", api.UplinkGET)
 		apiRoute.POST("/uplink", api.UplinkGET)
 
+		apiRoute.POST("/cards/scores", cardScores)
+		apiRoute.POST("/cards/vote", cardVote)
+		apiRoute.GET("/cards/ratings/:kind", cardLeaders)
 		apiRoute.GET("/random_announce", api.RandomAnnounceGET)
 
 		apiRoute.GET("/random_achievement", api.RandomAchievementGET)
@@ -179,6 +183,8 @@ func initializeRoutes() {
 			})
 		})
 
+		authorized.GET("/card-votes", ballotHistory)
+		authorized.POST("/card-votes", moderateBallots)
 		authorized.POST("/secrets", runUpdateDB)
 		authorized.POST("/add_chronicle", api.AddChronicle)
 	}

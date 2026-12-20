@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"gorm.io/gorm"
 	"ssstatistics/internal/domain"
 	r "ssstatistics/internal/repository"
 	"ssstatistics/internal/service/stats"
@@ -1364,6 +1365,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 	resp.Crew.FaxesCount = commCounts.Faxes
 
 	var commSamples []struct {
+		ID      int32
 		RoundID int32
 		Date    string
 		Author  string
@@ -1372,7 +1374,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 		Type    string
 	}
 	r.Database.Raw(`
-		SELECT c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
+		SELECT c.id, c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
 		FROM communication_logs c
 		JOIN roots r ON r.round_id = c.root_id
 		WHERE r.date BETWEEN ? AND ?
@@ -1394,6 +1396,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			fullText = cleanFull
 		}
 		resp.Crew.AnnounceSamples = append(resp.Crew.AnnounceSamples, QuoteItem{
+			SourceID:  cs.ID,
 			RoundID:   cs.RoundID,
 			Date:      trimDate(cs.Date),
 			Author:    CleanText(cs.Author),
@@ -1481,17 +1484,18 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			dateFrom, dateTo, bounds.MinID, bounds.MaxID, bioVariants).Scan(&bioAgg)
 
 		var flavorRow struct {
+			ID     int32
 			Flavor string
 		}
 		r.Database.Raw(`
 			WITH hits AS MATERIALIZED (
-				SELECT m.root_id, m.flavor
+				SELECT m.id, m.root_id, m.flavor
 				FROM manifest_entries m
 				WHERE lower(m.name) IN ?
 				  AND m.flavor IS NOT NULL
 				  AND char_length(m.flavor) > 5
 			)
-			SELECT flavor
+			SELECT id, flavor
 			FROM hits
 			ORDER BY root_id DESC
 			LIMIT 1;
@@ -1506,6 +1510,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			Species:       bioAgg.Species,
 			Gender:        bioAgg.Gender,
 			Age:           bioAgg.Age,
+			SourceID:      flavorRow.ID,
 			FlavorPreview: TruncateRunes(CleanText(flavorRow.Flavor), 220),
 		}
 	}
@@ -1906,6 +1911,63 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 }
 
+const lastWordContextSQL = `
+		SELECT q.*, dm.brute, dm.fire, dm.toxin, dm.oxy, dm.brain, dm.clone,
+		       (SELECT CASE WHEN COUNT(DISTINCT m.assigned_role) = 1 THEN MIN(m.assigned_role) END
+		        FROM manifest_entries m
+		        WHERE m.root_id = q.round_id AND lower(btrim(m.name)) = lower(btrim(q.attacker))
+		          AND m.assigned_role NOT IN ('', 'MODE')) AS attacker_role
+		FROM sample q LEFT JOIN damages dm ON dm.deaths_id = q.id`
+
+// RankedPhraseContext supplements the existing card title, text and round.
+type RankedPhraseContext struct {
+	Date         string  `json:"date,omitempty"`
+	Time         string  `json:"time,omitempty"`
+	Author       string  `json:"author,omitempty"`
+	Role         string  `json:"role,omitempty"`
+	DamageType   string  `json:"damage_type,omitempty"`
+	DamageValue  float64 `json:"damage_value,omitempty"`
+	Attacker     string  `json:"attacker,omitempty"`
+	AttackerRole string  `json:"attacker_role,omitempty"`
+}
+
+// RankedPhraseContexts looks up both ends of the ranking in one query, independently
+// of the year and random sample used by the station report.
+func RankedPhraseContexts(db *gorm.DB, ids []int32) (map[int32]RankedPhraseContext, error) {
+	result := make(map[int32]RankedPhraseContext)
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var rows []lastWordRow
+	err := db.Raw(`WITH sample AS (
+        SELECT d.id,d.root_id AS round_id,r.date::text AS date,d.time_of_death,
+            d.mind_name AS author,d.assigned_role,d.last_attacker_name AS attacker
+        FROM deaths d LEFT JOIN roots r ON r.round_id=d.root_id
+        WHERE d.id IN ?
+    ) `+lastWordContextSQL, ids).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		q := row.quote()
+		if CanonicalKey(q.Author) == "unknown" {
+			q.Author = ""
+		}
+		role, _, _ := TranslateJobMeta(q.Role)
+		attackerRole, _, _ := TranslateJobMeta(q.AttackerRole)
+		damage := ""
+		if q.DamageValue > 0 {
+			_, suffix, _ := strings.Cut(dominantDamageLabel(row.DamageBreakdown), " (")
+			damage = strings.TrimSuffix(suffix, ")")
+		}
+		result[row.ID] = RankedPhraseContext{
+			Date: q.Date, Time: CleanText(row.TimeOfDeath), Author: q.Author, Role: role,
+			DamageType: damage, DamageValue: q.DamageValue, Attacker: q.Attacker, AttackerRole: attackerRole,
+		}
+	}
+	return result, nil
+}
+
 // The station draws a bounded sample, a character gets their full pool.
 // Select the exact death before joining damage and the same round's manifest.
 func lastWords(from, to string, bounds roundBounds, variants []string) ([]QuoteItem, int) {
@@ -1932,12 +1994,7 @@ func lastWords(from, to string, bounds roundBounds, variants []string) ([]QuoteI
 		), sample AS (
 			SELECT *, COUNT(*) OVER () AS total_phrases FROM dedup ` + order + `
 		)
-		SELECT q.*, dm.brute, dm.fire, dm.toxin, dm.oxy, dm.brain, dm.clone,
-		       (SELECT CASE WHEN COUNT(DISTINCT m.assigned_role) = 1 THEN MIN(m.assigned_role) END
-		        FROM manifest_entries m
-		        WHERE m.root_id = q.round_id AND lower(btrim(m.name)) = lower(btrim(q.attacker))
-		          AND m.assigned_role NOT IN ('', 'MODE')) AS attacker_role
-		FROM sample q LEFT JOIN damages dm ON dm.deaths_id = q.id
+		` + lastWordContextSQL + `
 		ORDER BY q.round_id DESC, q.id`
 	r.Database.Raw(query, args...).Scan(&rows)
 	out := make([]QuoteItem, 0, len(rows))
@@ -1953,6 +2010,8 @@ func lastWords(from, to string, bounds roundBounds, variants []string) ([]QuoteI
 }
 
 type lastWordRow struct {
+	TimeOfDeath                                                    string
+	ID                                                             int32
 	RoundID                                                        int32
 	Date, Author, AssignedRole, LastPhrase, Attacker, AttackerRole string
 	TotalPhrases                                                   int
@@ -1960,7 +2019,10 @@ type lastWordRow struct {
 }
 
 func (row lastWordRow) quote() QuoteItem {
-	q := QuoteItem{RoundID: row.RoundID, Date: trimDate(row.Date), Author: CleanText(row.Author), Role: CleanText(row.AssignedRole), Text: CleanText(row.LastPhrase)}
+	q := QuoteItem{
+		SourceID: row.ID, RoundID: row.RoundID, Date: trimDate(row.Date),
+		Author: CleanText(row.Author), Role: CleanText(row.AssignedRole), Text: CleanText(row.LastPhrase),
+	}
 	if q.Role == "MODE" || CanonicalKey(q.Role) == "unknown" {
 		q.Role = ""
 	}
@@ -2013,6 +2075,7 @@ func fillPlayerTargeted(resp *PlayerWrappedResponse, variants []string, dateFrom
 func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds) {
 	// Medals
 	var medalRows []struct {
+		ID         int32
 		RoundID    int32
 		Date       string
 		Title      string
@@ -2023,7 +2086,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 	if resp.Ckey != "" && len(variants) > 0 {
 		r.Database.Raw(`
-			SELECT m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
+			SELECT m.id, m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
 			       m.key AS recipient, m.target_name, m.parent_name, m.reason
 			FROM medals m
 			JOIN roots r ON r.round_id = m.root_id
@@ -2034,7 +2097,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey, variants).Scan(&medalRows)
 	} else if resp.Ckey != "" {
 		r.Database.Raw(`
-			SELECT m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
+			SELECT m.id, m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
 			       m.key AS recipient, m.target_name, m.parent_name, m.reason
 			FROM medals m
 			JOIN roots r ON r.round_id = m.root_id
@@ -2045,7 +2108,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&medalRows)
 	} else if len(variants) > 0 {
 		r.Database.Raw(`
-			SELECT m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
+			SELECT m.id, m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
 			       m.key AS recipient, m.target_name, m.parent_name, m.reason
 			FROM medals m
 			JOIN roots r ON r.round_id = m.root_id
@@ -2057,6 +2120,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 	for _, md := range medalRows {
 		resp.Targeted.Medals = append(resp.Targeted.Medals, MedalShowcaseItem{
+			SourceID:   md.ID,
 			RoundID:    md.RoundID,
 			Date:       trimDate(md.Date),
 			Title:      CleanText(md.Title),
@@ -2069,6 +2133,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 
 	// Achievements
 	var achRows []struct {
+		ID        int32
 		RoundID   int32
 		Date      string
 		Title     string
@@ -2078,7 +2143,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 	if resp.Ckey != "" && len(variants) > 0 {
 		r.Database.Raw(`
-			SELECT a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
+			SELECT a.id, a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
 			WHERE r.date BETWEEN ? AND ?
@@ -2088,7 +2153,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey, variants).Scan(&achRows)
 	} else if resp.Ckey != "" {
 		r.Database.Raw(`
-			SELECT a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
+			SELECT a.id, a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
 			WHERE r.date BETWEEN ? AND ?
@@ -2098,7 +2163,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&achRows)
 	} else if len(variants) > 0 {
 		r.Database.Raw(`
-			SELECT a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
+			SELECT a.id, a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
 			WHERE r.date BETWEEN ? AND ?
@@ -2109,6 +2174,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	}
 	for _, ac := range achRows {
 		resp.Targeted.Achievements = append(resp.Targeted.Achievements, MedalShowcaseItem{
+			SourceID:   ac.ID,
 			RoundID:    ac.RoundID,
 			Date:       trimDate(ac.Date),
 			Title:      CleanText(ac.Title),

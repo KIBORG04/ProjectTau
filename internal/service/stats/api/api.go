@@ -380,18 +380,20 @@ func UplinkGET(c *gin.Context) {
 func RandomAnnounceGET(c *gin.Context) {
 	var randComm domain.CommunicationLogs
 	r.Database.Model(&randComm).
-		Select("Title", "Content", "Author").
-		Where("type not like 'fax%'").
+		Select("ID", "Title", "Content", "Author").
+		Where("type not like 'fax%' AND btrim(content) <> ''").
 		Order("random()").
 		Limit(1).
 		Find(&randComm)
 
 	var announce struct {
-		Title   string
-		Content string
-		Author  string
+		SourceID int32 `json:"source_id"`
+		Title    string
+		Content  string
+		Author   string
 	}
 
+	announce.SourceID = randComm.ID
 	announce.Title = randComm.Title
 	announce.Content = template.HTMLEscapeString(randComm.Content)
 	announce.Author = randComm.Author
@@ -402,16 +404,18 @@ func RandomAnnounceGET(c *gin.Context) {
 
 func RandomAchievementGET(c *gin.Context) {
 	var randAchievement domain.Achievement
-	r.Database.Model(&randAchievement).Select("Title", "Desc", "Key", "Name").Order("random()").Limit(1).
+	r.Database.Model(&randAchievement).Select("ID", "Title", "Desc", "Key", "Name").Where(`title <> '' OR "desc" <> ''`).Order("random()").Limit(1).
 		Find(&randAchievement)
 
 	var achievement struct {
-		Title string
-		Desc  string
-		Key   string
-		Name  string
+		SourceID int32 `json:"source_id"`
+		Title    string
+		Desc     string
+		Key      string
+		Name     string
 	}
 
+	achievement.SourceID = randAchievement.ID
 	achievement.Title = randAchievement.Title
 	achievement.Desc = template.HTMLEscapeString(randAchievement.Desc)
 	achievement.Key = randAchievement.Key
@@ -428,20 +432,22 @@ func RandomLastPhraseGET(c *gin.Context) {
 func RandomFlavorGET(c *gin.Context) {
 	var randEntries domain.ManifestEntries
 	r.Database.Model(&randEntries).
-		Select("Name", "Species", "Gender", "Age", "Flavor").
+		Select("ID", "Name", "Species", "Gender", "Age", "Flavor").
 		Where("flavor <> '' AND char_length(flavor) > 10 AND name NOT LIKE 'syndicate drone%'").
 		Order("random()").
 		Limit(1).
 		Find(&randEntries)
 
 	var lastPhrase struct {
-		Name    string
-		Species string
-		Gender  string
-		Age     uint
-		Flavor  string
+		SourceID int32 `json:"source_id"`
+		Name     string
+		Species  string
+		Gender   string
+		Age      uint
+		Flavor   string
 	}
 
+	lastPhrase.SourceID = randEntries.ID
 	lastPhrase.Name = randEntries.Name
 	lastPhrase.Species = randEntries.Species
 	lastPhrase.Gender = randEntries.Gender
