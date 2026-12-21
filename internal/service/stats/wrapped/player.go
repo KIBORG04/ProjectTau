@@ -1735,7 +1735,7 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 			Gender:        bioAgg.Gender,
 			Age:           bioAgg.Age,
 			SourceID:      flavorRow.ID,
-			FlavorPreview: TruncateRunes(CleanText(flavorRow.Flavor), 220),
+			FlavorPreview: CleanText(flavorRow.Flavor),
 		}
 	}
 

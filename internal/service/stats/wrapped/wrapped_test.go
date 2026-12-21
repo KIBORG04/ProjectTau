@@ -1358,3 +1358,38 @@ func TestCharacterDiscoveryResolution(t *testing.T) {
 		}
 	})
 }
+
+func TestCharacterBioFullFlavor(t *testing.T) {
+	raw := "  " + strings.Repeat("Длинное описание персонажа с кавычками &#34;ЦК&#34; &amp; переносами.\n", 8) + "  "
+	cleaned := wrapped.CleanText(raw)
+	if len([]rune(cleaned)) <= 220 {
+		t.Fatalf("expected test fixture to exceed 220 runes, got %d", len([]rune(cleaned)))
+	}
+	if strings.Contains(cleaned, "&#34;") || strings.Contains(cleaned, "&amp;") {
+		t.Fatalf("expected HTML entities to be unescaped, got %q", cleaned)
+	}
+	if !strings.Contains(cleaned, "\n") {
+		t.Fatalf("expected line breaks to be preserved, got %q", cleaned)
+	}
+
+	bio := wrapped.CharacterBio{
+		SourceID:      42,
+		Name:          "Test Crew",
+		Species:       "Human",
+		Gender:        "male",
+		Age:           30,
+		FlavorPreview: cleaned,
+	}
+	data, err := json.Marshal(bio)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	got, ok := payload["flavor_preview"].(string)
+	if !ok || got != cleaned {
+		t.Fatalf("expected full flavor_preview in JSON (%d runes), got ok=%v len=%d", len([]rune(cleaned)), ok, len([]rune(got)))
+	}
+}
