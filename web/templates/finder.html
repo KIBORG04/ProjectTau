@@ -54,6 +54,14 @@
         }
     });
 
+    function makeAlertNode(message) {
+        const div = document.createElement('div');
+        div.className = 'alert alert-danger mt-3';
+        div.setAttribute('role', 'alert');
+        div.textContent = message || 'Ошибка загрузки данных.';
+        return div;
+    }
+
     $("#find_by_ckey").click(function () {
         const val = $('#by_ckey').val().toLowerCase();
         if (val.length === 0)
@@ -67,48 +75,57 @@
                 let errorMsg = JSON.stringify(jqXHR.responseJSON);
                 if (jqXHR.responseJSON?.error === "nothing found")
                     errorMsg = "Сикей в БД не найден!";
-                const msg = `<div class="alert alert-danger mt-3" role="alert">${errorMsg}</div>`;
-                $("#ckey_info").html(msg);
+                document.getElementById('ckey_info').replaceChildren(makeAlertNode(errorMsg));
                 $('#by_ckey').val('');
             }
         })
     });
 
     function outputFoundByCkeyChars(data) {
-        const ckey = data.FoundCkey;
-        $('#found_ckey').html(`<b>Личная страничка:</b> <a class="btn btn-primary btn-lg btn-sm" role="button" href="/player/${ckey}">${ckey}</a>`);
+        const ckey = String(data.FoundCkey ?? '');
+        const label = document.createElement('b');
+        label.textContent = 'Личная страничка:';
+        const link = document.createElement('a');
+        link.className = 'btn btn-primary btn-lg btn-sm';
+        link.setAttribute('role', 'button');
+        link.href = '/player/' + encodeURIComponent(ckey);
+        link.textContent = ckey;
+        document.getElementById('found_ckey').replaceChildren(label, ' ', link);
 
         $.ajax({
             url: `/api/player/characters`,
             data: {ckey: ckey},
-            success: function (data) {
-                let html = `
-                    <table class="table">
-                   <thead>
-                   <tr>
-                   <th scope="col">Персонаж</th>
-                   <th scope="col">Раундов</th>
-                   </tr>
-                   </thead>`;
-                for (const indx in data) {
-                    html += `
-                        <tr>
-                            <td>${data[indx].MindName}</td>
-                            <td>${data[indx].Count}</td>
-                        </tr>
-                        `;
+            success: function (rows) {
+                const table = document.createElement('table');
+                table.className = 'table';
+                const thead = document.createElement('thead');
+                const headRow = document.createElement('tr');
+                for (const text of ['Персонаж', 'Раундов']) {
+                    const th = document.createElement('th');
+                    th.scope = 'col';
+                    th.textContent = text;
+                    headRow.append(th);
                 }
-                html += `</table>`;
-
-                $('#ckey_info').html(html);
+                thead.append(headRow);
+                const tbody = document.createElement('tbody');
+                for (const row of (rows || [])) {
+                    const tr = document.createElement('tr');
+                    const nameTd = document.createElement('td');
+                    nameTd.textContent = String(row.MindName ?? '');
+                    const countTd = document.createElement('td');
+                    countTd.textContent = String(row.Count ?? '');
+                    tr.append(nameTd, countTd);
+                    tbody.append(tr);
+                }
+                table.append(thead, tbody);
+                document.getElementById('ckey_info').replaceChildren(table);
                 $('#by_ckey').val('');
             },
             error: function (jqXHR) {
                 let errorMsg = JSON.stringify(jqXHR.responseJSON);
                 if (jqXHR.responseJSON?.error === "nothing found")
                     errorMsg = "Сикей в БД не найден!";
-                const msg = `<div class="alert alert-danger mt-3" role="alert">${errorMsg}</div>`;
-                $("#ckey_info").html(msg);
+                document.getElementById('ckey_info').replaceChildren(makeAlertNode(errorMsg));
                 $('#by_ckey').val('');
             }
         })
@@ -127,8 +144,7 @@
                 let errorMsg = JSON.stringify(jqXHR.responseJSON);
                 if (jqXHR.responseJSON?.error === "nothing found")
                     errorMsg = "Персонаж в БД не найден!";
-                const msg = `<div class="alert alert-danger mt-3" role="alert">${errorMsg}</div>`;
-                $("#char_info").html(msg);
+                document.getElementById('char_info').replaceChildren(makeAlertNode(errorMsg));
                 $('#by_char').val('');
             }
         })
@@ -137,52 +153,59 @@
     function outputFoundByCharCkeys(inputData) {
         const queries = [];
         const serverAnswers = [];
-        for (const character of inputData) {
+        for (const character of (inputData || [])) {
             queries.push($.ajax({
                 url: `/api/player/ckeys_by_char`,
                 data: {name: character.Name},
-                success: function (data) {
-                    let html = "";
-                    html += `
-                        <b>${character.Name}</b> <i>(${character.Similarity}%)</i>
-                       <table class="table caption-top">
-                       <thead>
-                       <tr>
-                       <th scope="col">Ckey</th>
-                       <th scope="col">Раундов</th>
-                       </tr>
-                       </thead>`;
-                    for (const indx in data) {
-                        const ckey = data[indx].MindCkey;
-                        html += `
-                    <tr>
-                        <td><a class="btn btn-primary btn-lg btn-sm" role="button" href="/player/${ckey}">${ckey}</a></td>
-                        <td>${data[indx].Count}</td>
-                    </tr>
-                    `;
+                success: function (rows) {
+                    const frag = document.createDocumentFragment();
+                    const nameEl = document.createElement('b');
+                    nameEl.textContent = String(character.Name ?? '');
+                    const simEl = document.createElement('i');
+                    simEl.textContent = `(${character.Similarity}%)`;
+                    const table = document.createElement('table');
+                    table.className = 'table caption-top';
+                    const thead = document.createElement('thead');
+                    const headRow = document.createElement('tr');
+                    for (const text of ['Ckey', 'Раундов']) {
+                        const th = document.createElement('th');
+                        th.scope = 'col';
+                        th.textContent = text;
+                        headRow.append(th);
                     }
-                    html += `</table>`;
-                    serverAnswers.push({sim: character.Similarity, html: html})
+                    thead.append(headRow);
+                    const tbody = document.createElement('tbody');
+                    for (const row of (rows || [])) {
+                        const ckey = String(row.MindCkey ?? '');
+                        const tr = document.createElement('tr');
+                        const ckeyTd = document.createElement('td');
+                        const link = document.createElement('a');
+                        link.className = 'btn btn-primary btn-lg btn-sm';
+                        link.setAttribute('role', 'button');
+                        link.href = '/player/' + encodeURIComponent(ckey);
+                        link.textContent = ckey;
+                        ckeyTd.append(link);
+                        const countTd = document.createElement('td');
+                        countTd.textContent = String(row.Count ?? '');
+                        tr.append(ckeyTd, countTd);
+                        tbody.append(tr);
+                    }
+                    table.append(thead, tbody);
+                    frag.append(nameEl, ' ', simEl, table);
+                    serverAnswers.push({sim: character.Similarity, node: frag});
                 },
                 error: function (jqXHR) {
                     let errorMsg = JSON.stringify(jqXHR.responseJSON);
                     if (jqXHR.responseJSON?.error === "nothing found")
                         errorMsg = "Персонаж в БД не найден!";
-                    const msg = `<div class="alert alert-danger mt-3" role="alert">${errorMsg}</div>`;
-                    serverAnswers.push({sim: character.Similarity, html: msg})
+                    serverAnswers.push({sim: character.Similarity, node: makeAlertNode(errorMsg)});
                 }
             }))
         }
 
         Promise.all(queries).then(() => {
             serverAnswers.sort((a, b) => b.sim - a.sim);
-
-            let preparedHtml = "";
-            for (const answer of serverAnswers) {
-                preparedHtml += answer.html;
-            }
-
-            $('#char_info').html(preparedHtml);
+            document.getElementById('char_info').replaceChildren(...serverAnswers.map(a => a.node));
             $('#by_char').val('');
         });
     }

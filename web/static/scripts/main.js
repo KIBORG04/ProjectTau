@@ -279,6 +279,17 @@ async function loadOnlineStats() {
     await buildAllCharts();
 }
 
+function renderStatsDates(container, startDate, endDate) {
+    if (!container) return;
+    const startSpan = document.createElement('span');
+    startSpan.className = 'text-danger';
+    startSpan.textContent = startDate || '';
+    const endSpan = document.createElement('span');
+    endSpan.className = 'text-success';
+    endSpan.textContent = endDate || '';
+    container.replaceChildren(startSpan, ' - ', endSpan);
+}
+
 /**
  * Called when the user changes dates in the menu bar.
  * Only chronicles need reloading since chart data is from the JSON.
@@ -287,12 +298,7 @@ async function onDatesChanged() {
     const menuDateStart = document.getElementById('date_start').value;
     const menuDateEnd = document.getElementById('date_end').value;
 
-    const statsDateDisplay = document.getElementById("online-stat-current-dates");
-    if (statsDateDisplay) {
-        statsDateDisplay.innerHTML = `
-            <span class="text-danger">${menuDateStart}</span> - <span class="text-success">${menuDateEnd}</span>
-            `;
-    }
+    renderStatsDates(document.getElementById("online-stat-current-dates"), menuDateStart, menuDateEnd);
 
     await getChronicles();
     await rebuildChartsAfterChronicleUpdate();
@@ -307,12 +313,7 @@ async function buildAllCharts() {
     const menuDateStart = document.getElementById('date_start').value;
     const menuDateEnd = document.getElementById('date_end').value;
 
-    const statsDateDisplay = document.getElementById("online-stat-current-dates");
-    if (statsDateDisplay) {
-        statsDateDisplay.innerHTML = `
-            <span class="text-danger">${menuDateStart}</span> - <span class="text-success">${menuDateEnd}</span>
-            `;
-    }
+    renderStatsDates(document.getElementById("online-stat-current-dates"), menuDateStart, menuDateEnd);
 
     // ---- Chart 1: Online by Weeks (with zoom/pan) ----
     await buildWeeksChart();

@@ -81,16 +81,19 @@ func ApplyDBQueryByDate(db *gorm.DB, c *gin.Context) {
 }
 
 func GetValidDates(c *gin.Context) (string, string, error) {
-	startDate := c.DefaultPostForm("date_start", "2022-02-27")
-	endDate := c.DefaultPostForm("date_end", time.Now().Format("2006-01-02"))
-	if startDate != "" && endDate != "" {
-		startStatisticsDateTime, _ := time.Parse("2006-01-02", CurrentStatisticsDate)
-		startDateTime, _ := time.Parse("2006-01-02", startDate)
-		if startDateTime.After(startStatisticsDateTime) || startDateTime.Equal(startStatisticsDateTime) {
-			return startDate, endDate, nil
-		}
+	defaultStart := CurrentStatisticsDate
+	defaultEnd := time.Now().Format("2006-01-02")
+	startDate := strings.TrimSpace(c.DefaultPostForm("date_start", defaultStart))
+	endDate := strings.TrimSpace(c.DefaultPostForm("date_end", defaultEnd))
+	startStatisticsDateTime, _ := time.Parse("2006-01-02", CurrentStatisticsDate)
+	startDateTime, startErr := time.Parse("2006-01-02", startDate)
+	endDateTime, endErr := time.Parse("2006-01-02", endDate)
+	if startErr == nil && endErr == nil &&
+		(startDateTime.After(startStatisticsDateTime) || startDateTime.Equal(startStatisticsDateTime)) &&
+		!endDateTime.Before(startDateTime) {
+		return startDate, endDate, nil
 	}
-	return startDate, endDate, fmt.Errorf("not valid date or dates")
+	return defaultStart, defaultEnd, fmt.Errorf("not valid date or dates")
 }
 
 func GetChosenServers(c *gin.Context) (string, string, string) {
