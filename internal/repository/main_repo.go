@@ -113,7 +113,7 @@ func CreateConnection() {
 				ParameterizedQueries: true,
 			})},
 			DisableForeignKeyConstraintWhenMigrating: true,
-			PrepareStmt:                              true,
+			PrepareStmt:                              false,
 		})
 	if err != nil {
 		panic(fmt.Errorf("failed to connect to PostgreSQL %s:%s/%s: %w", host, port, dbname, err))

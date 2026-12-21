@@ -495,6 +495,8 @@ func invalidateYearPlayerCaches(year int) {
 		}
 	}
 	discoverCacheMu.Unlock()
+
+	invalidateYearSearchCaches(year)
 }
 
 // RefreshCurrentYearSnapshots checks whether the newest year's server/ERRO snapshots

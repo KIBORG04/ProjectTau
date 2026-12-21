@@ -14,6 +14,7 @@ import (
 	"ssstatistics/internal/service/stats"
 
 	"github.com/lib/pq"
+	"gorm.io/gorm"
 )
 
 const serverCacheTTL = 30 * time.Minute
@@ -274,6 +275,21 @@ func DefaultYear() int {
 	return time.Now().Year()
 }
 
+// IsAvailableYear reports whether year exists in the cached available years list.
+// When known is false (e.g. database unavailable in unit tests), callers may fall back to static bounds.
+func IsAvailableYear(year int) (available bool, known bool) {
+	years, err := GetAvailableYears()
+	if err != nil || len(years) == 0 {
+		return false, false
+	}
+	for _, y := range years {
+		if y.Year == year {
+			return true, true
+		}
+	}
+	return false, true
+}
+
 // ComputeTopPercent returns the "Top X%" rank (1..100, lower is better) for val against a sorted ascending slice.
 func ComputeTopPercent(val int, sortedAsc []int) int {
 	n := len(sortedAsc)
@@ -396,11 +412,15 @@ type roundBounds struct {
 }
 
 func getYearRoundBounds(dateFrom, dateTo string) roundBounds {
+	return getYearRoundBoundsDB(r.Database, dateFrom, dateTo)
+}
+
+func getYearRoundBoundsDB(db *gorm.DB, dateFrom, dateTo string) roundBounds {
 	var b roundBounds
-	if r.Database == nil {
+	if db == nil {
 		return roundBounds{MinID: 0, MaxID: -1}
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT COALESCE(MIN(round_id), 0)::int AS min_id,
 		       COALESCE(MAX(round_id), 0)::int AS max_id,
 		       COUNT(*)::int AS count
@@ -4070,7 +4090,11 @@ func filterPositiveCounts(items []NameCount) []NameCount {
 // Unknown ckeys do not establish a second owner. Check all keyed sources
 // for the selected year, grouping spelling variants before counting owners.
 func disputedCharacters(bounds roundBounds, from, to string, variants []string) (map[string]bool, error) {
-	query := r.Database.Raw(`
+	return disputedCharactersDB(r.Database, bounds, from, to, variants)
+}
+
+func disputedCharactersDB(db *gorm.DB, bounds roundBounds, from, to string, variants []string) (map[string]bool, error) {
+	query := db.Raw(`
  SELECT DISTINCT evidence.raw_name, evidence.ck FROM (
  SELECT f.root_id,rl.mind_name AS raw_name,rl.mind_ckey AS ck FROM roles rl JOIN factions f ON f.id=rl.owner_id
  UNION ALL SELECT root_id,name,key FROM achievements
@@ -4080,7 +4104,7 @@ func disputedCharacters(bounds roundBounds, from, to string, variants []string) 
  ) evidence JOIN roots r ON r.round_id=evidence.root_id
  WHERE evidence.root_id BETWEEN ? AND ? AND r.date BETWEEN ? AND ?
  AND evidence.ck <> '' AND evidence.raw_name <> ''`, bounds.MinID, bounds.MaxID, from, to)
-	scoped := r.Database.Table("(?) AS claims", query)
+	scoped := db.Table("(?) AS claims", query)
 	if len(variants) > 0 {
 		scoped = scoped.Where("lower(raw_name) IN ?", variants)
 	}

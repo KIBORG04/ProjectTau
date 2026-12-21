@@ -1,6 +1,7 @@
 package wrapped
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -18,8 +19,13 @@ import (
 )
 
 const (
-	playerCacheTTL = 10 * time.Minute
-	playerCacheMax = 500
+	playerCacheTTL       = 10 * time.Minute
+	playerCacheMax       = 500
+	searchCacheTTL       = 2 * time.Minute
+	searchCacheMax       = 500
+	negativeDiscoverTTL  = 2 * time.Minute
+	discoverQueryTimeout = 20 * time.Second
+	playerQueryTimeout   = 30 * time.Second
 )
 
 type cachedPlayerWrapped struct {
@@ -48,13 +54,61 @@ type cachedDiscoverChars struct {
 	expiresAt time.Time
 }
 
+type cachedCharSearch struct {
+	data      []CharacterSearchItem
+	expiresAt time.Time
+}
+
+type cachedOmnibox struct {
+	data      *OmniboxResponse
+	expiresAt time.Time
+}
+
 var (
 	playerCacheMu sync.RWMutex
 	playerCache   = make(map[string]cachedPlayerWrapped)
 
 	discoverCacheMu sync.RWMutex
 	discoverCache   = make(map[string]cachedDiscoverChars)
+
+	charSearchCacheMu sync.RWMutex
+	charSearchCache   = make(map[string]cachedCharSearch)
+	charSearchFlight  flightGroup[string, []CharacterSearchItem]
+
+	omniboxCacheMu sync.RWMutex
+	omniboxCache   = make(map[string]cachedOmnibox)
+	omniboxFlight  flightGroup[string, *OmniboxResponse]
 )
+
+func clearSearchCaches() {
+	charSearchCacheMu.Lock()
+	charSearchCache = make(map[string]cachedCharSearch)
+	charSearchCacheMu.Unlock()
+
+	omniboxCacheMu.Lock()
+	omniboxCache = make(map[string]cachedOmnibox)
+	omniboxCacheMu.Unlock()
+}
+
+func invalidateYearSearchCaches(year int) {
+	prefix := fmt.Sprintf("%d|", year)
+
+	charSearchCacheMu.Lock()
+	for k := range charSearchCache {
+		if strings.HasPrefix(k, prefix) {
+			delete(charSearchCache, k)
+		}
+	}
+	charSearchCacheMu.Unlock()
+
+	omniboxCacheMu.Lock()
+	for k := range omniboxCache {
+		if strings.HasPrefix(k, prefix) {
+			delete(omniboxCache, k)
+		}
+	}
+	omniboxCacheMu.Unlock()
+}
 
 func buildPlayerCacheKey(year int, rawCkey string, explicitChars []string) string {
 	normChars := make([]string, 0, len(explicitChars))
@@ -107,21 +161,54 @@ var offStationAntagRoles = []string{
 
 // SearchCharactersInYear searches manifest_entries in a given year for peaceful character lookup.
 func SearchCharactersInYear(year int, query string) ([]CharacterSearchItem, error) {
+	return SearchCharactersInYearContext(context.Background(), year, query)
+}
+
+// SearchCharactersInYearContext searches manifest_entries in a given year with context cancellation,
+// LIKE wildcard escaping, short TTL caching, and singleflight deduplication.
+func SearchCharactersInYearContext(ctx context.Context, year int, query string) ([]CharacterSearchItem, error) {
 	q := strings.TrimSpace(query)
 	if utf8.RuneCountInString(q) < 2 {
 		return []CharacterSearchItem{}, nil
 	}
-
-	dateFrom, dateTo, _ := YearDateRange(year)
-	bounds := getYearRoundBounds(dateFrom, dateTo)
-	likePattern := "%" + strings.ToLower(q) + "%"
-
-	var rows []struct {
-		Name    string
-		Shifts  int
-		TopRole string
+	if r.Database == nil {
+		return nil, fmt.Errorf("database not initialized")
 	}
-	err := r.Database.Raw(`
+
+	cacheKey := fmt.Sprintf("%d|%s", year, strings.ToLower(q))
+	now := time.Now()
+	charSearchCacheMu.RLock()
+	if entry, ok := charSearchCache[cacheKey]; ok && now.Before(entry.expiresAt) {
+		out := append([]CharacterSearchItem(nil), entry.data...)
+		charSearchCacheMu.RUnlock()
+		return out, nil
+	}
+	charSearchCacheMu.RUnlock()
+
+	items, err, _ := charSearchFlight.Do(cacheKey, func() ([]CharacterSearchItem, error) {
+		now := time.Now()
+		charSearchCacheMu.RLock()
+		if entry, ok := charSearchCache[cacheKey]; ok && now.Before(entry.expiresAt) {
+			out := append([]CharacterSearchItem(nil), entry.data...)
+			charSearchCacheMu.RUnlock()
+			return out, nil
+		}
+		charSearchCacheMu.RUnlock()
+
+		db := r.Database.WithContext(ctx)
+		dateFrom, dateTo, _ := YearDateRange(year)
+		bounds := getYearRoundBoundsDB(db, dateFrom, dateTo)
+		lowerQ := strings.ToLower(q)
+		escapedQ := EscapeLikePattern(lowerQ)
+		likePattern := "%" + escapedQ + "%"
+		prefixPattern := escapedQ + "%"
+
+		var rows []struct {
+			Name    string
+			Shifts  int
+			TopRole string
+		}
+		err := db.Raw(`
 		SELECT m.name,
 		       COUNT(DISTINCT m.root_id)::int AS shifts,
 		       (ARRAY_AGG(m.assigned_role ORDER BY m.root_id DESC))[1] AS top_role
@@ -133,43 +220,73 @@ func SearchCharactersInYear(year int, query string) ([]CharacterSearchItem, erro
 		  AND m.assigned_role <> 'MODE'
 		  AND m.name NOT LIKE 'maintenance drone%'
 		  AND m.name NOT LIKE 'syndicate drone%'
-		  AND (lower(m.name) LIKE ? OR (lower(m.name) % lower(?) AND similarity(lower(m.name), lower(?)) > 0.3))
+		  AND (lower(m.name) LIKE ? ESCAPE '\' OR (lower(m.name) % lower(?) AND similarity(lower(m.name), lower(?)) > 0.3))
 		GROUP BY m.name
-		ORDER BY (CASE WHEN lower(m.name) = lower(?) THEN 0 WHEN lower(m.name) LIKE ? THEN 1 ELSE 2 END),
+		ORDER BY (CASE WHEN lower(m.name) = lower(?) THEN 0 WHEN lower(m.name) LIKE ? ESCAPE '\' THEN 1 ELSE 2 END),
 		         shifts DESC
 		LIMIT 16;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, likePattern, q, q, q, strings.ToLower(q)+"%").Scan(&rows).Error
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, likePattern, q, q, q, prefixPattern).Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+
+		out := make([]CharacterSearchItem, 0, 8)
+		byKey := make(map[string]int)
+		for _, row := range rows {
+			clean := CleanText(row.Name)
+			if isStationMobOrJunk(clean) {
+				continue
+			}
+			key := CanonicalKey(clean)
+			if idx, ok := byKey[key]; ok {
+				out[idx].Shifts += row.Shifts
+				continue
+			}
+			byKey[key] = len(out)
+			out = append(out, CharacterSearchItem{
+				Name:    clean,
+				Shifts:  row.Shifts,
+				TopRole: row.TopRole,
+			})
+			if len(out) >= 8 {
+				break
+			}
+		}
+
+		storeNow := time.Now()
+		charSearchCacheMu.Lock()
+		if len(charSearchCache) >= searchCacheMax {
+			for k, v := range charSearchCache {
+				if storeNow.After(v.expiresAt) {
+					delete(charSearchCache, k)
+				}
+			}
+			if len(charSearchCache) >= searchCacheMax {
+				charSearchCache = make(map[string]cachedCharSearch)
+			}
+		}
+		charSearchCache[cacheKey] = cachedCharSearch{
+			data:      append([]CharacterSearchItem(nil), out...),
+			expiresAt: storeNow.Add(searchCacheTTL),
+		}
+		charSearchCacheMu.Unlock()
+
+		return out, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	out := make([]CharacterSearchItem, 0, 8)
-	byKey := make(map[string]int)
-	for _, row := range rows {
-		clean := CleanText(row.Name)
-		if isStationMobOrJunk(clean) {
-			continue
-		}
-		key := CanonicalKey(clean)
-		if idx, ok := byKey[key]; ok {
-			out[idx].Shifts += row.Shifts
-			continue
-		}
-		byKey[key] = len(out)
-		out = append(out, CharacterSearchItem{
-			Name:    clean,
-			Shifts:  row.Shifts,
-			TopRole: row.TopRole,
-		})
-		if len(out) >= 8 {
-			break
-		}
-	}
-	return out, nil
+	return append([]CharacterSearchItem(nil), items...), nil
 }
 
-// SearchOmnibox searches both ckeys and crew characters in parallel for unified search autocomplete.
+// SearchOmnibox searches both ckeys and crew characters for unified search autocomplete.
 func SearchOmnibox(year int, query string) (*OmniboxResponse, error) {
+	return SearchOmniboxContext(context.Background(), year, query)
+}
+
+// SearchOmniboxContext searches both ckeys and crew characters with context cancellation,
+// LIKE wildcard escaping, short TTL caching, and singleflight deduplication.
+func SearchOmniboxContext(ctx context.Context, year int, query string) (*OmniboxResponse, error) {
 	q := strings.TrimSpace(query)
 	resp := &OmniboxResponse{
 		Ckeys:      []OmniboxCkeyItem{},
@@ -178,27 +295,57 @@ func SearchOmnibox(year int, query string) (*OmniboxResponse, error) {
 	if utf8.RuneCountInString(q) < 2 {
 		return resp, nil
 	}
-
-	chars, err := SearchCharactersInYear(year, q)
-	if err != nil {
-		return nil, err
+	if r.Database == nil {
+		return nil, fmt.Errorf("database not initialized")
 	}
-	resp.Characters = chars
 
-	// Ckeys contain only lowercase ASCII letters/digits without spaces
-	if !strings.Contains(q, " ") {
-		ck := NormalizeCkey(q)
-		if len(ck) >= 2 {
-			dateFrom, dateTo, _ := YearDateRange(year)
-			bounds := getYearRoundBounds(dateFrom, dateTo)
-			prefix := ck + "%"
-			var ckeys []OmniboxCkeyItem
-			r.Database.Raw(`
+	cacheKey := fmt.Sprintf("%d|%s", year, strings.ToLower(q))
+	now := time.Now()
+	omniboxCacheMu.RLock()
+	if entry, ok := omniboxCache[cacheKey]; ok && now.Before(entry.expiresAt) {
+		out := &OmniboxResponse{
+			Ckeys:      append([]OmniboxCkeyItem{}, entry.data.Ckeys...),
+			Characters: append([]CharacterSearchItem{}, entry.data.Characters...),
+		}
+		omniboxCacheMu.RUnlock()
+		return out, nil
+	}
+	omniboxCacheMu.RUnlock()
+
+	res, err, _ := omniboxFlight.Do(cacheKey, func() (*OmniboxResponse, error) {
+		now := time.Now()
+		omniboxCacheMu.RLock()
+		if entry, ok := omniboxCache[cacheKey]; ok && now.Before(entry.expiresAt) {
+			omniboxCacheMu.RUnlock()
+			return entry.data, nil
+		}
+		omniboxCacheMu.RUnlock()
+
+		out := &OmniboxResponse{
+			Ckeys:      []OmniboxCkeyItem{},
+			Characters: []CharacterSearchItem{},
+		}
+		chars, err := SearchCharactersInYearContext(ctx, year, q)
+		if err != nil {
+			return nil, err
+		}
+		out.Characters = chars
+
+		// Ckeys contain only lowercase ASCII letters/digits without spaces
+		if !strings.Contains(q, " ") {
+			ck := NormalizeCkey(q)
+			if len(ck) >= 2 {
+				db := r.Database.WithContext(ctx)
+				dateFrom, dateTo, _ := YearDateRange(year)
+				bounds := getYearRoundBoundsDB(db, dateFrom, dateTo)
+				prefix := EscapeLikePattern(ck) + "%"
+				var ckeys []OmniboxCkeyItem
+				db.Raw(`
 				WITH matched AS (
 					SELECT DISTINCT ckey FROM (
-						SELECT ckey FROM players WHERE ckey LIKE ? OR (ckey % ? AND similarity(ckey, ?) > 0.35)
+						SELECT ckey FROM players WHERE ckey LIKE ? ESCAPE '\' OR (ckey % ? AND similarity(ckey, ?) > 0.35)
 						UNION
-						SELECT mind_ckey AS ckey FROM roles WHERE mind_ckey <> '' AND (mind_ckey LIKE ? OR (mind_ckey % ? AND similarity(mind_ckey, ?) > 0.35))
+						SELECT mind_ckey AS ckey FROM roles WHERE mind_ckey <> '' AND (mind_ckey LIKE ? ESCAPE '\' OR (mind_ckey % ? AND similarity(mind_ckey, ?) > 0.35))
 						UNION
 						SELECT regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') AS ckey FROM scores WHERE regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') = ?
 						UNION
@@ -225,16 +372,43 @@ func SearchOmnibox(year int, query string) (*OmniboxResponse, error) {
 				FROM matched m
 				LEFT JOIN antag_yr a ON a.ckey = m.ckey
 				LEFT JOIN players p ON p.ckey = m.ckey
-				ORDER BY (CASE WHEN m.ckey = ? THEN 0 WHEN m.ckey LIKE ? THEN 1 ELSE 2 END),
+				ORDER BY (CASE WHEN m.ckey = ? THEN 0 WHEN m.ckey LIKE ? ESCAPE '\' THEN 1 ELSE 2 END),
 				         antag_rounds DESC, mmr DESC
 				LIMIT 6;
 			`, prefix, ck, ck, prefix, ck, ck, ck, ck, ck, ck, dateFrom, dateTo, bounds.MinID, bounds.MaxID, ck, prefix).Scan(&ckeys)
-			if ckeys != nil {
-				resp.Ckeys = ckeys
+				if ckeys != nil {
+					out.Ckeys = ckeys
+				}
 			}
 		}
+
+		storeNow := time.Now()
+		omniboxCacheMu.Lock()
+		if len(omniboxCache) >= searchCacheMax {
+			for k, v := range omniboxCache {
+				if storeNow.After(v.expiresAt) {
+					delete(omniboxCache, k)
+				}
+			}
+			if len(omniboxCache) >= searchCacheMax {
+				omniboxCache = make(map[string]cachedOmnibox)
+			}
+		}
+		omniboxCache[cacheKey] = cachedOmnibox{
+			data:      out,
+			expiresAt: storeNow.Add(searchCacheTTL),
+		}
+		omniboxCacheMu.Unlock()
+
+		return out, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return resp, nil
+	return &OmniboxResponse{
+		Ckeys:      append([]OmniboxCkeyItem{}, res.Ckeys...),
+		Characters: append([]CharacterSearchItem{}, res.Characters...),
+	}, nil
 }
 
 // DiscoverPlayerCharacters resolves a ckey and discovers all likely station characters linked to it.
@@ -268,6 +442,34 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 	}
 	discoverCacheMu.RUnlock()
 
+	if r.Database == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	qctx, cancel := context.WithTimeout(context.Background(), discoverQueryTimeout)
+	defer cancel()
+	db := r.Database.WithContext(qctx)
+
+	cacheDiscover := func(val *PlayerCharactersResponse, ttl time.Duration) {
+		storeNow := time.Now()
+		discoverCacheMu.Lock()
+		if len(discoverCache) >= playerCacheMax {
+			for k, v := range discoverCache {
+				if storeNow.After(v.expiresAt) {
+					delete(discoverCache, k)
+				}
+			}
+			if len(discoverCache) >= playerCacheMax {
+				discoverCache = make(map[string]cachedDiscoverChars)
+			}
+		}
+		discoverCache[cacheKey] = cachedDiscoverChars{
+			data:      val,
+			expiresAt: storeNow.Add(ttl),
+		}
+		discoverCacheMu.Unlock()
+	}
+
 	resp := &PlayerCharactersResponse{
 		QueryCkey:  ckey,
 		Characters: []DiscoveredCharacter{},
@@ -275,7 +477,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 
 	// 1. Try exact match in players, roles, achievements, medals, scores
 	var exactCount int
-	r.Database.Raw(`
+	if err := db.Raw(`
 		SELECT CASE WHEN
 			EXISTS (SELECT 1 FROM players WHERE ckey = ?)
 			OR EXISTS (SELECT 1 FROM roles WHERE mind_ckey = ?)
@@ -284,7 +486,9 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 			OR EXISTS (SELECT 1 FROM scores WHERE regexp_replace(lower(richestkey), '[^a-z0-9]', '', 'g') = ?)
 			OR EXISTS (SELECT 1 FROM scores WHERE regexp_replace(lower(dmgestkey), '[^a-z0-9]', '', 'g') = ?)
 		THEN 1 ELSE 0 END;
-	`, ckey, ckey, ckey, ckey, ckey, ckey).Scan(&exactCount)
+	`, ckey, ckey, ckey, ckey, ckey, ckey).Scan(&exactCount).Error; err != nil {
+		return nil, err
+	}
 
 	if exactCount == 0 {
 		if eb := GetErroYearBundle(year); eb != nil {
@@ -301,15 +505,18 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 		var fuzzy struct {
 			MindCkey string
 		}
-		r.Database.Raw(`
+		if err := db.Raw(`
 			SELECT mind_ckey
 			FROM roles
 			WHERE mind_ckey <> '' AND mind_ckey % ? AND similarity(mind_ckey, ?) > 0.4
 			GROUP BY mind_ckey
 			ORDER BY MAX(similarity(mind_ckey, ?)) DESC
 			LIMIT 1;
-		`, ckey, ckey, ckey).Scan(&fuzzy)
+		`, ckey, ckey, ckey).Scan(&fuzzy).Error; err != nil {
+			return nil, err
+		}
 		if fuzzy.MindCkey == "" {
+			cacheDiscover(resp, negativeDiscoverTTL)
 			return resp, nil
 		}
 		resp.ResolvedCkey = fuzzy.MindCkey
@@ -317,7 +524,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 	}
 
 	resolved := resp.ResolvedCkey
-	r.Database.Raw(`SELECT COALESCE(MAX(mmr), 0)::int FROM players WHERE ckey = ?;`, resolved).Scan(&resp.MMR)
+	db.Raw(`SELECT COALESCE(MAX(mmr), 0)::int FROM players WHERE ckey = ?;`, resolved).Scan(&resp.MMR)
 
 	// 2. Collect raw (root_id, raw_name, source) observations for resolved ckey across all evidence tables
 	var myRawRows []struct {
@@ -325,7 +532,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 		RawName string
 		Src     string
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT f.root_id, rl.mind_name AS raw_name, 'role' AS src
 		FROM roles rl
 		JOIN factions f ON f.id = rl.owner_id
@@ -369,6 +576,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 		myObs = append(myObs, rawCharObs{rootID: row.RootID, key: k, src: row.Src})
 	}
 	if len(displayByKey) == 0 {
+		cacheDiscover(resp, playerCacheTTL)
 		return resp, nil
 	}
 
@@ -383,7 +591,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 
 	// Transfer repeated attributes once, retaining all years for ownership checks.
 	var groups []portraitRounds
-	if err := r.Database.Raw(`
+	if err := db.Raw(`
 		SELECT array_agg(DISTINCT m.root_id) AS rounds, m.species, m.gender, m.assigned_role AS job,
 		       EXTRACT(YEAR FROM r.date)::int AS yr,
 		       replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') AS char_key
@@ -437,6 +645,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 		mySourcesByKey[obs.key][obs.rootID][obs.src] = struct{}{}
 	}
 	if len(verifiedKeys) == 0 {
+		cacheDiscover(resp, playerCacheTTL)
 		return resp, nil
 	}
 
@@ -462,7 +671,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 	}
 	if len(verifiedRoundIDs) > 0 {
 		roundArr := pq.Array(verifiedRoundIDs)
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT f.root_id, rl.mind_name AS raw_name, regexp_replace(lower(rl.mind_ckey), '[^a-z0-9]', '', 'g') AS owner_ckey
 			FROM roles rl
 			JOIN factions f ON f.id = rl.owner_id
@@ -512,23 +721,7 @@ func computeAndCacheDiscoverCharacters(year int, ckey, cacheKey string) (*Player
 	resp.AllPersona = mainPersona(resp.Characters, manifestRows, 0, resolved, ownersByKey)
 
 	if resp.ResolvedCkey != "" {
-		storeNow := time.Now()
-		discoverCacheMu.Lock()
-		if len(discoverCache) >= playerCacheMax {
-			for k, v := range discoverCache {
-				if storeNow.After(v.expiresAt) {
-					delete(discoverCache, k)
-				}
-			}
-			if len(discoverCache) >= playerCacheMax {
-				discoverCache = make(map[string]cachedDiscoverChars)
-			}
-		}
-		discoverCache[cacheKey] = cachedDiscoverChars{
-			data:      resp,
-			expiresAt: storeNow.Add(playerCacheTTL),
-		}
-		discoverCacheMu.Unlock()
+		cacheDiscover(resp, playerCacheTTL)
 	}
 
 	return resp, nil
@@ -867,8 +1060,16 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 	}
 	playerCacheMu.RUnlock()
 
+	if r.Database == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	qctx, cancel := context.WithTimeout(context.Background(), playerQueryTimeout)
+	defer cancel()
+	db := r.Database.WithContext(qctx)
+
 	dateFrom, dateTo, _ := YearDateRange(year)
-	bounds := getYearRoundBounds(dateFrom, dateTo)
+	bounds := getYearRoundBoundsDB(db, dateFrom, dateTo)
 	progress.start(0, total, "identity")
 	resp := &PlayerWrappedResponse{
 		Year:        year,
@@ -975,7 +1176,7 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 
 	nameVariants := BuildNameVariants(resp.Characters)
 	if resp.Ckey == "" && len(nameVariants) > 0 {
-		conflicts, err := disputedCharacters(bounds, dateFrom, dateTo, nameVariants)
+		conflicts, err := disputedCharactersDB(db, bounds, dateFrom, dateTo, nameVariants)
 		if err != nil {
 			return nil, err
 		}
@@ -1004,28 +1205,28 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 		defer close(crewScope)
 		progress.start(1, total, "crew")
 		if len(nameVariants) > 0 {
-			useStandardCrew := fillPlayerService(resp, nameVariants, dateFrom, dateTo, bounds, monthlyCrew)
+			useStandardCrew := fillPlayerService(db, resp, nameVariants, dateFrom, dateTo, bounds, monthlyCrew)
 			crewScope <- useStandardCrew
 			publish("service", map[string]any{
 				"ckey": resp.Ckey, "characters": resp.Characters,
 				"total_shifts": resp.Crew.TotalShifts, "active_days": resp.Crew.ActiveDays,
 				"top_jobs": resp.Crew.TopJobs,
 			})
-			fillPlayerCrewDetails(resp, nameVariants, dateFrom, dateTo, bounds, useStandardCrew, primary)
+			fillPlayerCrewDetails(db, resp, nameVariants, dateFrom, dateTo, bounds, useStandardCrew, primary)
 
 		}
 	}, func(progress Progress) {
 		progress.start(3, total, "awards")
 		if len(nameVariants) > 0 {
-			fillPlayerTargeted(resp, nameVariants, dateFrom, dateTo, bounds)
+			fillPlayerTargeted(db, resp, nameVariants, dateFrom, dateTo, bounds)
 		}
 
-		fillPlayerAwards(resp, nameVariants, dateFrom, dateTo, bounds)
+		fillPlayerAwards(db, resp, nameVariants, dateFrom, dateTo, bounds)
 
-		fillPlayerAntag(resp, dateFrom, dateTo, bounds, monthlyAntag)
+		fillPlayerAntag(db, resp, dateFrom, dateTo, bounds, monthlyAntag)
 		if useStandardCrew, ok := <-crewScope; ok {
 			progress.start(2, total, "deaths")
-			fillPlayerDeaths(resp, nameVariants, dateFrom, dateTo, bounds, monthlyDeaths, useStandardCrew)
+			fillPlayerDeaths(db, resp, nameVariants, dateFrom, dateTo, bounds, monthlyDeaths, useStandardCrew)
 		}
 	})
 	if preview != nil {
@@ -1114,14 +1315,14 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 	return resp, nil
 }
 
-func fillPlayerService(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, monthlyCrew map[int]int) bool {
+func fillPlayerService(db *gorm.DB, resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, monthlyCrew map[int]int) bool {
 	// Decide the fallback once for the entire year, never per month.
 	// DISTINCT keeps duplicate manifest entries from inflating shift counts.
 	var rows []struct {
 		Month, TotalShifts, ActiveDays int
 		Standard                       bool
 	}
-	r.Database.Raw(`
+	db.Raw(`
         WITH matching AS (
             SELECT m.root_id, r.date, m.assigned_role,
                    m.assigned_role IN ? AS standard
@@ -1156,7 +1357,7 @@ func fillPlayerService(resp *PlayerWrappedResponse, variants []string, dateFrom,
 
 	// Top jobs & departments (exclude synthetic MODE role)
 	var jobRows []NameCount
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT assigned_role AS name, COUNT(*)::int AS count
 		FROM (
 			SELECT DISTINCT ON (m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"')) m.assigned_role
@@ -1193,10 +1394,10 @@ func fillPlayerService(resp *PlayerWrappedResponse, variants []string, dateFrom,
 	return useStandardCrew
 }
 
-func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, useStandardCrew bool, primary *PortraitPersona) {
+func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, useStandardCrew bool, primary *PortraitPersona) {
 	crewPos := CrewPositions()
 	// Captain round finishes (scores.captain)
-	r.Database.Raw(`
+	db.Raw(`
 		WITH dedup_scores AS (
 			SELECT DISTINCT ON (root_id) root_id, captain
 			FROM scores
@@ -1218,7 +1419,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 		Species string
 	}
 	if useStandardCrew {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT m.species AS species
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
@@ -1232,7 +1433,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			LIMIT 1;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, crewPos).Scan(&favSpecies)
 	} else {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT m.species AS species
 			FROM manifest_entries m
 			JOIN roots r ON r.round_id = m.root_id
@@ -1254,7 +1455,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 		Cnt       int
 	}
 	if useStandardCrew {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT (EXTRACT(HOUR FROM r.end_time::time)::int - (EXTRACT(HOUR FROM r.end_time::time)::int % 2))::int AS hinterval,
 			       COUNT(DISTINCT m.root_id)::int AS cnt
 			FROM manifest_entries m
@@ -1269,7 +1470,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			LIMIT 1;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, crewPos).Scan(&favHour)
 	} else {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT (EXTRACT(HOUR FROM r.end_time::time)::int - (EXTRACT(HOUR FROM r.end_time::time)::int % 2))::int AS hinterval,
 			       COUNT(DISTINCT m.root_id)::int AS cnt
 			FROM manifest_entries m
@@ -1291,7 +1492,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 	// Leave stats profile (scoped to rounds where the player was in manifest)
 	var leaves []domain.LeaveStats
 	if useStandardCrew {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT DISTINCT ON (l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'))
 				l.root_id, l.name, l.assigned_role, l.leave_type, l.leave_time
 			FROM leave_stats l
@@ -1308,7 +1509,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			ORDER BY l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'), l.id;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, variants, crewPos).Scan(&leaves)
 	} else {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT DISTINCT ON (l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'))
 				l.root_id, l.name, l.assigned_role, l.leave_type, l.leave_time
 			FROM leave_stats l
@@ -1352,7 +1553,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 		Announces int
 		Faxes     int
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT COUNT(*) FILTER (WHERE c.type = 'station')::int AS announces,
 		       COUNT(*) FILTER (WHERE c.type = 'fax-station')::int AS faxes
 		FROM communication_logs c
@@ -1373,7 +1574,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 		Content string
 		Type    string
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT c.id, c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
 		FROM communication_logs c
 		JOIN roots r ON r.round_id = c.root_id
@@ -1412,7 +1613,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 
 	// Combat Buddies (co-occurring crewmates across rounds)
 	var buddyRows []NameCount
-	r.Database.Raw(`
+	db.Raw(`
 		WITH my_rounds AS MATERIALIZED (
 			SELECT DISTINCT m.root_id
 			FROM manifest_entries m
@@ -1450,7 +1651,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 		var topChar struct {
 			Name string
 		}
-		r.Database.Raw(`
+		db.Raw(`
 		SELECT m.name
 		FROM manifest_entries m
 		JOIN roots r ON r.round_id = m.root_id
@@ -1474,7 +1675,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			Gender  string
 			Age     int
 		}
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT
 				(SELECT m.species FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND m.root_id BETWEEN ? AND ? AND lower(m.name) IN ? AND m.species <> '' GROUP BY 1 ORDER BY COUNT(DISTINCT m.root_id) DESC, m.species LIMIT 1) AS species,
 				(SELECT m.gender FROM manifest_entries m JOIN roots r ON r.round_id = m.root_id WHERE r.date BETWEEN ? AND ? AND m.root_id BETWEEN ? AND ? AND lower(m.name) IN ? AND m.gender <> '' GROUP BY 1 ORDER BY COUNT(DISTINCT m.root_id) DESC, m.gender LIMIT 1) AS gender,
@@ -1487,7 +1688,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			ID     int32
 			Flavor string
 		}
-		r.Database.Raw(`
+		db.Raw(`
 			WITH hits AS MATERIALIZED (
 				SELECT m.id, m.root_id, m.flavor
 				FROM manifest_entries m
@@ -1523,7 +1724,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 		WorstDamage      int
 	}
 	if resp.Ckey != "" {
-		r.Database.Raw(`
+		db.Raw(`
 			WITH dedup_scores AS (
 				SELECT DISTINCT ON (root_id) *
 				FROM scores
@@ -1540,7 +1741,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 			WHERE r.date BETWEEN ? AND ?;
 		`, bounds.MinID, bounds.MaxID, resp.Ckey, variants, resp.Ckey, variants, resp.Ckey, variants, resp.Ckey, variants, dateFrom, dateTo).Scan(&scoreAwards)
 	} else {
-		r.Database.Raw(`
+		db.Raw(`
 			WITH dedup_scores AS (
 				SELECT DISTINCT ON (root_id) *
 				FROM scores
@@ -1563,7 +1764,7 @@ func fillPlayerCrewDetails(resp *PlayerWrappedResponse, variants []string, dateF
 	resp.Crew.WorstDamage = scoreAwards.WorstDamage
 }
 
-func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, monthlyDeaths map[int]int, useStandardCrew bool) {
+func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, monthlyDeaths map[int]int, useStandardCrew bool) {
 	var deathAggRows []struct {
 		RootID           int32
 		Date             string
@@ -1580,7 +1781,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		Brain            float64
 	}
 
-	r.Database.Raw(`
+	db.Raw(`
 		WITH dedup_deaths AS (
 			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
 				d.id, d.root_id, r.date::text AS date, r.map, r.mode,
@@ -1676,7 +1877,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	if resp.Crew.TotalShifts > 0 {
 		var diedInManifestRounds int
 		if useStandardCrew {
-			r.Database.Raw(`
+			db.Raw(`
 				SELECT COUNT(DISTINCT m.root_id)::int
 				FROM manifest_entries m
 				JOIN roots r ON r.round_id = m.root_id
@@ -1688,7 +1889,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 				  AND m.assigned_role IN ?;
 			`, variants, dateFrom, dateTo, bounds.MinID, bounds.MaxID, bounds.MinID, bounds.MaxID, variants, CrewPositions()).Scan(&diedInManifestRounds)
 		} else {
-			r.Database.Raw(`
+			db.Raw(`
 				SELECT COUNT(DISTINCT m.root_id)::int
 				FROM manifest_entries m
 				JOIN roots r ON r.round_id = m.root_id
@@ -1709,7 +1910,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 
 	// Top Nemesis (who killed this player most often, excluding self-kills)
 	var nemesisRows []NameCount
-	r.Database.Raw(`
+	db.Raw(`
 		WITH dedup_deaths AS (
 			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
 				d.last_attacker_name
@@ -1736,7 +1937,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	var killVictimRows []struct {
 		MindName string
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
 			d.mind_name
 		FROM deaths d
@@ -1778,7 +1979,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		RoundID          int32
 		LastPhrase       string
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
 			r.map AS map_name,
 			d.death_x AS x,
@@ -1907,7 +2108,7 @@ func fillPlayerDeaths(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 	// The client shuffles the full pool. Collapse duplicate records of the
 	// same line by the same character in one round, including reruns of imports.
 	if len(variants) > 0 {
-		resp.Deaths.LastPhrases, _ = lastWords(dateFrom, dateTo, bounds, variants)
+		resp.Deaths.LastPhrases, _ = lastWordsDB(db, dateFrom, dateTo, bounds, variants)
 	}
 }
 
@@ -1977,6 +2178,10 @@ func RankedPhraseContexts(db *gorm.DB, ids []int32) (map[int32]RankedPhraseConte
 // The station draws a bounded sample, a character gets their full pool.
 // Select the exact death before joining damage and the same round's manifest.
 func lastWords(from, to string, bounds roundBounds, variants []string) ([]QuoteItem, int) {
+	return lastWordsDB(r.Database, from, to, bounds, variants)
+}
+
+func lastWordsDB(db *gorm.DB, from, to string, bounds roundBounds, variants []string) ([]QuoteItem, int) {
 	distinct := "d.root_id, lower(btrim(d.last_phrase))"
 	filter := "AND d.mind_name <> '' AND lower(d.mind_name) <> 'unknown'"
 	order := "ORDER BY md5(round_id::text || last_phrase), round_id, last_phrase LIMIT 160"
@@ -2002,7 +2207,7 @@ func lastWords(from, to string, bounds roundBounds, variants []string) ([]QuoteI
 		)
 		` + lastWordContextSQL + `
 		ORDER BY q.round_id DESC, q.id`
-	r.Database.Raw(query, args...).Scan(&rows)
+	db.Raw(query, args...).Scan(&rows)
 	out := make([]QuoteItem, 0, len(rows))
 	total := 0
 	for _, row := range rows {
@@ -2046,12 +2251,12 @@ func (row lastWordRow) quote() QuoteItem {
 	return q
 }
 
-func fillPlayerTargeted(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds) {
+func fillPlayerTargeted(db *gorm.DB, resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds) {
 	var objRows []struct {
 		Type      string
 		Completed string
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT ro.type, ro.completed
 		FROM role_objectives ro
 		JOIN roles rl ON rl.id = ro.owner_id
@@ -2080,7 +2285,7 @@ func fillPlayerTargeted(resp *PlayerWrappedResponse, variants []string, dateFrom
 	resp.Targeted.ObjectiveTypes = sortNameCountsDesc(typesSlice, 5)
 }
 
-func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds) {
+func fillPlayerAwards(db *gorm.DB, resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds) {
 	// Medals
 	var medalRows []struct {
 		ID         int32
@@ -2093,7 +2298,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		Reason     string
 	}
 	if resp.Ckey != "" && len(variants) > 0 {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT m.id, m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
 			       m.key AS recipient, m.target_name, m.parent_name, m.reason
 			FROM medals m
@@ -2104,7 +2309,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			ORDER BY m.root_id DESC;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey, variants).Scan(&medalRows)
 	} else if resp.Ckey != "" {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT m.id, m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
 			       m.key AS recipient, m.target_name, m.parent_name, m.reason
 			FROM medals m
@@ -2115,7 +2320,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			ORDER BY m.root_id DESC;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&medalRows)
 	} else if len(variants) > 0 {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT m.id, m.root_id AS round_id, r.date::text AS date, m.medal_name AS title,
 			       m.key AS recipient, m.target_name, m.parent_name, m.reason
 			FROM medals m
@@ -2150,7 +2355,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 		Desc      string
 	}
 	if resp.Ckey != "" && len(variants) > 0 {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT a.id, a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
@@ -2160,7 +2365,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			ORDER BY a.root_id DESC;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey, variants).Scan(&achRows)
 	} else if resp.Ckey != "" {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT a.id, a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
@@ -2170,7 +2375,7 @@ func fillPlayerAwards(resp *PlayerWrappedResponse, variants []string, dateFrom, 
 			ORDER BY a.root_id DESC;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, resp.Ckey).Scan(&achRows)
 	} else if len(variants) > 0 {
-		r.Database.Raw(`
+		db.Raw(`
 			SELECT a.id, a.root_id AS round_id, r.date::text AS date, a.title, a.key AS recipient, a.name, a.desc
 			FROM achievements a
 			JOIN roots r ON r.round_id = a.root_id
@@ -2294,7 +2499,7 @@ func applyAntagRounds(resp *PlayerWrappedResponse, roundRoles []antagRound, mont
 
 }
 
-func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bounds roundBounds, monthlyAntag map[int]int) {
+func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo string, bounds roundBounds, monthlyAntag map[int]int) {
 	predicate, identity := antagIdentity(resp)
 	if predicate == "" {
 		return
@@ -2303,7 +2508,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 	teamFactions := TeamAntagFactions()
 	var roundRoles []antagRound
 
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT DISTINCT ON (f.root_id, rl.role_name, f.faction_name)
 			f.root_id AS round_id,
 			f.id AS faction_id,
@@ -2335,7 +2540,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		Total     int
 		Completed int
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT COUNT(*)::int AS total,
 		       COUNT(*) FILTER (WHERE ro.completed IN ?)::int AS completed
 		FROM role_objectives ro
@@ -2351,7 +2556,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 	resp.Antag.ObjectiveRate = roundPct(objCounts.Completed, objCounts.Total)
 
 	// Total TC spent & Ling victims
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT COALESCE(SUM(ui.spent_tc), 0)::int
 		FROM uplink_infos ui
 		JOIN roles rl ON rl.id = ui.role_id
@@ -2360,7 +2565,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+`;
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&resp.Antag.TotalTCSpent)
 
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT COALESCE(SUM(ci.victims_number), 0)::int
 		FROM changeling_infos ci
 		JOIN roles rl ON rl.id = ci.role_id
@@ -2376,7 +2581,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		Wins      int
 		TotalCost int
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT bundlename AS name,
 		       COUNT(*)::int AS count,
 		       COALESCE(SUM(win), 0)::int AS wins,
@@ -2421,7 +2626,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		Wins      int
 		TotalCost int
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT power_name AS name,
 		       COUNT(*)::int AS count,
 		       COALESCE(SUM(win), 0)::int AS wins,
@@ -2460,7 +2665,7 @@ func fillPlayerAntag(resp *PlayerWrappedResponse, dateFrom, dateTo string, bound
 		Wins      int
 		TotalCost int
 	}
-	r.Database.Raw(`
+	db.Raw(`
 		SELECT power_name AS name,
 		       COUNT(*)::int AS count,
 		       COALESCE(SUM(win), 0)::int AS wins,

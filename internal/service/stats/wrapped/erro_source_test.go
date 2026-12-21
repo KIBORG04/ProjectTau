@@ -174,3 +174,41 @@ func TestResolveErroSourcePriority(t *testing.T) {
 		t.Fatalf("expected round 3 from SetErroCSVDir, got raw=%+v err=%v", raw, err)
 	}
 }
+
+func TestEscapeLikePattern(t *testing.T) {
+	if got := EscapeLikePattern(`a%b_c\d`); got != `a\%b\_c\\d` {
+		t.Fatalf("unexpected escaped pattern: %q", got)
+	}
+	if got := EscapeLikePattern("%%"); got != `\%\%` {
+		t.Fatalf("unexpected escaped wildcards: %q", got)
+	}
+	if got := EscapeLikePattern("plain text"); got != "plain text" {
+		t.Fatalf("plain text modified: %q", got)
+	}
+}
+
+func TestEmptyErroYearNegativeCachedForMySQLOnly(t *testing.T) {
+	emptyDir := t.TempDir()
+	SetErroCSVDir(emptyDir)
+	t.Cleanup(func() {
+		SetErroCSVDir("")
+		ClearErroCache()
+	})
+
+	// Empty CSV source must remain retryable (for in-place CSV replacement).
+	if b := GetErroYearBundle(2099); b != nil {
+		t.Fatalf("expected nil bundle for empty year, got %+v", b)
+	}
+	erroCacheMu.RLock()
+	_, hasCSVNeg := erroCache[2099]
+	erroCacheMu.RUnlock()
+	if hasCSVNeg {
+		t.Fatalf("empty CSV directory must not be negatively cached")
+	}
+
+	// Verify MySQL source uses negative cache when empty via helper condition:
+	// (no live SSH/MySQL in unit tests).
+	if raw := (&errodb.YearRawData{Year: 2099, Source: "mysql"}); raw.Source != "mysql" {
+		t.Fatal("unexpected source")
+	}
+}

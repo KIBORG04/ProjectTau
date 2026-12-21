@@ -25,6 +25,8 @@ func setupWrappedTestRouter(t *testing.T) *gin.Engine {
 
 	c.Config.AdminConfig.Login = "testadmin"
 	c.Config.AdminConfig.Password = "testpass"
+	wrappedSearchLimiter.Reset()
+	wrappedReportLimiter.Reset()
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -194,7 +196,7 @@ func TestReportStream(t *testing.T) {
 		{"json", "application/json", "42", false},
 		{"partial", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"partial\":7,\"section\":\"overview\"}\n{\"data\":42}\n", false},
 		{"cold", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"data\":42}\n", false},
-		{"error", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"error\":\"failed\"}\n", true},
+		{"error", "application/x-ndjson", "{\"done\":0,\"stage\":\"overview\",\"total\":11}\n{\"error\":\"внутренняя ошибка сервера\"}\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -204,7 +206,7 @@ func TestReportStream(t *testing.T) {
 			if tc.name == "partial" {
 				ctx.Request.Header.Set("X-Wrapped-Preview", "1")
 			}
-			sendReport(ctx, func(progress wrapped.Progress, preview wrapped.Preview) (any, error) {
+			sendReport(ctx, "test", func(progress wrapped.Progress, preview wrapped.Preview) (any, error) {
 				if progress != nil {
 					progress(0, 11, "overview")
 					if !w.Flushed {
@@ -215,13 +217,103 @@ func TestReportStream(t *testing.T) {
 					preview("overview", 7)
 				}
 				if tc.fail {
-					return nil, errors.New("failed")
+					return nil, errors.New("db secret detail")
 				}
 				return 42, nil
 			})
 			if got := w.Body.String(); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
+			if strings.Contains(w.Body.String(), "db secret detail") {
+				t.Fatal("internal error leaked to client")
+			}
 		})
+	}
+}
+
+func TestWrappedSecurityLimitsAndHeaders(t *testing.T) {
+	r := setupWrappedTestRouter(t)
+
+	// Security headers on /wrapped
+	req := httptest.NewRequest(http.MethodGet, "/wrapped", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("missing X-Content-Type-Options: nosniff")
+	}
+	if rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("missing X-Frame-Options: DENY")
+	}
+	if rec.Header().Get("Referrer-Policy") != "same-origin" {
+		t.Errorf("missing Referrer-Policy: same-origin")
+	}
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Errorf("missing frame-ancestors 'none' in CSP")
+	}
+
+	// Body > 16KB -> 413
+	huge := `{"year":2026,"ckey":"` + strings.Repeat("a", maxWrappedBodyBytes+100) + `"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/wrapped/player", strings.NewReader(huge))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body: expected 413, got %d", rec.Code)
+	}
+
+	// Too many chars (> 25) -> 400
+	chars := make([]string, maxWrappedChars+1)
+	for i := range chars {
+		chars[i] = `"` + "Char" + strings.Repeat("x", i%5) + string(rune('A'+i)) + `"`
+	}
+	body := `{"year":2026,"chars":[` + strings.Join(chars, ",") + `]}`
+	req = httptest.NewRequest(http.MethodPost, "/api/wrapped/player", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("too many chars: expected 400, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Too long ckey -> 400
+	body = `{"year":2026,"ckey":"` + strings.Repeat("a", maxWrappedCkeyRunes+1) + `"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/wrapped/player/characters", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("long ckey: expected 400, got %d", rec.Code)
+	}
+
+	// Too long search query -> 400
+	body = `{"year":2026,"q":"` + strings.Repeat("q", maxWrappedQueryRunes+1) + `"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/wrapped/omnibox", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("long query: expected 400, got %d", rec.Code)
+	}
+
+	// Rate limit on search_character (60/min)
+	wrappedSearchLimiter.Reset()
+	t.Cleanup(wrappedSearchLimiter.Reset)
+	for i := 0; i < 60; i++ {
+		req = httptest.NewRequest(http.MethodPost, "/api/wrapped/search_character", strings.NewReader(`{"year":2026,"q":"a"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "198.51.100.10:1234"
+		rec = httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d: expected 200, got %d", i+1, rec.Code)
+		}
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/wrapped/search_character", strings.NewReader(`{"year":2026,"q":"a"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "198.51.100.10:1234"
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("rate limit: expected 429, got %d", rec.Code)
 	}
 }

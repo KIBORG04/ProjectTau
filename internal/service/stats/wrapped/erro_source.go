@@ -253,6 +253,8 @@ func ClearErroCache() {
 	discoverCacheMu.Lock()
 	discoverCache = make(map[string]cachedDiscoverChars)
 	discoverCacheMu.Unlock()
+
+	clearSearchCaches()
 }
 
 func dirExists(path string) bool {
@@ -380,6 +382,14 @@ func computeAndStoreErroBundle(year int) (*ErroYearBundle, error) {
 	}
 
 	if raw == nil || (raw.Community.Empty() && len(raw.Rounds) == 0 && len(raw.Feedback) == 0 && len(raw.Deaths) == 0) {
+		if tag == "mysql" {
+			erroCacheMu.Lock()
+			erroCache[year] = cachedErroBundle{
+				sourceTag:  tag,
+				retryAfter: time.Now().Add(30 * time.Minute),
+			}
+			erroCacheMu.Unlock()
+		}
 		return nil, nil
 	}
 

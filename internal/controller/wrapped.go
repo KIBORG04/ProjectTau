@@ -1,16 +1,35 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"ssstatistics/internal/service/stats/wrapped"
+)
+
+const (
+	maxWrappedBodyBytes     = 16 << 10
+	maxWrappedChars         = 25
+	maxWrappedCkeyRunes     = 64
+	maxWrappedQueryRunes    = 128
+	maxWrappedCharNameRunes = 128
+	wrappedSearchTimeout    = 10 * time.Second
+	wrappedSemWaitTimeout   = 2 * time.Second
+)
+
+var (
+	wrappedPlayerSem     = make(chan struct{}, 4)
+	wrappedSearchLimiter = newIPRateLimiter(60, time.Minute)
+	wrappedReportLimiter = newIPRateLimiter(30, time.Minute)
 )
 
 func wrappedNoIndexMiddleware(c *gin.Context) {
@@ -19,11 +38,37 @@ func wrappedNoIndexMiddleware(c *gin.Context) {
 	c.Next()
 }
 
+func safeWrappedErrorMessage(scope string, err error) string {
+	log.Printf("[wrapped] %s failed: %v", scope, err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "превышено время ожидания"
+	}
+	return "внутренняя ошибка сервера"
+}
+
+func bindWrappedJSON(c *gin.Context, dst any, allowEOF bool) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxWrappedBodyBytes)
+	err := c.ShouldBindJSON(dst)
+	if err == nil || (allowEOF && errors.Is(err, io.EOF)) {
+		return true
+	}
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "слишком большой запрос"})
+		return false
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+	return false
+}
+
 func validateWrappedYear(year int) (int, bool) {
 	if year == 0 {
 		return wrapped.DefaultYear(), true
 	}
 	if year < 2010 || year > 2100 {
+		return 0, false
+	}
+	if ok, known := wrapped.IsAvailableYear(year); known && !ok {
 		return 0, false
 	}
 	return year, true
@@ -69,7 +114,7 @@ func WrappedGET(c *gin.Context) (int, string, gin.H) {
 func WrappedYearsAPIGET(c *gin.Context) {
 	years, err := wrapped.GetAvailableYears()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("years", err)})
 		return
 	}
 	c.JSON(http.StatusOK, years)
@@ -77,8 +122,7 @@ func WrappedYearsAPIGET(c *gin.Context) {
 
 func WrappedServerAPIPOST(c *gin.Context) {
 	var req wrappedYearRequest
-	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+	if !bindWrappedJSON(c, &req, true) {
 		return
 	}
 	year, ok := validateWrappedYear(req.Year)
@@ -86,15 +130,14 @@ func WrappedServerAPIPOST(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
 	}
-	sendReport(c, func(progress wrapped.Progress, preview wrapped.Preview) (any, error) {
+	sendReport(c, "server", func(progress wrapped.Progress, preview wrapped.Preview) (any, error) {
 		return wrapped.ServerWithPreview(year, progress, preview)
 	})
 }
 
 func WrappedPlayerCharactersAPIPOST(c *gin.Context) {
 	var req wrappedPlayerCharsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+	if !bindWrappedJSON(c, &req, false) {
 		return
 	}
 	year, ok := validateWrappedYear(req.Year)
@@ -107,13 +150,17 @@ func WrappedPlayerCharactersAPIPOST(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "укажите ckey"})
 		return
 	}
+	if utf8.RuneCountInString(rawCkey) > maxWrappedCkeyRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинный ckey"})
+		return
+	}
 	if cached, _ := wrapped.PreparedDossier(year, rawCkey, nil); cached != nil {
 		c.JSON(http.StatusOK, cached)
 		return
 	}
 	res, err := wrapped.DiscoverPlayerCharacters(year, rawCkey)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("player/characters", err)})
 		return
 	}
 	if res.ResolvedCkey == "" {
@@ -125,8 +172,7 @@ func WrappedPlayerCharactersAPIPOST(c *gin.Context) {
 
 func WrappedSearchCharacterAPIPOST(c *gin.Context) {
 	var req wrappedSearchRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+	if !bindWrappedJSON(c, &req, false) {
 		return
 	}
 	year, ok := validateWrappedYear(req.Year)
@@ -135,13 +181,20 @@ func WrappedSearchCharacterAPIPOST(c *gin.Context) {
 		return
 	}
 	q := strings.TrimSpace(req.Query)
-	if utf8.RuneCountInString(q) < 2 {
+	qLen := utf8.RuneCountInString(q)
+	if qLen > maxWrappedQueryRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинный запрос"})
+		return
+	}
+	if qLen < 2 {
 		c.JSON(http.StatusOK, []wrapped.CharacterSearchItem{})
 		return
 	}
-	items, err := wrapped.SearchCharactersInYear(year, q)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), wrappedSearchTimeout)
+	defer cancel()
+	items, err := wrapped.SearchCharactersInYearContext(ctx, year, q)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("search_character", err)})
 		return
 	}
 	c.JSON(http.StatusOK, items)
@@ -149,8 +202,7 @@ func WrappedSearchCharacterAPIPOST(c *gin.Context) {
 
 func WrappedOmniboxAPIPOST(c *gin.Context) {
 	var req wrappedSearchRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+	if !bindWrappedJSON(c, &req, false) {
 		return
 	}
 	year, ok := validateWrappedYear(req.Year)
@@ -159,16 +211,23 @@ func WrappedOmniboxAPIPOST(c *gin.Context) {
 		return
 	}
 	q := strings.TrimSpace(req.Query)
-	if utf8.RuneCountInString(q) < 2 {
+	qLen := utf8.RuneCountInString(q)
+	if qLen > maxWrappedQueryRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинный запрос"})
+		return
+	}
+	if qLen < 2 {
 		c.JSON(http.StatusOK, wrapped.OmniboxResponse{
 			Ckeys:      []wrapped.OmniboxCkeyItem{},
 			Characters: []wrapped.CharacterSearchItem{},
 		})
 		return
 	}
-	res, err := wrapped.SearchOmnibox(year, q)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), wrappedSearchTimeout)
+	defer cancel()
+	res, err := wrapped.SearchOmniboxContext(ctx, year, q)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("omnibox", err)})
 		return
 	}
 	c.JSON(http.StatusOK, res)
@@ -176,8 +235,7 @@ func WrappedOmniboxAPIPOST(c *gin.Context) {
 
 func WrappedPlayerAPIPOST(c *gin.Context) {
 	var req wrappedPlayerRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный запрос"})
+	if !bindWrappedJSON(c, &req, false) {
 		return
 	}
 	year, ok := validateWrappedYear(req.Year)
@@ -186,12 +244,31 @@ func WrappedPlayerAPIPOST(c *gin.Context) {
 		return
 	}
 	rawCkey := strings.TrimSpace(req.Ckey)
+	if utf8.RuneCountInString(rawCkey) > maxWrappedCkeyRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинный ckey"})
+		return
+	}
 
+	seenChars := make(map[string]struct{}, len(req.Chars))
 	var explicitChars []string
 	for _, item := range req.Chars {
 		item = strings.TrimSpace(item)
-		if item != "" {
-			explicitChars = append(explicitChars, item)
+		if item == "" {
+			continue
+		}
+		if utf8.RuneCountInString(item) > maxWrappedCharNameRunes {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинное имя персонажа"})
+			return
+		}
+		key := strings.ToLower(item)
+		if _, dup := seenChars[key]; dup {
+			continue
+		}
+		seenChars[key] = struct{}{}
+		explicitChars = append(explicitChars, item)
+		if len(explicitChars) > maxWrappedChars {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "слишком много персонажей в запросе"})
+			return
 		}
 	}
 
@@ -200,7 +277,27 @@ func WrappedPlayerAPIPOST(c *gin.Context) {
 		return
 	}
 
-	sendReport(c, func(progress wrapped.Progress, preview wrapped.Preview) (any, error) {
+	if _, cached := wrapped.PreparedDossier(year, rawCkey, explicitChars); cached != nil {
+		sendReport(c, "player", func(wrapped.Progress, wrapped.Preview) (any, error) {
+			return cached, nil
+		})
+		return
+	}
+
+	timer := time.NewTimer(wrappedSemWaitTimeout)
+	select {
+	case wrappedPlayerSem <- struct{}{}:
+		timer.Stop()
+		defer func() { <-wrappedPlayerSem }()
+	case <-timer.C:
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "сервер занят, повторите запрос чуть позже"})
+		return
+	case <-c.Request.Context().Done():
+		timer.Stop()
+		return
+	}
+
+	sendReport(c, "player", func(progress wrapped.Progress, preview wrapped.Preview) (any, error) {
 		if _, cached := wrapped.PreparedDossier(year, rawCkey, explicitChars); cached != nil {
 			return cached, nil
 		}
@@ -210,11 +307,11 @@ func WrappedPlayerAPIPOST(c *gin.Context) {
 
 // Streaming is opt-in. Validation happens before the first flush, so malformed
 // requests still get a regular HTTP 400. A final frame carries data or an error.
-func sendReport(c *gin.Context, build func(wrapped.Progress, wrapped.Preview) (any, error)) {
+func sendReport(c *gin.Context, scope string, build func(wrapped.Progress, wrapped.Preview) (any, error)) {
 	if c.GetHeader("Accept") != "application/x-ndjson" {
 		data, err := build(nil, nil)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage(scope, err)})
 			return
 		}
 		c.JSON(http.StatusOK, data)
@@ -240,7 +337,7 @@ func sendReport(c *gin.Context, build func(wrapped.Progress, wrapped.Preview) (a
 		}
 	}, preview)
 	if err != nil {
-		_ = encoder.Encode(gin.H{"error": err.Error()})
+		_ = encoder.Encode(gin.H{"error": safeWrappedErrorMessage(scope, err)})
 		return
 	}
 	_ = encoder.Encode(gin.H{"data": data})

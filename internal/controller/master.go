@@ -1,12 +1,47 @@
 package controller
 
 import (
+	"net/http"
+	"strings"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	c "ssstatistics/internal/config"
 	"ssstatistics/internal/service/stats/api"
 	"ssstatistics/internal/service/stats/general"
 	"ssstatistics/internal/service/stats/wrapped"
 )
+
+const defaultCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://mc.yandex.ru https://mc.yandex.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://mc.yandex.ru https://mc.yandex.com; connect-src 'self' https://mc.yandex.ru https://mc.yandex.com; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
+func securityHeadersMiddleware(ctx *gin.Context) {
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	ctx.Header("X-Frame-Options", "DENY")
+	ctx.Header("Referrer-Policy", "same-origin")
+	ctx.Header("Content-Security-Policy", defaultCSP)
+	ctx.Next()
+}
+
+func staticFileGuardMiddleware(ctx *gin.Context) {
+	p := strings.ToLower(ctx.Request.URL.Path)
+	if p == "/web/static/data/state.json" ||
+		(strings.HasPrefix(p, "/web/static/") && (strings.HasSuffix(p, ".yaml") || strings.HasSuffix(p, ".yml"))) {
+		ctx.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	ctx.Next()
+}
+
+func parseTrustedProxies(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		p := strings.TrimSpace(part)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 var router *gin.Engine
 
@@ -21,6 +56,8 @@ func runUpdateDB(c *gin.Context) {
 }
 
 func initializeRoutes() {
+	router.Use(securityHeadersMiddleware, staticFileGuardMiddleware)
+
 	GET := func(f func(*gin.Context) (int, string, gin.H)) func(*gin.Context) {
 		return func(c *gin.Context) {
 			general.BasicGET(c, f)
@@ -161,12 +198,15 @@ func initializeRoutes() {
 
 	wrappedRoute := apiRoute.Group("/wrapped", wrappedNoIndexMiddleware)
 	{
+		searchLimit := wrappedSearchLimiter.Middleware("слишком много запросов поиска, повторите позже")
+		reportLimit := wrappedReportLimiter.Middleware("слишком много запросов отчёта, повторите позже")
+
 		wrappedRoute.GET("/years", WrappedYearsAPIGET)
-		wrappedRoute.POST("/server", WrappedServerAPIPOST)
-		wrappedRoute.POST("/player/characters", WrappedPlayerCharactersAPIPOST)
-		wrappedRoute.POST("/search_character", WrappedSearchCharacterAPIPOST)
-		wrappedRoute.POST("/omnibox", WrappedOmniboxAPIPOST)
-		wrappedRoute.POST("/player", WrappedPlayerAPIPOST)
+		wrappedRoute.POST("/server", reportLimit, WrappedServerAPIPOST)
+		wrappedRoute.POST("/player/characters", reportLimit, WrappedPlayerCharactersAPIPOST)
+		wrappedRoute.POST("/search_character", searchLimit, WrappedSearchCharacterAPIPOST)
+		wrappedRoute.POST("/omnibox", searchLimit, WrappedOmniboxAPIPOST)
+		wrappedRoute.POST("/player", reportLimit, WrappedPlayerAPIPOST)
 	}
 
 	// Group using gin.BasicAuth() middleware
@@ -193,15 +233,32 @@ func initializeRoutes() {
 
 func Run() {
 	router = gin.Default()
-	err := router.SetTrustedProxies([]string{c.Config.Proxy})
-	if err != nil {
-		panic(err)
+	proxies := parseTrustedProxies(c.Config.Proxy)
+	if len(proxies) == 0 {
+		if err := router.SetTrustedProxies(nil); err != nil {
+			panic(err)
+		}
+	} else {
+		if err := router.SetTrustedProxies(proxies); err != nil {
+			panic(err)
+		}
 	}
 	router.LoadHTMLGlob("web/templates/*")
+	router.Use(staticFileGuardMiddleware)
 	router.Static("/web/static/", "./web/static")
 
 	initializeRoutes()
 
 	go wrapped.RunDossierCache()
-	router.Run(":8080")
+	srv := &http.Server{
+		Addr:              ":8080",
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+	}
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		panic(err)
+	}
 }
