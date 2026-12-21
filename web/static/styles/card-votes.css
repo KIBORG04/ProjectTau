@@ -35,11 +35,10 @@ card-vote output {
     font-size: .85rem;
 }
 .vote-hotspot { position: relative; min-width: 0; }
-.vote-hotspot card-vote { position: absolute; right: .5rem; top: .45rem; }
-.vote-hotspot:has(card-vote) .hm-hotspot-head {
-    padding-right: 7rem;
-    flex-wrap: wrap;
-    min-height: 32px;
+.vote-hotspot card-vote { position: absolute; right: .5rem; bottom: .45rem; top: auto; }
+.vote-hotspot:has(card-vote) .hm-hotspot-quote {
+    padding-right: 6.5rem;
+    min-height: 1.85rem;
 }
 .ballot-tools a, #ballot-admin button {
     display: inline-flex;
@@ -126,6 +125,7 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
 @media (max-width: 760px) {
     .ballot-columns { grid-template-columns: minmax(0, 1fr); }
     body card-vote button { width: 30px; height: 30px; }
+    .vote-hotspot:has(card-vote) .hm-hotspot-quote { padding-right: 7.2rem; }
 }
 @media (max-width: 480px) {
     .ballot-columns li > div:has(card-vote) { grid-template-columns: minmax(0, 1fr) auto; }
