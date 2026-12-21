@@ -19,6 +19,7 @@
         <div>
             <h1>Раунд № {{ .root.RoundID }}</h1>
             <dl class="round-facts">
+                <div><dt>Дата</dt><dd>{{ if .roundDate }}<time datetime="{{ .roundDate }}">{{ .roundDate }}</time>{{ else }}—{{ end }}</dd></div>
                 <div><dt>Карта</dt><dd>{{ or .root.Map "—" }}</dd></div>
                 <div><dt>Режим</dt><dd>{{ or .root.Mode "—" }}</dd></div>
                 <div><dt>Длительность</dt><dd>{{ or .root.Duration "—" }}</dd></div>

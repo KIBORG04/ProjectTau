@@ -1,8 +1,14 @@
 {{ template "header.html" . }}
 
 <section class="page-file">
-    <header class="page-heading">
-        <h1>Досье игрока{{ if .ckey }} · {{ .ckey }}{{ end }}</h1>
+    <header class="personnel-file personnel-compact">
+        <div class="personnel-head"><span>ЦК &nbsp; // &nbsp; Досье игрока</span><span>TAU CETI</span></div>
+        <div class="personnel-copy">
+            <div class="personnel-meta"><span>Архив персонала</span><span id="playerInfo"></span></div>
+            <h1 class="personnel-name">{{ .ckey }}</h1>
+            <div id="playerWrappedLink"></div>
+        </div>
+        <div class="personnel-photo"><img id="profile-portrait" alt=""></div>
     </header>
 
 
@@ -55,14 +61,16 @@
     </div>
     <div class="row tab-content">
         <div class="tab-pane fade show active" id="main" role="tabpanel" aria-labelledby="main-tab">
-            <div class="row">
-                <div id="playerInfo" class="mb-2">
-                </div>
-            </div>
             <div class="case-card-grid">
                 <section class="case-card evidence-slip">
-                    <h2>Персонажи</h2>
-                    <div id="characters">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                        <h2 class="mb-0">Персонажи <span id="character-total"></span></h2>
+                        <select class="form-select form-select-sm w-auto" id="character-period" aria-label="Период смен персонажей" disabled>
+                            <option value="">Все годы</option>
+                        </select>
+                    </div>
+                    <input type="search" id="character-filter" class="form-control form-control-sm mb-2" placeholder="Найти по имени" aria-label="Имя персонажа">
+                    <div id="characters" aria-live="polite">
                         <div class="spinner-border" role="status"></div>
                     </div>
                 </section>
@@ -103,39 +111,108 @@
 </div>
 </section>
 
+<script src="/web/static/scripts/personnel.js?v=20261215.10"></script>
 <script>
-    const playerCkey = window.location.pathname.split("/").pop();
+    const playerCkey = decodeURIComponent(window.location.pathname.split("/").pop() || "");
+    showPersonnelPortrait(document.getElementById("profile-portrait"), playerCkey);
+    if (playerCkey) {
+        const wrappedBtn = $(
+            `<a href="/wrapped" class="btn btn-sm btn-primary">` +
+            `<i class="fa-solid fa-folder-open me-1" aria-hidden="true"></i>Открыть итоги года</a>`
+        );
+        wrappedBtn.on("click", function () {
+            try {
+                sessionStorage.setItem("wrapped_pending_ckey", playerCkey);
+            } catch (e) { /* ignore storage errors */ }
+        });
+        $("#playerWrappedLink").empty().append(wrappedBtn);
+    }
     $("#characters").ready(function () {
         $.ajax({
             url: `/api/player/crawler`,
             data: {ckey: playerCkey},
         })
-        $.ajax({
-            url: `/api/player/characters`,
-            data: {ckey: playerCkey},
-            success: outputFoundByCkeyChars,
-            error: function (jqXHR) {
-                error(jqXHR, "#characters")
-            },
-        })
+        loadProfileCharacters();
     });
 
-    function outputFoundByCkeyChars(data) {
-        let html = `<div class="row">`;
-        const itemsNum = 16;
-        for (let cols = 0; cols < Math.floor((data.length - 1) / itemsNum) + 1; cols++) {
-            html += `<div class="col"><ul class="list-group list-group-flush">`;
-            for (let i = itemsNum * cols; i < Math.min(itemsNum + itemsNum * cols, data.length); i++) {
-                html += `
-                <li class="list-group-item">
-                    ${data[i].MindName}
-                </li>`;
-            }
-            html += `</ul></div>`;
-        }
-        html += "</div>"
-        $('#characters').html(html);
+    const period = document.getElementById("character-period");
+    const filter = document.getElementById("character-filter");
+    const roster = document.getElementById("characters");
+    const total = document.getElementById("character-total");
+    const rosters = new Map();
+    let latestYear;
+    let profileAchievements = [];
+    function updateProfilePortrait() {
+        const data = rosters.get(Number(period.value) || latestYear);
+        const persona = period.value ? data?.year_persona : data?.all_persona;
+        showPersonnelPortrait(document.getElementById("profile-portrait"), playerCkey, {
+            crew: {favorite_bio: persona, top_jobs: persona?.job ? [{name: persona.job}] : []},
+            targeted: {achievements: profileAchievements}
+        });
     }
+
+    async function loadProfileCharacters() {
+        period.disabled = true;
+        total.textContent = "";
+        roster.textContent = "Загружаем манифест…";
+        try {
+            if (!latestYear) {
+                const years = await $.getJSON("/api/wrapped/years");
+                if (!years.length) throw new Error("empty archive");
+                latestYear = years[0].year;
+                for (const {year} of years) period.add(new Option(year, year));
+                period.value = String(latestYear);
+            }
+            const year = Number(period.value) || latestYear;
+            if (!rosters.has(year)) {
+                const data = await $.ajax({
+                    url: "/api/wrapped/player/characters", method: "POST",
+                    contentType: "application/json",
+                    data: JSON.stringify({ckey: playerCkey, year}),
+                });
+                rosters.set(year, data);
+            }
+            updateProfilePortrait();
+            renderProfileCharacters();
+        } catch (err) {
+            roster.textContent = err.status === 404 ? "Игрок не найден." : "Не удалось загрузить манифест.";
+            const retry = document.createElement("button");
+            retry.className = "btn btn-sm btn-link";
+            retry.textContent = "Повторить";
+            retry.onclick = loadProfileCharacters;
+            roster.append(retry);
+        } finally {
+            period.disabled = false;
+        }
+    }
+
+    function renderProfileCharacters() {
+        const rows = rosters.get(Number(period.value) || latestYear)?.characters;
+        if (!rows) return;
+        const key = period.value ? "shifts_in_year" : "total_shifts";
+        const query = filter.value.trim().toLowerCase();
+        const matches = rows.filter(c => c[key] > 0 && c.name.toLowerCase().includes(query))
+            .sort((a,b) => b[key] - a[key] || a.name.localeCompare(b.name));
+        total.textContent = "· " + matches.length;
+        const list = document.createElement("ul");
+        list.className = "player-roster";
+        for (const ch of matches) {
+            const li = document.createElement("li");
+            const name = document.createElement("span");
+            name.textContent = ch.name;
+            const count = document.createElement("b");
+            const n = ch[key];
+            const suffix = n % 100 >= 11 && n % 100 <= 14 ? "смен" :
+                n % 10 === 1 ? "смена" : [2,3,4].includes(n % 10) ? "смены" : "смен";
+            count.textContent = n.toLocaleString("ru-RU") + " " + suffix;
+            li.append(name, count);
+            list.append(li);
+        }
+        roster.replaceChildren(matches.length ? list : query ? "Совпадений нет." : "В этом периоде нет смен в манифесте.");
+    }
+
+    period.addEventListener("change", loadProfileCharacters);
+    filter.addEventListener("input", renderProfileCharacters);
 
     $("#roles").ready(function () {
         $.ajax({
@@ -148,35 +225,50 @@
         })
     });
 
+    function escHtml(value) {
+        return String(value ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
     function outputCkeyRoles(data) {
-        let html = `
-       <div class="table-responsive"><table id="ckey-roles-table" class="table table-sm table-hover">
-       <thead>
-       <tr>
-       <th scope="col">Роль</th>
-       <th scope="col">Раундов</th>
-       <th scope="col">Побед</th>
-       <th scope="col">Винрейт</th>
-       </tr>
-       </thead>`;
-        for (const indx in data) {
+        const wrapper = document.createElement("div");
+        wrapper.className = "table-responsive";
+        const table = document.createElement("table");
+        table.id = "ckey-roles-table";
+        table.className = "table table-sm table-hover";
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        for (const label of ["Роль", "Раундов", "Побед", "Винрейт"]) {
+            const th = document.createElement("th");
+            th.scope = "col";
+            th.textContent = label;
+            headRow.append(th);
+        }
+        thead.append(headRow);
+        const tbody = document.createElement("tbody");
+        for (const row of (data || [])) {
             let color = "table-secondary";
-            const winrate = data[indx].Wins * 100 / data[indx].Count;
+            const winrate = row.Count ? (row.Wins * 100 / row.Count) : 0;
             if (winrate >= 75)
                 color = "table-success";
             else if (winrate < 40)
                 color = "table-danger";
-            html += `
-            <tr class=${color} >
-                <td>${data[indx].RoleName}</td>
-                <td>${data[indx].Count}</td>
-                <td>${data[indx].Wins}</td>
-                <td>${Math.round(winrate)}%</td>
-            </tr>
-            `;
+            const tr = document.createElement("tr");
+            tr.className = color;
+            for (const val of [row.RoleName, row.Count, row.Wins, Math.round(winrate) + "%"]) {
+                const td = document.createElement("td");
+                td.textContent = String(val ?? "");
+                tr.append(td);
+            }
+            tbody.append(tr);
         }
-        html += `</table></div>`;
-        $('#roles').html(html);
+        table.append(thead, tbody);
+        wrapper.append(table);
+        document.getElementById("roles").replaceChildren(wrapper);
         $(`#ckey-roles-table`).DataTable({
             info: false,
             pageLength: 18,
@@ -197,34 +289,44 @@
     });
 
     function outputCkeyRounds(data) {
-        let html = `
-        <div class="table-responsive">
-        <table class="table table-sm table-hover" id="last-rounds-table">
-       <thead>
-       <tr>
-       <th scope="col">ID</th>
-       <th scope="col">Дата</th>
-       <th scope="col">Фракция</th>
-       <th scope="col">Роль</th>
-       <th scope="col">Результат</th>
-       </tr>
-       </thead>`;
-        for (const indx in data) {
-            const color = !!data[indx].Win ? "table-success" : "table-danger";
-            const resultWord = !!data[indx].Win ? "Победа" : "Поражение";
-            html += `
-            <tr class=${color}>
-                <td><a class="btn btn-primary btn-lg btn-sm" role="button" href="/round/${data[indx].RoundId}">${data[indx].RoundId}</a></td>
-                <td>${data[indx].Date}</td>
-                <td>${data[indx].FactionName}</td>
-                <td>${data[indx].RoleName}</td>
-                <td>${resultWord}</td>
-            </tr>
-            `;
+        const wrapper = document.createElement("div");
+        wrapper.className = "table-responsive";
+        const table = document.createElement("table");
+        table.className = "table table-sm table-hover";
+        table.id = "last-rounds-table";
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        for (const label of ["ID", "Дата", "Фракция", "Роль", "Результат"]) {
+            const th = document.createElement("th");
+            th.scope = "col";
+            th.textContent = label;
+            headRow.append(th);
         }
-        html += `</table></div>`;
-
-        $('#lastRounds').html(html);
+        thead.append(headRow);
+        const tbody = document.createElement("tbody");
+        for (const row of (data || [])) {
+            const color = !!row.Win ? "table-success" : "table-danger";
+            const resultWord = !!row.Win ? "Победа" : "Поражение";
+            const tr = document.createElement("tr");
+            tr.className = color;
+            const idTd = document.createElement("td");
+            const link = document.createElement("a");
+            link.className = "btn btn-primary btn-lg btn-sm";
+            link.setAttribute("role", "button");
+            link.href = "/round/" + encodeURIComponent(row.RoundId);
+            link.textContent = String(row.RoundId ?? "");
+            idTd.append(link);
+            tr.append(idTd);
+            for (const val of [row.Date, row.FactionName, row.RoleName, resultWord]) {
+                const td = document.createElement("td");
+                td.textContent = String(val ?? "");
+                tr.append(td);
+            }
+            tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        wrapper.append(table);
+        document.getElementById("lastRounds").replaceChildren(wrapper);
 
         $(`#last-rounds-table`).DataTable({
             info: false,
@@ -329,8 +431,10 @@
         html += `<div class="row mt-3">`;
         html += `<div class="nav flex-column nav-pills col-auto" id="v-pills-tab" role="tablist" aria-orientation="vertical">`
         let firstElemShown = false;
-        Object.keys(aggregateDate).map((str) => {
-            const roleId = str.replace(/\s/g, '');
+        const roleKeys = Object.keys(aggregateDate);
+        const roleDomId = (str, idx) => `${idName}-role-${str.replace(/[^a-z0-9_-]/g, '')}-${idx}`;
+        roleKeys.forEach((str, idx) => {
+            const roleId = roleDomId(str, idx);
             html += `<button
                 type="button"
                 role="tab"
@@ -340,7 +444,7 @@
                 data-bs-target="#${roleId}"
                 aria-expanded="${!firstElemShown ? "true" : "false"}"
                 aria-controls="${roleId}">
-                ${str}
+                ${escHtml(str)}
                 </button>`;
             firstElemShown = true;
         });
@@ -348,11 +452,11 @@
 
         html += `<div class="tab-content col" id="v-pills-tabContent">`;
         firstElemShown = false;
-        for (const roleName in aggregateDate) {
-            const roleId = roleName.replace(/\s/g, '');
+        roleKeys.forEach((roleName, idx) => {
+            const roleId = roleDomId(roleName, idx);
             html += `<div class="tab-pane fade ${!firstElemShown ? "show active" : ""}" id="${roleId}" role="tabpanel" aria-labelledby="${roleId}-tab">`;
             firstElemShown = true;
-            html += `<div class="fs-5 badge bg-secondary text-wrap text-capitalize">${roleName}</div>`;
+            html += `<div class="fs-5 badge bg-secondary text-wrap text-capitalize">${escHtml(roleName)}</div>`;
             html += `<div class="table-responsive">`
             html += `<table id="${roleId}-table" class="table table-sm table-hover">`;
             html += `<thead><tr>`;
@@ -368,18 +472,18 @@
                     color = "table-success";
                 else if (buy.Winrate < 40)
                     color = "table-danger";
-                html += `<tr class=${color}>`;
-                html += `<td>${buy.PowerName}</td>`;
-                html += `<td>${buy.Count}</td>`;
-                html += `<td>${buy.Wins}</td>`;
-                html += `<td>${buy.Winrate}%</td>`;
+                html += `<tr class="${color}">`;
+                html += `<td>${escHtml(buy.PowerName)}</td>`;
+                html += `<td>${escHtml(buy.Count)}</td>`;
+                html += `<td>${escHtml(buy.Wins)}</td>`;
+                html += `<td>${escHtml(buy.Winrate)}%</td>`;
                 html += `</tr>`;
             }
             html += `</tbody>`
             html += `</table>`
             html += `</div>`
             html += `</div>`
-        }
+        });
         html += `</div>`;
         html += `</div>`;
         html += `</div>`;
@@ -398,24 +502,43 @@
     });
 
     function outputAchievementsChars(data) {
-        let html = ``;
+        const rows = data || [];
+        profileAchievements = rows.map(a => ({title: a.Title}));
+        updateProfilePortrait();
+        const frag = document.createDocumentFragment();
 
-        for (const achievement of data) {
-            html += `
-            <div class="card mt-2" style="width: 30rem;">
-                <div class="card-header">
-                  <b>${achievement.Title}</b>
-                </div>
-                <div class="card-body">
-                  ${unescape(achievement.Desc)}
-                </div>
-                <footer class="blockquote-footer text-end me-1">
-                  ${achievement.Name} в раунде <a href="/round/${achievement.RoundId}">#${achievement.RoundId}</a> (${achievement.Date.replace(/T00:00:00Z/g,'')})
-                </footer>
-            </div>`;
+        for (const achievement of rows) {
+            const card = document.createElement("div");
+            card.className = "card mt-2";
+            card.style.width = "30rem";
+
+            const header = document.createElement("div");
+            header.className = "card-header";
+            const title = document.createElement("b");
+            title.textContent = String(achievement.Title ?? "");
+            header.append(title);
+
+            const body = document.createElement("div");
+            body.className = "card-body";
+            body.textContent = unescape(achievement.Desc);
+
+            const footer = document.createElement("footer");
+            footer.className = "blockquote-footer text-end me-1";
+            const roundLink = document.createElement("a");
+            roundLink.href = "/round/" + encodeURIComponent(achievement.RoundId);
+            roundLink.textContent = "#" + String(achievement.RoundId ?? "");
+            const dateText = String(achievement.Date ?? "").replace(/T00:00:00Z/g, '');
+            footer.append(
+                String(achievement.Name ?? "") + " в раунде ",
+                roundLink,
+                " (" + dateText + ")"
+            );
+
+            card.append(header, body, footer);
+            frag.append(card);
         }
 
-        $('#achievements').html(html);
+        document.getElementById("achievements").replaceChildren(frag);
     }
 
     $("#playerInfo").ready(function () {
@@ -424,20 +547,14 @@
             data: {ckey: playerCkey},
             success: outputPlayerMMR,
             error: function (jqXHR) {
-                error(jqXHR, "#playerInfo")
+                $("#playerInfo").text("MMR недоступен");
             },
         })
     });
 
     function outputPlayerMMR(data) {
-        let html = ``;
-        html += `
-            <ul class="list-group list-group-flush">
-                <div class="fs-5 badge bg-secondary text-wrap nav-fill">
-                    ${playerCkey} MMR: ${data.pop().Mmr}
-                </div>
-            </ul>`;
-        $('#playerInfo').html(html);
+        const mmr = data?.at(-1)?.Mmr;
+        $("#playerInfo").text(mmr == null ? "" : "MMR " + mmr);
     }
 
 
@@ -445,12 +562,16 @@
         let errorMsg = JSON.stringify(jqXHR.responseJSON);
         if (jqXHR.responseJSON?.error === "nothing found")
             errorMsg = "Персонаж в БД не найден!";
-        const msg = `<div class="alert alert-danger mt-3" role="alert">${errorMsg}</div>`;
-        $(elem).html(msg);
+        const div = document.createElement("div");
+        div.className = "alert alert-danger mt-3";
+        div.setAttribute("role", "alert");
+        div.textContent = errorMsg || "Ошибка загрузки данных.";
+        $(elem).empty().append(div);
     }
 
     function unescape(str) {
-        return str.replace(/&amp;#34;/g, '"')
+        if (str == null) return "";
+        return String(str).replace(/&amp;#34;/g, '"')
             .replace(/&amp;/g, '&')
             .replace(/&lt;/g, '<')
             .replace(/&gt;/g, '>')

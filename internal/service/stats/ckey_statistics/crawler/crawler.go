@@ -3,8 +3,10 @@ package crawler
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"ssstatistics/internal/config"
@@ -85,25 +87,29 @@ func setCrawlerStats(player *domain.Player) error {
 	return nil
 }
 
+var crawlerHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 func requestGET(ckey string) ([]crawlerResponse, error) {
-	resp, err := http.Get(Url + ckey)
+	resp, err := crawlerHTTPClient.Get(Url + url.QueryEscape(ckey))
 
 	loggerGet.Println(ckey)
 	if err != nil {
 		return nil, err
 	}
+	defer resp.Body.Close()
+
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("status code %d", resp.StatusCode)
 	}
 
 	var stats []crawlerResponse
-	err = json.NewDecoder(resp.Body).Decode(&stats)
+	err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&stats)
 	if err != nil {
-		return nil, fmt.Errorf("json: %s\nparse error: %s", resp.Body, err)
+		return nil, fmt.Errorf("crawler json parse error: %w", err)
 	}
 
 	// skip first useless data
-	if stats[0].Servername == "" && stats[0].Count == "" {
+	if len(stats) > 0 && stats[0].Servername == "" && stats[0].Count == "" {
 		stats = stats[1:]
 	}
 

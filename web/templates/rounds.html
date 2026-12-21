@@ -56,7 +56,7 @@
             <span>Время по Москве</span></header>
         <div id="titles-block" class="mb-2" style="display: none">
             <button id="close-titles" class="btn btn-outline-secondary btn-sm" type="button">Закрыть титры</button>
-            <iframe id="titles" title="Титры раунда"></iframe>
+            <iframe id="titles" title="Титры раунда" sandbox="" style="width:100%;height:70vh;min-height:480px;"></iframe>
         </div>
         <div class="table-responsive">
             <table id="rounds" class="table table-sm table-hover table-striped">
@@ -103,36 +103,28 @@
         const panel = document.getElementById('titles-block');
         const frame = document.getElementById('titles');
 
-        function fitTitles() {
-            if (panel.style.display === 'none') return;
-            frame.style.height = 'auto';
-            frame.style.height = (frame.contentDocument.body.scrollHeight + 30) + 'px';
-        }
-
         $('.open-titles').on('click', function () {
             $.getJSON('/api/completion_html_by', { id: this.id }, function (data) {
                 panel.style.display = 'block';
-                const doc = frame.contentDocument;
-                const stylesheet = doc.createElement('link');
-                stylesheet.rel = 'stylesheet';
-                stylesheet.href = '/web/static/styles/tauceti.css?v=20261207.2';
-                stylesheet.addEventListener('load', fitTitles);
-                doc.head.replaceChildren(stylesheet);
-                $(doc.body).html(data.html);
-                fitTitles();
-                Promise.allSettled([...doc.images].map(image => image.decode())).then(fitTitles);
+                frame.srcdoc = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/web/static/styles/tauceti.css?v=20261207.2"><body>' + (data.html || '') + '</body>';
             });
         });
 
         $('#close-titles').on('click', function () {
             panel.style.display = 'none';
+            frame.srcdoc = '';
         });
-        window.addEventListener('resize', fitTitles);
     });
 
     $("#round-search").on("submit", function (event) {
         event.preventDefault();
-        window.open("/round/" + $("#input_round").val(), "_blank", "noopener");
+        window.open("/round/" + encodeURIComponent($("#input_round").val().trim()), "_blank", "noopener");
+    });
+
+    document.querySelectorAll('#rounds tbody td:nth-child(2)').forEach(function (td) {
+        if (td.textContent) {
+            td.textContent = td.textContent.replace(/T00:00:00Z/g, '');
+        }
     });
 
     $(function () {
@@ -143,9 +135,6 @@
             order: [[0, 'desc']]
         });
     });
-
-    var replaced = $("#rounds").html().replace(/T00:00:00Z/g, '');
-    $("#rounds").html(replaced);
 </script>
 
 <script src="/web/static/scripts/round-board.js" defer></script>

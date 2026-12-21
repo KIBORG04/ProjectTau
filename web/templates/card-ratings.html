@@ -1,0 +1,16 @@
+{{ template "header.html" . }}
+<link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261220.4">
+<script defer src="/web/static/scripts/card-votes.js?v=20261220.4"></script>
+<section class="page-file" id="card-ratings">
+    <header class="page-heading">
+        <h1>Карточки экипажа</h1>
+        <p>За всё время · лайки минус дизлайки. В списки попадают только карточки с оценками.</p>
+    </header>
+    <nav class="ballot-tools" aria-label="Вид карточки"></nav>
+    <p role="status"></p>
+    <div class="ballot-columns">
+        <section><h2>Топ-10</h2><ol></ol></section>
+        <section><h2>Антитоп-10</h2><ol></ol></section>
+    </div>
+</section>
+{{ template "footer.html" . }}

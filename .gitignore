@@ -11,3 +11,9 @@ depersonalization.yaml
 # Online Stats generated data
 web/static/data/online_stats.json
 web/static/data/state.json
+
+# Local aggregate ERRO exports
+config/erro_stats/
+
+# Local raw ERRO CSV dumps for offline/dev testing
+config/erro_csv/

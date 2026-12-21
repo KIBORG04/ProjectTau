@@ -5,10 +5,15 @@ remote_db:
   user: "user"
   password: "password"
   dbname: "dbname"
+  # Optional MySQL TLS profile ("true", "skip-verify", "preferred", or empty inside SSH tunnel)
+  tls: ""
   ssh_host: "example.com"
   ssh_port: 22
   ssh_user: "ssh_user"
   ssh_public_key: "path/to/private_key"
+  # Provide either ssh_known_hosts or ssh_host_key (authorized_keys format) for host verification
+  ssh_known_hosts: "path/to/known_hosts"
+  ssh_host_key: ""
 
 output_path: "web/static/data/online_stats.json"
-state_path: "web/static/data/state.json"
+state_path: "data/online_stats_state.json"

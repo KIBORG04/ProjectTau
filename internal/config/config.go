@@ -22,6 +22,7 @@ type GlobalConfig struct {
 		Password string `yaml:"password"`
 	} `yaml:"admin"`
 	TelegramBot struct {
+		PlayerBotToken string `yaml:"playerBotToken"`
 		Token          string `yaml:"token"`
 		TrustedChatIDs []int  `yaml:"trustedChatIDs"`
 	} `yaml:"telegram"`

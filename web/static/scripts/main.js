@@ -84,6 +84,8 @@ function unescape(str) {
         .replace(/&#039;/g, "'")
 }
 
+const dispatchPapers = ['cream', 'blue', 'rose', 'green'];
+
 function createDispatchLoader(id, label, describe) {
     const note = document.getElementById(id);
     const heading = document.createElement('h3');
@@ -99,14 +101,18 @@ function createDispatchLoader(id, label, describe) {
     header.append(heading, refresh);
     const details = document.createElement('div');
     details.setAttribute('aria-live', 'polite');
+    let paperIndex = Array.from(note.parentElement.children).indexOf(note);
+    let placement;
 
-    async function load() {
+    async function load(replacePaper = false) {
         refresh.disabled = true;
+        header.querySelector('card-vote')?.remove();
         note.setAttribute('aria-busy', 'true');
         try {
             const response = await fetch('/api/' + id);
             if (!response.ok) throw new Error('HTTP ' + response.status);
-            const { title, body, source } = describe(await response.json());
+            const data = await response.json();
+            const { title, body, source } = describe(data);
             const titleLine = document.createElement('p');
             titleLine.className = 'dispatch-title';
             titleLine.textContent = title;
@@ -117,7 +123,44 @@ function createDispatchLoader(id, label, describe) {
             sourceLine.className = 'dispatch-source';
             sourceLine.textContent = source;
             details.replaceChildren(titleLine, bodyLine);
+            if (id === 'random_last_phrase' && data.context) {
+                const {damage_type, damage_value, attacker, attacker_role} = data.context;
+                const report = document.createElement('p');
+                report.className = 'dispatch-source d-flex flex-wrap justify-content-between gap-1';
+                if (damage_type && damage_value > 0) {
+                    const damage = document.createElement('strong');
+                    damage.className = 'text-danger';
+                    damage.title = 'Преобладающий урон к моменту смерти';
+                    damage.textContent = damage_type + ' · ' + damage_value.toLocaleString('ru-RU');
+                    report.append(damage);
+                }
+                if (attacker) {
+                    const attack = document.createElement('span');
+                    attack.textContent = 'Последняя атака · ' + attacker + (attacker_role ? ' (' + attacker_role + ')' : '');
+                    report.append(attack);
+                }
+                if (report.childElementCount) details.append(report);
+            }
             if (source) details.append(sourceLine);
+            const kind = {random_last_phrase: 'phrase', random_announce: 'announcement',
+                random_flavor: 'flavor', random_achievement: 'achievement'}[id];
+            if (kind && data.source_id > 0) {
+                const vote = document.createElement('card-vote');
+                vote.setAttribute('kind', kind);
+                vote.setAttribute('source-id', data.source_id);
+                header.insertBefore(vote, refresh);
+            }
+            if (replacePaper) {
+                note.dataset.paper = dispatchPapers[paperIndex];
+                paperIndex = (paperIndex + 1) % dispatchPapers.length;
+                placement?.cancel();
+                if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                    placement = note.animate([
+                        { opacity: .5, transform: 'translateY(-8px) rotate(4deg) skewX(-4deg) scale(.98)' },
+                        { opacity: 1, transform: 'rotate(var(--note-angle))' },
+                    ], { duration: 330, easing: 'cubic-bezier(.2, .75, .3, 1)' });
+                }
+            }
         } catch (error) {
             const message = document.createElement('p');
             message.className = 'dispatch-source';
@@ -130,7 +173,7 @@ function createDispatchLoader(id, label, describe) {
         }
     }
 
-    refresh.addEventListener('click', load);
+    refresh.addEventListener('click', () => load(true));
     load();
 }
 
@@ -139,6 +182,7 @@ let onlineStatsData = null;
 let chronicles = {};
 let currentDataSourceWeeks = 'crew';
 let currentDataSource90Days = 'crew';
+let showArchivedOnline = false;
 
 const apiCache = {};
 
@@ -183,9 +227,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const trigger90DaysChange = async (source) => {
         if (currentDataSource90Days !== source) {
             currentDataSource90Days = source;
+            showArchivedOnline = false;
             if (!onlineStatsData) return;
-            const chart = Chart.getChart('online-stat-month');
-            if (chart) chart.destroy();
             await buildLast90DaysChart();
         }
     };
@@ -194,6 +237,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById("weeksCrew").addEventListener('change', () => triggerWeeksChange('crew'));
     document.getElementById("monthConcurrent").addEventListener('change', () => trigger90DaysChange('concurrent'));
     document.getElementById("monthCrew").addEventListener('change', () => trigger90DaysChange('crew'));
+    document.getElementById('online-stat-month-archive').addEventListener('click', () => {
+        showArchivedOnline = !showArchivedOnline;
+        buildLast90DaysChart();
+    });
 
     createDispatchLoader('random_announce', 'Объявление', data => ({
         title: data.Title, body: unescape(data.Content), source: data.Author,
@@ -232,6 +279,17 @@ async function loadOnlineStats() {
     await buildAllCharts();
 }
 
+function renderStatsDates(container, startDate, endDate) {
+    if (!container) return;
+    const startSpan = document.createElement('span');
+    startSpan.className = 'text-danger';
+    startSpan.textContent = startDate || '';
+    const endSpan = document.createElement('span');
+    endSpan.className = 'text-success';
+    endSpan.textContent = endDate || '';
+    container.replaceChildren(startSpan, ' - ', endSpan);
+}
+
 /**
  * Called when the user changes dates in the menu bar.
  * Only chronicles need reloading since chart data is from the JSON.
@@ -240,12 +298,7 @@ async function onDatesChanged() {
     const menuDateStart = document.getElementById('date_start').value;
     const menuDateEnd = document.getElementById('date_end').value;
 
-    const statsDateDisplay = document.getElementById("online-stat-current-dates");
-    if (statsDateDisplay) {
-        statsDateDisplay.innerHTML = `
-            <span class="text-danger">${menuDateStart}</span> - <span class="text-success">${menuDateEnd}</span>
-            `;
-    }
+    renderStatsDates(document.getElementById("online-stat-current-dates"), menuDateStart, menuDateEnd);
 
     await getChronicles();
     await rebuildChartsAfterChronicleUpdate();
@@ -260,12 +313,7 @@ async function buildAllCharts() {
     const menuDateStart = document.getElementById('date_start').value;
     const menuDateEnd = document.getElementById('date_end').value;
 
-    const statsDateDisplay = document.getElementById("online-stat-current-dates");
-    if (statsDateDisplay) {
-        statsDateDisplay.innerHTML = `
-            <span class="text-danger">${menuDateStart}</span> - <span class="text-success">${menuDateEnd}</span>
-            `;
-    }
+    renderStatsDates(document.getElementById("online-stat-current-dates"), menuDateStart, menuDateEnd);
 
     // ---- Chart 1: Online by Weeks (with zoom/pan) ----
     await buildWeeksChart();
@@ -485,39 +533,52 @@ function buildDaytimeChart() {
 
 async function buildLast90DaysChart() {
     const source = currentDataSource90Days;
-    let accuData, pccuData, labels;
-
+    const today = new Date();
+    const utcDate = daysAgo => new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate() - daysAgo))
+        .toISOString().slice(0, 10);
+    const firstDay = utcDate(90);
+    const lastDay = utcDate(1);
+    let average, maximum;
     if (source === 'concurrent') {
         const last90 = onlineStatsData.last_90_days;
-        const accuLabels = Object.keys(last90.accu);
-        const pccuLabels = Object.keys(last90.pccu);
-        labels = Array.from(new Set([...accuLabels, ...pccuLabels])).sort();
-
-        accuData = labels.map(l => last90.accu[l] || 0);
-        pccuData = labels.map(l => last90.pccu[l] || 0);
+        average = last90?.accu ?? {};
+        maximum = last90?.pccu ?? {};
     } else {
-        const dateTo = new Date()
-        const dateFrom = new Date()
-        dateTo.setDate(dateTo.getDate() - 1)
-        dateFrom.setDate(dateTo.getDate() - 90)
-
-        const df = format_date(dateFrom);
-        const dt = format_date(dateTo);
-        const avgData = await fetchJsonWithCache(`/api/online_stat?dateFrom=${df}&dateTo=${dt}`);
-        const maxData = await fetchJsonWithCache(`/api/online_stat_max?dateFrom=${df}&dateTo=${dt}`);
-
-        labels = Array.from(new Set([...Object.keys(avgData), ...Object.keys(maxData)])).sort();
-        accuData = labels.map(l => avgData[l] || 0);
-        pccuData = labels.map(l => maxData[l] || 0);
+        const range = `dateFrom=${firstDay}&dateTo=${lastDay}`;
+        [average, maximum] = await Promise.all([
+            fetchJsonWithCache(`/api/online_stat?${range}`),
+            fetchJsonWithCache(`/api/online_stat_max?${range}`),
+        ]);
     }
 
-
     if (source !== currentDataSource90Days) return;
-    const chroniclesInRange = getChroniclesInRange(labels);
+    const availableDays = [...new Set([...Object.keys(average), ...Object.keys(maximum)])].sort();
+    const observedDays = source === 'concurrent'
+        ? availableDays.filter(date => average[date] > 0 || maximum[date] > 0)
+        : availableDays;
+    let labels = observedDays.filter(date => date >= firstDay && date <= lastDay);
+    const archiveAvailable = source === 'concurrent' && !labels.length &&
+        observedDays.some(date => date < firstDay);
+    const archiveVisible = archiveAvailable && showArchivedOnline;
+    if (archiveVisible) labels = observedDays.filter(date => date < firstDay);
+
+    const status = document.getElementById('online-stat-month-status');
+    status.classList.toggle('d-none', labels.length > 0 && !archiveVisible);
+    status.textContent = archiveVisible
+        ? `Архив онлайна · ${labels[0]} — ${labels.at(-1)}`
+        : 'За последние 90 дней данных нет.';
+    const archiveButton = document.getElementById('online-stat-month-archive');
+    archiveButton.classList.toggle('d-none', !archiveAvailable);
+    archiveButton.textContent = archiveVisible ? 'Скрыть архив' : 'Показать последний доступный период';
+    archiveButton.setAttribute('aria-expanded', String(archiveVisible));
 
     const canvas = document.getElementById('online-stat-month');
-
     Chart.getChart(canvas)?.destroy();
+    canvas.parentElement.classList.toggle('d-none', !labels.length);
+    if (!labels.length) return;
+    const accuData = labels.map(date => average[date] ?? null);
+    const pccuData = labels.map(date => maximum[date] ?? null);
+    const chroniclesInRange = getChroniclesInRange(labels);
     new Chart(canvas, {
         type: 'line',
         data: {
@@ -543,6 +604,7 @@ async function buildLast90DaysChart() {
         },
         options: {
             maintainAspectRatio: false,
+            spanGaps: source === 'crew',
             scales: {
                 y: {
                     beginAtZero: true
@@ -807,12 +869,4 @@ function createChroniclesPlugin(chroniclesInRange) {
             }
         }
     };
-}
-
-function format_date(date) {
-    let month = date.getMonth() + 1
-    if (month < 10) month = "0" + month
-    let day = date.getDate()
-    if (day < 10) day = "0" + day
-    return `${date.getFullYear()}-${month}-${day}`
 }

@@ -2,19 +2,21 @@ version: "3.7"
 
 volumes:
   stats_data:
+  online_stats_state:
 
 services:
   db:
     image: postgres:14.1-alpine
     container_name: postgres
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - ./pg_data:/usr/src/postgresql/data
     environment:
       POSTGRES_DB: ssstatistics
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      # Change this password in production via .env / environment variable
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       PGDATA: /usr/src/postgresql/data
     restart: always
   projecttau:
@@ -25,21 +27,24 @@ services:
     depends_on:
       - db
     environment:
+      GIN_MODE: release
       BASE_URL: ""
       POSTGRES_HOST: db
       POSTGRES_PORT: 5432
       POSTGRES_DB: ssstatistics
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
       - stats_data:/usr/src/taustats/web/static/data
+      - ./config:/usr/src/taustats/config:ro
     restart: always
 
   online_stats_worker:
     build: .
     container_name: online_stats_worker
     volumes:
-      - ./config:/usr/src/taustats/config
+      - ./config:/usr/src/taustats/config:ro
       - stats_data:/usr/src/taustats/web/static/data
-    command: /bin/sh -c "echo '0 */2 * * * cd /usr/src/taustats && /usr/local/bin/online_stats' >> /etc/crontabs/root && crond -f -l 2"
+      - online_stats_state:/usr/src/taustats/data
+    command: ["/bin/sh", "-c", "while true; do /usr/local/bin/online_stats; sleep 7200; done"]
     restart: always

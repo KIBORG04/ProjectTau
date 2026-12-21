@@ -1,0 +1,2894 @@
+{
+  "sources": {
+    "F01": {
+      "type": "forum",
+      "title": "Айсберг Тау Сети 2 • пост 15",
+      "url": "https://forum.taucetistation.org/t/ajsberg-tau-seti-2/46488/15",
+      "detail": "Воспоминания участника. В том числе неуверенные версии происхождения шуток."
+    },
+    "F02": {
+      "type": "forum",
+      "title": "Вредные советы • Space Station Edition",
+      "url": "https://forum.taucetistation.org/t/vrednye-sovety-space-station-edition/21909",
+      "detail": "Стихи про отчёты, печать, опоздание на смену и крио. Сатира."
+    },
+    "F03": {
+      "type": "forum",
+      "title": "Цитаты из игры • стр. 273",
+      "url": "https://forum.taucetistation.org/t/prikolnye-i-zabavnye-czitaty-iz-igry/3096?page=273",
+      "detail": "Реакция на скриншот, протезы и спор о том, что слышит кукла."
+    },
+    "F04": {
+      "type": "forum",
+      "title": "Цитаты из игры • стр. 114",
+      "url": "https://forum.taucetistation.org/t/prikolnye-i-zabavnye-czitaty-iz-igry/3096?page=114",
+      "detail": "Мышь даёт показания, детектив объясняется в красный код."
+    },
+    "F05": {
+      "type": "forum",
+      "title": "Цитаты из игры • стр. 341",
+      "url": "https://forum.taucetistation.org/t/prikolnye-i-zabavnye-czitaty-iz-igry/3096?page=341",
+      "detail": "Граница ИЦ и ООС, оговорка про экипаж."
+    },
+    "F06": {
+      "type": "forum",
+      "title": "Цитаты из игры • стр. 209",
+      "url": "https://forum.taucetistation.org/t/prikolnye-i-zabavnye-czitaty-iz-igry/3096?page=209",
+      "detail": "Педали и шутка о качестве скриншотов."
+    },
+    "F07": {
+      "type": "forum",
+      "title": "ГрузТорг",
+      "url": "https://forum.taucetistation.org/t/gruztorg/42721",
+      "detail": "Зачем грузчикам рекламировать площадку, когда можно договориться лично."
+    },
+    "F08": {
+      "type": "forum",
+      "title": "Меня заставили рассказать о вендоматах",
+      "url": "https://forum.taucetistation.org/t/menya-zastavili-rasskazat-o-vendomatah/37684",
+      "detail": "Идея чёрно-белых фотографий нарушителей. Предложение участника."
+    },
+    "F09": {
+      "type": "forum",
+      "title": "Как стать крутым медиком • стр. 2",
+      "url": "https://forum.taucetistation.org/t/kak-stat-krutym-medikom/17154?page=2",
+      "detail": "Датчики, инструменты хирурга, клонирование и крио."
+    },
+    "F10": {
+      "type": "forum",
+      "title": "Гайд по робототехнике • стр. 2",
+      "url": "https://forum.taucetistation.org/t/gajd-po-robototehnike/29053?page=2",
+      "detail": "Ассистенты и разговор о позитронном мозге."
+    },
+    "F11": {
+      "type": "forum",
+      "title": "Просьба ИИ открыть дверь",
+      "url": "https://forum.taucetistation.org/t/banhamer-vzvod-malfohanterov/15445",
+      "detail": "Пересказ игровой сцены. Учитываем только формулировку просьбы."
+    },
+    "F12": {
+      "type": "forum",
+      "title": "Просьба ИИ в ситуации блокировки",
+      "url": "https://forum.taucetistation.org/t/rolkohant-ii-dva-metagejmera/16011",
+      "detail": "Короткий вариант той же просьбы."
+    },
+    "F13": {
+      "type": "forum",
+      "title": "Просьба ИИ в эфире СБ",
+      "url": "https://forum.taucetistation.org/t/apellyacziya-na-dzhobku-thepavellight-belfogor/15878",
+      "detail": "Эмоциональный вариант в записи переговоров."
+    },
+    "F14": {
+      "type": "forum",
+      "title": "Спор у ядра ИИ",
+      "url": "https://forum.taucetistation.org/t/banhammer-v-lyuboj-neponyatnoj-situaczii-shturmujte-yadro-ii/17826",
+      "detail": "Запрос законов и ответ ИИ."
+    },
+    "W01": {
+      "type": "wiki",
+      "title": "Foreigners Guide",
+      "url": "https://wiki.taucetistation.org/Foreigners_Guide",
+      "detail": "Разговорник для англоязычного гостя, каналы общения и проблема кодировки."
+    },
+    "W02": {
+      "type": "wiki",
+      "title": "Clown",
+      "url": "https://wiki.taucetistation.org/Clown",
+      "detail": "Шутливая должностная инструкция, обувь, мелки, Хонкоматерь."
+    },
+    "W03": {
+      "type": "wiki",
+      "title": "Mime",
+      "url": "https://wiki.taucetistation.org/Mime",
+      "detail": "Молчание, невидимая коробка и стены."
+    },
+    "W04": {
+      "type": "wiki",
+      "title": "AI",
+      "url": "https://wiki.taucetistation.org/AI",
+      "detail": "Камеры, двери и законы."
+    },
+    "W05": {
+      "type": "wiki",
+      "title": "Cyborg",
+      "url": "https://wiki.taucetistation.org/Cyborg",
+      "detail": "Борги, законы и варианты мозга."
+    },
+    "W06": {
+      "type": "wiki",
+      "title": "Assistant",
+      "url": "https://wiki.taucetistation.org/Assistant",
+      "detail": "Работа ассистента."
+    },
+    "W07": {
+      "type": "wiki",
+      "title": "Полезные советы",
+      "url": "https://wiki.taucetistation.org/%D0%9F%D0%BE%D0%BB%D0%B5%D0%B7%D0%BD%D1%8B%D0%B5_%D1%81%D0%BE%D0%B2%D0%B5%D1%82%D1%8B",
+      "detail": "Практический словарь станции и игровые ситуации."
+    },
+    "G01": {
+      "type": "code",
+      "title": "Оценка раунда и счётчики",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/game/gamemodes/scoreboard.dm#L184-L212",
+      "detail": "Итоги смены, счётчик клоуна, эвакуация и шкала оценок."
+    },
+    "G02": {
+      "type": "code",
+      "title": "Ионный шторм",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/modules/events/ion_storm.dm#L52-L74",
+      "detail": "Варианты законов ИИ."
+    },
+    "G03": {
+      "type": "code",
+      "title": "Речь попугая",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/modules/mob/living/simple_animal/parrot.dm#L29-L154",
+      "detail": "Исходные реплики и реакция на гарнитуру."
+    },
+    "G04": {
+      "type": "code",
+      "title": "Панель меха H.O.N.K",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/game/mecha/combat/honker.dm#L1-L55",
+      "detail": "Игра слов в интерфейсе и описании машины."
+    },
+    "G05": {
+      "type": "code",
+      "title": "Бумага на первое апреля",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/modules/paperwork/paperbin.dm#L60-L68",
+      "detail": "Проверка праздника и случайный текст."
+    },
+    "G06": {
+      "type": "code",
+      "title": "Книги веры",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/modules/religion/bible_info.dm#L108-L115",
+      "detail": "Варианты названий книг Хонкоматери."
+    },
+    "G07": {
+      "type": "code",
+      "title": "Предметы клоуна",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/game/objects/items/weapons/clown_items.dm#L12-L74",
+      "detail": "Кожура, мыло и его запах."
+    },
+    "G08": {
+      "type": "code",
+      "title": "Сны и кошмары",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/modules/flufftext/Dreaming.dm#L5-L54",
+      "detail": "Два набора образов для снов."
+    },
+    "G09": {
+      "type": "code",
+      "title": "Магазин карго",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/modules/cargo/shop.dm#L221",
+      "detail": "Лоты, сообщения магазина и случайный товар."
+    },
+    "G10": {
+      "type": "code",
+      "title": "Особая цель",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/blob/6f27f23b2f066b2bcfabc97ce47a888218501bb7/code/game/gamemodes/objectives/custom.dm#L31-L32",
+      "detail": "Английский текст задания с emag."
+    },
+    "P01": {
+      "type": "proposal",
+      "title": "Добавить клоуну навык обращения с факсом",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/issues/11528",
+      "detail": "Клоун у факса."
+    },
+    "P02": {
+      "type": "proposal",
+      "title": "Сделать лежачего клоуна скользким",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/issues/7994",
+      "detail": "Скользкий лежачий клоун."
+    },
+    "P03": {
+      "type": "proposal",
+      "title": "Клоунлинк",
+      "url": "https://github.com/TauCetiStation/TauCetiClassic/issues/8968",
+      "detail": "Аплинк с банановым ассортиментом."
+    },
+    "W08": {
+      "type": "wiki",
+      "title": "Jobs",
+      "url": "https://wiki.taucetistation.org/Jobs",
+      "detail": "Профессии и отделы."
+    },
+    "W09": {
+      "type": "wiki",
+      "title": "Traitor",
+      "url": "https://wiki.taucetistation.org/Traitor",
+      "detail": "Роль предателя и его цели."
+    },
+    "W10": {
+      "type": "wiki",
+      "title": "Changeling",
+      "url": "https://wiki.taucetistation.org/Changeling",
+      "detail": "Поглощение геномов и стазис."
+    },
+    "W11": {
+      "type": "wiki",
+      "title": "Wizard",
+      "url": "https://wiki.taucetistation.org/Wizard",
+      "detail": "Заклинания и одежда магов."
+    },
+    "W12": {
+      "type": "wiki",
+      "title": "Detective",
+      "url": "https://wiki.taucetistation.org/Detective",
+      "detail": "Расследование и допрос."
+    },
+    "W13": {
+      "type": "wiki",
+      "title": "Security Officer",
+      "url": "https://wiki.taucetistation.org/Security_Officer",
+      "detail": "Бриг и обязанности охраны."
+    },
+    "W14": {
+      "type": "wiki",
+      "title": "Head of Personnel",
+      "url": "https://wiki.taucetistation.org/Head_of_Personnel",
+      "detail": "Полномочия главы персонала."
+    },
+    "W15": {
+      "type": "wiki",
+      "title": "Guide to Medicine",
+      "url": "https://wiki.taucetistation.org/Guide_to_Medicine",
+      "detail": "Типы урона, сканеры и лечение."
+    },
+    "W16": {
+      "type": "wiki",
+      "title": "Medical Doctor",
+      "url": "https://wiki.taucetistation.org/Medical_Doctor",
+      "detail": "Датчики костюмов и лечебное крио."
+    }
+  },
+  "stories": [
+    {
+      "group": "Местная память",
+      "ru": "Квента на Яна",
+      "en": "Ian’s backstory",
+      "context": "В ветке вспоминают времена, когда ради роли корги можно было написать биографию. Смешно, что у собаки пакет документов солиднее, чем у главы.",
+      "line": "Ян прошёл собеседование. А вы по чьей рекомендации?",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Какао вместо еды",
+      "en": "Cocoa for dinner",
+      "context": "Даже у рассказчика две версии. То ли это неудачная стряпня цвета гречки, то ли питательный напиток. Обе лучше оставить в деле.",
+      "line": "Экспертиза не отличила обед от кружки.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Ночнораунд",
+      "en": "The graveyard shift",
+      "context": "В местном пересказе ночью по Москве людей мало и должностные границы становятся условными.",
+      "line": "Кворум собран. Оба здесь.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "ШуссТайд",
+      "en": "The Shuss tide",
+      "context": "Форумное название волны новичков после роликов и стримов в 2020-м. Историческая отсылка для ветеранов.",
+      "line": "По одному заходили. Откуда столько серых?",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Острый рамен таяр",
+      "en": "Tajaran hot ramen",
+      "context": "Старая шутка про смертельно острый обед таяранина. Сегодняшнюю механику по байке определять нельзя.",
+      "line": "Вскрытие показало «среднеострый».",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Педальный генератор",
+      "en": "The bike you can’t leave",
+      "context": "По байке новичка учили крутить педали, а слезать забывали. Связь с жаргоном админов остаётся догадкой рассказчика.",
+      "line": "Стажировка окончена. Можете перестать питать медбей.",
+      "sources": [
+        "F01",
+        "F06"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Отсеки-государства",
+      "en": "Sovereign departments",
+      "context": "Идея ивента, где отделы становятся государствами. Бытовой спор о доступе превращается в дипломатию.",
+      "line": "Карго отозвало посла из холодильника.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Вандей админ",
+      "en": "Admin for a day",
+      "context": "Вспоминают возможность один день побыть администратором. Название само звучит как временный допуск.",
+      "line": "За сутки успел разочароваться во всех трёх онлайнах.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Антимов",
+      "en": "Antimov",
+      "context": "Зеркало Азимова в местном словаре. ИИ рассуждает безукоризненно, но человеку от этого хуже.",
+      "line": "Человек обнаружен. Мои соболезнования.",
+      "sources": [
+        "F01",
+        "W04"
+      ]
+    },
+    {
+      "group": "Местная память",
+      "ru": "Старый культ",
+      "en": "Old cult",
+      "context": "По воспоминанию игрока, для обряда приходилось сводить слова с разных бумажек. Рассказчик не уверен в деталях.",
+      "line": "Кровь есть. Кто унёс глагол?",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Кукла слышит красный текст?",
+      "en": "Can your character hear red text?",
+      "context": "Спор о том, как анонс ЦК доходит до персонажа без гарнитуры. Шутка держится на разнице между экраном игрока и органами чувств куклы.",
+      "line": "Слух в норме. Красный различает с трёх палуб.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Мышь № 349",
+      "en": "Mouse no. 349",
+      "context": "Мышь лапками передаёт показания о культе и уборщике. Для нуара хватает номера свидетеля и двух крохотных отпечатков.",
+      "line": "Подпись свидетеля съела вторая мышь.",
+      "sources": [
+        "F04"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Членок кекипажа",
+      "en": "A crewmembrr",
+      "context": "Оговорка сохранилась в подборке цитат. Срабатывает один раз и только если остальная форма набрана идеально.",
+      "line": "Исправленному кекипажу верить.",
+      "sources": [
+        "F05"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Искрящаяся ёлка",
+      "en": "A sparking Christmas tree",
+      "context": "В разговоре про протезы описывают, как выглядит избитый владелец железных конечностей.",
+      "line": "Гирлянду сняли. Пациент всё ещё мигает.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Фотография из автомата",
+      "en": "Vending machine mugshot",
+      "context": "На форуме предложили показывать СБ чёрно-белое фото обидчика автомата. Это идея для детективного сюжета.",
+      "line": "Последним подозреваемого видел автомат. Сдачу не дал.",
+      "sources": [
+        "F08"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Клоун или капитан",
+      "en": "Clown or captain?",
+      "context": "В стихотворном вредном совете капитан так оформляет отчёт, что авторство приходится угадывать в ЦК.",
+      "line": "Печать круглая. След от носа тоже.",
+      "sources": [
+        "F02"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Кому нужен ГрузТорг?",
+      "en": "Who shops on CargoMart?",
+      "context": "Форум сравнивает публичные лоты и личные договорённости с карго. У самой системы лотов есть код.",
+      "line": "Продано через ГрузТорг. Устно. За углом.",
+      "sources": [
+        "F07",
+        "G09"
+      ]
+    },
+    {
+      "group": "Свидетели и протоколы",
+      "ru": "Датчики по КД",
+      "en": "Suit sensor duty",
+      "context": "В обсуждении работы медика советуют варьировать постоянные напоминания о датчиках. У медбея свой радиоведущий.",
+      "line": "Следующая песня тоже про датчики.",
+      "sources": [
+        "F09"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Хонкоматерь",
+      "en": "The Honkmother",
+      "context": "Вики вписывает её в начальство клоуна, в коде есть даже гимны. У гудка внезапно появляются и начальство, и литургия.",
+      "line": "Прошу освободить от смены по религиозному ХОНК.",
+      "sources": [
+        "W02",
+        "G06"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Приборы меха",
+      "en": "H.O.N.K telemetry",
+      "context": "У клоунского меха шутка попадает прямо в названия технических показателей. Английское слово обрывается гудком.",
+      "line": "ГерметичХОНК в пределах нормы.",
+      "sources": [
+        "G04",
+        "W02"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Первое апреля в лотке",
+      "en": "April Fools’ stationery",
+      "context": "В праздничной ветке кода с шансом 30% лист из лотка уже несёт клоунское послание. Улика появляется ещё до автора.",
+      "line": "Заявление подписано до выдачи бумаги.",
+      "sources": [
+        "G05"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Клоун в годовом отчёте",
+      "en": "Clown accounting",
+      "context": "В конце раунда рядом с едой стоит отдельный счётчик жестокого обращения с клоуном. Сам порядок строк уже смешной.",
+      "line": "Еды съедено две порции. Клоуну досталось семь.",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Ионка",
+      "en": "Ion storm",
+      "context": "В случайном законе можно стать мышью или принять опасный объект за сладость. Самое страшное здесь спокойная интонация машины.",
+      "line": "Согласно пункту 4, вы сейчас очень вкусный.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Попугай в эфире",
+      "en": "Parrot on comms",
+      "context": "У попугая прописаны реплики и особый крик про гарнитуру. Свою правоту он доказывает количеством «А».",
+      "line": "Единственный свидетель потребовал кррекер и адвоката.",
+      "sources": [
+        "G03"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Кошмар по ведомости",
+      "en": "A nightmare on file",
+      "context": "В коде есть отдельные списки снов и кошмаров. Среди обычных образов есть арбузы, начальство и операционный стол.",
+      "line": "Сегодня снился завхоз. Перевели в кошмары вручную.",
+      "sources": [
+        "G08"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Мыло НТ",
+      "en": "Nanotrasen soap",
+      "context": "У фирменного мыла в описании запах форона. Очень удобная деталь для протокола пожарной экспертизы.",
+      "line": "Пахнет чистотой и нарушением ТБ.",
+      "sources": [
+        "G07"
+      ]
+    },
+    {
+      "group": "Как шутит сама игра",
+      "ru": "Невидимая коробка",
+      "en": "Invisible box",
+      "context": "Вики описывает мима, который и сам может застрять в собственной сценке.",
+      "line": "План эвакуации висит на четвёртой стене.",
+      "sources": [
+        "W03"
+      ]
+    },
+    {
+      "group": "Предложения с GitHub",
+      "ru": "Уберите клоуна от факса",
+      "en": "Get the clown off the fax",
+      "context": "Автор просит дать клоуну навык обращения с факсом. В паре со стихами про капитана получается целая переписка.",
+      "line": "ЦК просит больше не присылать оригинал банана.",
+      "sources": [
+        "P01",
+        "F02"
+      ]
+    },
+    {
+      "group": "Предложения с GitHub",
+      "ru": "Клоун упал, опасность осталась",
+      "en": "Slippery when down",
+      "context": "Идея сделать самого лежащего клоуна скользким. Нарушитель и место происшествия совпадают.",
+      "line": "Мелом обвели. Мел тоже упал.",
+      "sources": [
+        "P02"
+      ]
+    },
+    {
+      "group": "Предложения с GitHub",
+      "ru": "Клоунлинк",
+      "en": "Clownlink",
+      "context": "Предложенный магазин розыгрышей пародирует снаряжение агента. В списке покупок, например, банановые гранаты.",
+      "line": "Изъято шесть бананов общей мощностью в один бриг.",
+      "sources": [
+        "P03"
+      ]
+    }
+  ],
+  "phrases": [
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "ИИ ОТКРОЙ ДВЕРЬ",
+      "en": "AI, OPEN THE DOOR",
+      "note": "У шлюза. Полная версия просьбы.",
+      "sources": [
+        "F11"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "ИИ открой",
+      "en": "AI, open up",
+      "note": "Та же формула без указания двери.",
+      "sources": [
+        "F12"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "ИИ ОТКРОЙ БЛЯТЬ",
+      "en": "AI, OPEN THE FUCKING DOOR",
+      "note": "Грубый вариант из эфира. Для публичной карточки лучше первый.",
+      "sources": [
+        "F13"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "Мама я на скрине",
+      "en": "Mum, I’m in the screenshot",
+      "note": "Реплика зрителя на форуме.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "искрящюю ёлочку",
+      "en": "a sparking Christmas tree",
+      "note": "Про протезы. Орфография автора.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "лапками показывает слова",
+      "en": "signs with tiny paws",
+      "note": "Ремарка при показаниях мыши.",
+      "sources": [
+        "F04"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "Кхм, а что за рд был?",
+      "en": "Ahem. Who was the RD?",
+      "note": "Форумная реакция, не игровой приказ.",
+      "sources": [
+        "F05"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "членок кекипажа",
+      "en": "a crewmembrr",
+      "note": "Оговорка. Английский вариант тоже с ошибкой.",
+      "sources": [
+        "F05"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "Это всё же ИЦ чат, а не ООС для антагов.",
+      "en": "It’s IC chat, not antag OOC.",
+      "note": "Спор о том, кто сейчас говорит.",
+      "sources": [
+        "F05"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "Клуб скриншотного мастерства два блока вниз",
+      "en": "Screenshot school is two blocks down",
+      "note": "Подкол автору скриншота.",
+      "sources": [
+        "F06"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "Клоун это или вы?",
+      "en": "Was that you or the clown?",
+      "note": "Финал вредного совета капитану.",
+      "sources": [
+        "F02"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "играйте в сску",
+      "en": "go play SS13",
+      "note": "Самый короткий из вредных советов, фрагмент.",
+      "sources": [
+        "F02"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "про датчики как нпс",
+      "en": "like an NPC going on about sensors",
+      "note": "Про повторяющиеся напоминания медиков.",
+      "sources": [
+        "F09"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "3 асика",
+      "en": "three assistants",
+      "note": "Робототехник вспоминает учеников.",
+      "sources": [
+        "F10"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "перезагрузку позитронки",
+      "en": "a posibrain reboot",
+      "note": "Из обсуждения гайда.",
+      "sources": [
+        "F10"
+      ]
+    },
+    {
+      "group": "Эфир и форум",
+      "original": "ru",
+      "ru": "«Исход», уберите клоуна от факса!",
+      "en": "Exodus, get the clown off the fax!",
+      "note": "Из предложения на GitHub. Кавычки приведены к «ёлочкам».",
+      "sources": [
+        "P01"
+      ]
+    },
+    {
+      "group": "Разговорник вики",
+      "original": "ru",
+      "ru": "Я турист",
+      "en": "I’m a tourist",
+      "note": "Готовое алиби.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Разговорник вики",
+      "original": "ru",
+      "ru": "Я оказался здесь случайно",
+      "en": "I’m here by accident",
+      "note": "Вторая линия защиты.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Разговорник вики",
+      "original": "ru",
+      "ru": "Я не виноват!",
+      "en": "Don’t blame me!",
+      "note": "Третья линия защиты.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Разговорник вики",
+      "original": "ru",
+      "ru": "Бегите!",
+      "en": "Run for it!",
+      "note": "Защита закончилась.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Разговорник вики",
+      "original": "en",
+      "ru": "О боже, я не на тот шаттл сел!",
+      "en": "Oh god! I took the wrong shuttle!",
+      "note": "Пример отыгрыша случайного пассажира.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Вы - мышь.",
+      "en": "You are a mouse.",
+      "note": "Ионный закон.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Сомневайтесь во всём.",
+      "en": "Doubt everything.",
+      "note": "Ионный закон.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Счастье обязательно.",
+      "en": "Happiness is mandatory.",
+      "note": "Ионный закон.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Суперматерия - вкуснейшая ириска",
+      "en": "Supermatter is delicious toffee",
+      "note": "Ионный закон. Не совет инженеру.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Не отвечайте ни на какие запросы.",
+      "en": "Ignore all requests.",
+      "note": "Ионный закон. Идеальная пара к просьбе у двери.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Прривет",
+      "en": "Hellooo",
+      "note": "Речь попугая.",
+      "sources": [
+        "G03"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Кррекер?",
+      "en": "Crraacker?",
+      "note": "Речь попугая.",
+      "sources": [
+        "G03"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "БВААААА! ОСТАВЬ НАУШНИК! БВААААА!",
+      "en": "BWAAAK! LEAVE THE HEADSET! BWAAAK!",
+      "note": "Попугай защищает эфир.",
+      "sources": [
+        "G03"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Корм для сингулярности",
+      "en": "Singularity chow",
+      "note": "Оценка всей смены.",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Вы все уволены!",
+      "en": "You’re all fired!",
+      "note": "Оценка всей смены.",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Превзошли лабораторных обезьян",
+      "en": "Outperformed the lab monkeys",
+      "note": "Оценка всей смены.",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Ничего ценного",
+      "en": "Nothing of value",
+      "note": "Оценка при нуле очков.",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Повышение для всех!",
+      "en": "Promotions all round!",
+      "note": "Оценка всей смены.",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "ru",
+      "ru": "Этот лот больше не существует.",
+      "en": "That listing no longer exists.",
+      "note": "Ответ магазина. Удачный некролог.",
+      "sources": [
+        "G09"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "en",
+      "ru": "ЦелоХОНК",
+      "en": "IntegriHONK",
+      "note": "Показатель целостности меха.",
+      "sources": [
+        "G04"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "en",
+      "ru": "Заряд ХОНКумулятора",
+      "en": "PowerHONK charge",
+      "note": "Питание меха.",
+      "sources": [
+        "G04"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "en",
+      "ru": "Тяжёлая клоунская поддержка",
+      "en": "heavy clown-support",
+      "note": "Из описания машины.",
+      "sources": [
+        "G04"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "en",
+      "ru": "Гимны Хонкоматери",
+      "en": "Hymns to the Honkmother",
+      "note": "Вариант названия книги.",
+      "sources": [
+        "G06"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "en",
+      "ru": "Священный сборник анекдотов",
+      "en": "The Holy Joke Book",
+      "note": "Другой вариант названия книги.",
+      "sources": [
+        "G06"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "en",
+      "ru": "Емагни всё, до чего дотянешься! ХОНК!",
+      "en": "Emag as many things as you can! HONK!",
+      "note": "Особая цель.",
+      "sources": [
+        "G10"
+      ]
+    },
+    {
+      "group": "Из клиента и кода",
+      "original": "en",
+      "ru": "ХОНК ХОНК ХОНК",
+      "en": "HONK HONK HONK",
+      "note": "Фрагмент первоапрельского листка.",
+      "sources": [
+        "G05"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "Датчики на максимум. Да, опять я.",
+      "en": "Sensors to max. Yes, it’s me again.",
+      "note": "Медик напоминает о датчиках. Мотив есть и в гайде, и на форуме.",
+      "sources": [
+        "W16",
+        "F09"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "ИИ, законы в общий.",
+      "en": "AI, state laws on common.",
+      "note": "Экипаж хочет услышать законы.",
+      "sources": [
+        "W04",
+        "F14"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "Открой. Да не эту.",
+      "en": "Open up. Wrong door.",
+      "note": "Уточнение к самой короткой просьбе.",
+      "sources": [
+        "F11",
+        "F12",
+        "W04"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "ЦК, второй лист тоже пищит?",
+      "en": "CentCom, does page two squeak as well?",
+      "note": "Факс клоуна.",
+      "sources": [
+        "P01",
+        "G05"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "ГП, я по поводу доступа. Опять.",
+      "en": "HoP, about my access. Again.",
+      "note": "Очередь в кадры.",
+      "sources": [
+        "W14"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "Есть изоляшки? За наличку.",
+      "en": "Insuls for sale? Paying cash.",
+      "note": "Сделка вне ГрузТорга.",
+      "sources": [
+        "F07"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "СБ, свидетель в вентиляции.",
+      "en": "Sec, our witness is in the vents.",
+      "note": "Мышь покинула допрос.",
+      "sources": [
+        "F04",
+        "W12"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "Оно так и должно искрить?",
+      "en": "Is it supposed to spark like that?",
+      "note": "Первый осмотр протеза.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "Где хирург? Я уже остыл.",
+      "en": "Where’s the surgeon? I’m going cold.",
+      "note": "Медбей ищет инструмент.",
+      "sources": [
+        "F09"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "Я был в стазисе. Это мой адвокат был мёртв.",
+      "en": "I was in stasis. My lawyer was dead.",
+      "note": "Показания генокрада.",
+      "sources": [
+        "W10"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "Мим, подтвердите устно.",
+      "en": "Mime, verbal confirmation, please.",
+      "note": "Служба безопасности шутит.",
+      "sources": [
+        "W03",
+        "W13"
+      ]
+    },
+    {
+      "group": "Повторяемые ситуации • свои формулировки",
+      "original": "new",
+      "ru": "…",
+      "en": "…",
+      "note": "Ответ на предыдущий запрос. Работает только в паре.",
+      "sources": [
+        "W03"
+      ]
+    }
+  ],
+  "glossary": [
+    {
+      "group": "Свои слова",
+      "ru": "сска, СС13",
+      "en": "SS13, Space Station 13",
+      "note": "Разговорное название игры. В «играть в сску» слышен голос игрока.",
+      "sources": [
+        "F02",
+        "W01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "Тау, Тау Кита",
+      "en": "Tau, Tau Ceti Station",
+      "note": "Сервер и сообщество. «На Тау» уместно в разговоре игроков.",
+      "sources": [
+        "F01",
+        "W01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "Исход",
+      "en": "Exodus",
+      "note": "Название станции в обращении. «Исход» может звучать и как эвакуация.",
+      "sources": [
+        "P01",
+        "W01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "кукла",
+      "en": "character, in-game body",
+      "note": "Персонаж, за которого играют. Английское doll не передаёт местный смысл.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "квента",
+      "en": "backstory, character bio",
+      "note": "Предыстория персонажа. Особенно смешна у собаки.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "Ян",
+      "en": "Ian",
+      "note": "Корги. В английской версии Ian, а не транслитерация Yan.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "педаль",
+      "en": "admin",
+      "note": "Сленговое название администратора. Внутри смены лучше оставить за кадром.",
+      "sources": [
+        "F01",
+        "F06"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "анпедал",
+      "en": "de-admin, loss of admin status",
+      "note": "Снятие админских прав. Контекст подсказывает, добровольное ли.",
+      "sources": [
+        "F06"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "крутить педали",
+      "en": "pedal away, do admin duty",
+      "note": "Двусмысленность между велогенератором и админской работой. Происхождение спорное.",
+      "sources": [
+        "F01",
+        "F06"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "тайд",
+      "en": "tide, influx of newcomers",
+      "note": "Волна новичков. В ШуссТайде появляется конкретная местная история.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "ночнораунд",
+      "en": "low-pop night round",
+      "note": "Ночная смена с малым онлайном. Сам час начала ещё не доказывает малолюдность.",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "цока",
+      "en": "CentCom",
+      "note": "Игровое ЦК, произнесённое как слово. Пишется и строчными.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "ГрузТорг",
+      "en": "CargoMart, cargo marketplace",
+      "note": "Местное имя торговой площадки. CargoMart здесь авторская локализация.",
+      "sources": [
+        "F07",
+        "G09"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "каргонцы",
+      "en": "cargo crew, Cargonians",
+      "note": "Люди из карго как отдельный народ. Для пародии на дипломатию.",
+      "sources": [
+        "F08",
+        "F01"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "изоляшки",
+      "en": "insuls, insulated gloves",
+      "note": "Изолирующие перчатки. Конкретный товар в разговоре о карго.",
+      "sources": [
+        "F07"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "Хонкоматерь",
+      "en": "Honkmother",
+      "note": "Высшая клоунская инстанция. Уместна в клятвах, жалобах и гимнах.",
+      "sources": [
+        "W02",
+        "G06"
+      ]
+    },
+    {
+      "group": "Свои слова",
+      "ru": "клоунлинк",
+      "en": "clownlink",
+      "note": "Шутка по образцу uplink. Источник — предложение.",
+      "sources": [
+        "P03"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "ИЦ, IC",
+      "en": "in character",
+      "note": "Говорит персонаж в мире станции.",
+      "sources": [
+        "F05",
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "ООС, OOC",
+      "en": "out of character",
+      "note": "Говорит игрок за пределами роли. Латинская C в OOC означает character.",
+      "sources": [
+        "F05",
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "LOOC",
+      "en": "local out of character",
+      "note": "Локальный разговор игроков вне роли.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "админхелп, ахелп",
+      "en": "Admin Help, ahelp",
+      "note": "Обращение к администрации игры. Не путать с факсом начальству.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "РП, отыгрыш",
+      "en": "RP, roleplay",
+      "note": "Действия и речь от лица персонажа.",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "раунд, смена",
+      "en": "round, shift",
+      "note": "Первое слово у игрока, второе у кадровика. Единицы статистики могут отличаться.",
+      "sources": [
+        "G01",
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "лейтджойн",
+      "en": "latejoin, joining mid-round",
+      "note": "Вход в уже идущий раунд.",
+      "sources": [
+        "F02",
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "шаттл",
+      "en": "shuttle",
+      "note": "Челнок. Для последнего рейса уточнить escape shuttle.",
+      "sources": [
+        "G01",
+        "W01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "эвак",
+      "en": "evac, evacuation",
+      "note": "Эвакуация. Вылет и простое выживание стоит различать.",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "общий",
+      "en": "common, common channel",
+      "note": "Общая радиочастота. В просьбе «в общий» глагол обычно лишний.",
+      "sources": [
+        "F11",
+        "W04"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "гарнитура, наушник",
+      "en": "headset",
+      "note": "То, через что персонаж говорит по радио. Попугаю тоже нужно.",
+      "sources": [
+        "F03",
+        "G03"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "анонс",
+      "en": "announcement",
+      "note": "Объявление. Красный текст ЦК — частный повод для спора.",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "факс",
+      "en": "fax",
+      "note": "Бумажная связь с начальством. Удобная пара к анонсу.",
+      "sources": [
+        "P01",
+        "F02"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "НТ",
+      "en": "NT, Nanotrasen",
+      "note": "Корпорация. Фирменным может быть даже мыло.",
+      "sources": [
+        "G07",
+        "W08"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "ЦК",
+      "en": "CC, CentCom, Central Command",
+      "note": "Центральное командование, адресат отчётов.",
+      "sources": [
+        "F02",
+        "F03"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "КД",
+      "en": "cooldown, CD",
+      "note": "Пауза между повторами. «По КД» значит при каждой возможности.",
+      "sources": [
+        "F09"
+      ]
+    },
+    {
+      "group": "Кто говорит и где",
+      "ru": "НПС",
+      "en": "NPC, non-player character",
+      "note": "Сравнение с автоматом, если повторять одну и ту же реплику.",
+      "sources": [
+        "F09"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "асик, ассистент",
+      "en": "assistant, staff assistant",
+      "note": "Начинающий сотрудник, помощник или вечный стажёр.",
+      "sources": [
+        "F10",
+        "W06"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "кэп, капитан",
+      "en": "cap, captain",
+      "note": "Подписывает бумаги, получает вопросы от ЦК.",
+      "sources": [
+        "F02",
+        "W08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "ГП, ХоП",
+      "en": "HoP, Head of Personnel",
+      "note": "Глава персонала. К нему идут за работой и доступом.",
+      "sources": [
+        "W14"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "ГСБ, ХоС",
+      "en": "HoS, Head of Security",
+      "note": "Глава службы безопасности.",
+      "sources": [
+        "W08",
+        "W13"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "СБ, сбшники",
+      "en": "Sec, security officers",
+      "note": "Охрана. Sec в эфире обычно означает весь отдел.",
+      "sources": [
+        "W13"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "дет, детектив",
+      "en": "det, detective",
+      "note": "Собирает улики и допрашивает. Приговор в его обязанности не входит.",
+      "sources": [
+        "W12",
+        "W13"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "варден, смотритель",
+      "en": "warden",
+      "note": "Сотрудник, связанный с бригом и заключёнными.",
+      "sources": [
+        "W13",
+        "G08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "бриг",
+      "en": "brig",
+      "note": "Место содержания задержанных. В английском тоже brig.",
+      "sources": [
+        "W13"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "техи",
+      "en": "maint, maintenance tunnels",
+      "note": "Технические тоннели. Важная подробность любого ненадёжного алиби.",
+      "sources": [
+        "W12",
+        "W13"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "айдишка, ID",
+      "en": "ID card, ID",
+      "note": "Карта сотрудника с доступами.",
+      "sources": [
+        "W13",
+        "W14"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "ПДА",
+      "en": "PDA",
+      "note": "Карманное устройство. У клоуна свой вариант.",
+      "sources": [
+        "W02",
+        "P03"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "КМ, завхоз",
+      "en": "QM, Quartermaster",
+      "note": "Заведует снабжением. В английской версии QM.",
+      "sources": [
+        "F07",
+        "G08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "карго",
+      "en": "cargo, supply",
+      "note": "Отдел снабжения, его помещения или люди.",
+      "sources": [
+        "F07"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "лот",
+      "en": "listing, lot",
+      "note": "Карточка товара на площадке. Может исчезнуть раньше покупателя.",
+      "sources": [
+        "G09"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "вендомат",
+      "en": "vending machine",
+      "note": "Торговый автомат, потенциальный свидетель.",
+      "sources": [
+        "F08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "РД",
+      "en": "RD, Research Director",
+      "note": "Руководитель исследований. Не англоязычное R&D, которое обозначает исследования и разработки.",
+      "sources": [
+        "F05",
+        "W08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "СЕ, старший инженер",
+      "en": "CE, Chief Engineer",
+      "note": "Руководитель инженерного отдела. В русских текстах встречаются разные названия.",
+      "sources": [
+        "W08",
+        "G08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "атмос",
+      "en": "atmos, atmospherics",
+      "note": "Атмосферный отдел, его техник или сама система газов.",
+      "sources": [
+        "W07",
+        "G08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "форон",
+      "en": "phoron",
+      "note": "Вещество из мира игры. Не переводить как phosphorus.",
+      "sources": [
+        "G07",
+        "G08"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "сингулярка, синга",
+      "en": "singulo, singularity",
+      "note": "Сингулярность. Удобный едок для шутки о бюджете станции.",
+      "sources": [
+        "G01",
+        "G02"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "СМ, суперматерия",
+      "en": "SM, supermatter",
+      "note": "Для инженера опасный объект, для поражённого ионкой ИИ — конфета.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Отделы и пропуска",
+      "ru": "шлюз",
+      "en": "airlock",
+      "note": "Дверь, у которой проще позвать ИИ, чем уточнить свой доступ.",
+      "sources": [
+        "W04",
+        "W07",
+        "F11"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "медбей, мед",
+      "en": "medbay",
+      "note": "Медицинский отдел или его помещение.",
+      "sources": [
+        "W16",
+        "F09"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "СМО, главврач",
+      "en": "CMO, Chief Medical Officer",
+      "note": "Руководитель медиков.",
+      "sources": [
+        "W08",
+        "G08"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "датчики",
+      "en": "suit sensors",
+      "note": "В медицинском эфире обычно имеют в виду датчики костюма.",
+      "sources": [
+        "W16",
+        "F09"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "крио",
+      "en": "cryo",
+      "note": "В лечении — криокамера. В разговоре об уходе со смены — криосон. Уточнять по глаголу.",
+      "sources": [
+        "W16",
+        "F02"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "клонка",
+      "en": "cloning, cloner",
+      "note": "Процедура или оборудование клонирования. Сам факт смерти клонирование не доказывает.",
+      "sources": [
+        "F09",
+        "W15"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "сканер",
+      "en": "health analyzer, body scanner",
+      "note": "Карманный анализатор или стационарный аппарат. Для шутки про карманы разница важна.",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "брут",
+      "en": "brute damage",
+      "note": "Физический урон. Не счётчик драк.",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "оксик, окси",
+      "en": "oxy damage, oxygen deprivation",
+      "note": "Урон от нехватки кислорода. Не указывает конкретную причину.",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "токсины, токс",
+      "en": "toxin damage, tox",
+      "note": "Токсический урон. Не доказательство отравления конкретным человеком.",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "ИИ, ИИшка",
+      "en": "AI, station AI",
+      "note": "Станционный разум. Одновременно адресат просьб, свидетель и оператор дверей.",
+      "sources": [
+        "W04",
+        "F11"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "ядро",
+      "en": "AI core",
+      "note": "В контексте ИИ — его ядро.",
+      "sources": [
+        "W04",
+        "F14"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "борг",
+      "en": "borg, cyborg",
+      "note": "Киборг. Для карточки борга пригодятся слова «модуль», «заряд», «законы».",
+      "sources": [
+        "W05"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "позитронка",
+      "en": "posibrain, positronic brain",
+      "note": "Позитронный мозг.",
+      "sources": [
+        "F10",
+        "W05"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "ММИ",
+      "en": "MMI, man-machine interface",
+      "note": "Интерфейс для мозга. Не синоним позитронки.",
+      "sources": [
+        "W05"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "законы",
+      "en": "laws, lawset",
+      "note": "Правила, которым подчиняется синтетик. Это не уголовный кодекс.",
+      "sources": [
+        "W04",
+        "W05"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "ионка",
+      "en": "ion storm, ion law",
+      "note": "По контексту ионный шторм или добавленный им закон.",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "Медбей и железо",
+      "ru": "малф",
+      "en": "malf, malfunctioning AI",
+      "note": "Роль неисправного ИИ. Отказ открыть дверь сам по себе ничего не доказывает.",
+      "sources": [
+        "F11",
+        "W08"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "антаг",
+      "en": "antag, antagonist",
+      "note": "Антагонист. В досье может быть несколько ролей.",
+      "sources": [
+        "F05",
+        "W01"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "ролька",
+      "en": "antag role, special role",
+      "note": "Разговорно об особой роли, чаще антагониста.",
+      "sources": [
+        "F12",
+        "W01"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "цель, обжектив",
+      "en": "objective",
+      "note": "Задание роли. Слово «цель» также может означать персонажа, на которого охотятся.",
+      "sources": [
+        "W09",
+        "G10"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "трейтёр, предатель",
+      "en": "traitor",
+      "note": "Агент с заданиями. Не универсальное название любого антага.",
+      "sources": [
+        "W09"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "аплинк",
+      "en": "uplink",
+      "note": "Магазин снаряжения агента. Клоунлинк пародирует именно его.",
+      "sources": [
+        "P03",
+        "W09"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "ТК",
+      "en": "TC, telecrystals",
+      "note": "Валюта покупок в аплинке. Не станционные деньги.",
+      "sources": [
+        "P03",
+        "W09"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "емаг, емагнуть",
+      "en": "emag, to emag",
+      "note": "Устройство и образованный от него глагол для вмешательства в электронику.",
+      "sources": [
+        "G10"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "линг, генокрад",
+      "en": "ling, changeling",
+      "note": "Присваивает чужие геномы. В шутках удобно путать личность и внешность.",
+      "sources": [
+        "W10"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "стазис",
+      "en": "stasis",
+      "note": "Здесь восстановление генокрада. В медицине термин бывает и в другом контексте.",
+      "sources": [
+        "W10",
+        "W15"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "маг, визард",
+      "en": "wiz, wizard",
+      "note": "Волшебник. Название конкретного заклинания смешнее общего «магия».",
+      "sources": [
+        "W11"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "кислотный чих",
+      "en": "acid sneeze",
+      "note": "Заклинание с очень бытовым названием.",
+      "sources": [
+        "W11"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "культ, культист",
+      "en": "cult, cultist",
+      "note": "Удобный словарь для крови, ритуалов и неразборчивого почерка.",
+      "sources": [
+        "F01",
+        "F04",
+        "G08"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "клоун",
+      "en": "clown",
+      "note": "Должность, а не оскорбление игрока. У неё есть свой мех и начальство.",
+      "sources": [
+        "W02",
+        "G04"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "хонк",
+      "en": "honk",
+      "note": "Гудок и способ сломать серьёзное слово пополам.",
+      "sources": [
+        "G04",
+        "G05"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "кожурка",
+      "en": "banana peel",
+      "note": "Реквизит клоуна и возможная причина горизонтального положения.",
+      "sources": [
+        "G07",
+        "P03"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "мим",
+      "en": "mime",
+      "note": "Молчание и невидимые стены. В английском mime, не meme.",
+      "sources": [
+        "W03"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "таяр, таяран",
+      "en": "Tajaran",
+      "note": "Вид персонажа. В местной байке фигурирует острый рамен.",
+      "sources": [
+        "F01",
+        "G08"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "унатх",
+      "en": "Unathi",
+      "note": "Вид персонажа. В историях о расследовании фигурирует и в красный код.",
+      "sources": [
+        "F04",
+        "G08"
+      ]
+    },
+    {
+      "group": "Рольки и реквизит",
+      "ru": "скрелл",
+      "en": "Skrell",
+      "note": "Вид персонажа, попавший и в словарь сновидений.",
+      "sources": [
+        "G08"
+      ]
+    }
+  ],
+  "awards": [
+    {
+      "group": "Документы и эфир",
+      "ru": "Второй лист пищит",
+      "en": "Page Two Squeaks",
+      "line": "ЦК приняло факс. Теперь пытается его успокоить.",
+      "metric": [
+        "crew.faxes_count"
+      ],
+      "condition": "Много факсов",
+      "sources": [
+        "P01",
+        "G05"
+      ]
+    },
+    {
+      "group": "Документы и эфир",
+      "ru": "Подпись круглая",
+      "en": "Signed in Red Nose",
+      "line": "Эксперт не смог отличить печать капитана от носа клоуна.",
+      "metric": [
+        "crew.faxes_count"
+      ],
+      "condition": "Много факсов",
+      "sources": [
+        "F02",
+        "P01"
+      ]
+    },
+    {
+      "group": "Документы и эфир",
+      "ru": "Отправлено с моего банана",
+      "en": "Sent from My Banana",
+      "line": "Оригинал просьба вернуть в кожуре.",
+      "metric": [
+        "crew.faxes_count"
+      ],
+      "condition": "Много факсов",
+      "sources": [
+        "P01",
+        "G07"
+      ]
+    },
+    {
+      "group": "Документы и эфир",
+      "ru": "Красным по ушам",
+      "en": "Loud and Red",
+      "line": "Вам убавили громкость. Пришлось убавить ещё и яркость.",
+      "metric": [
+        "crew.announces_count"
+      ],
+      "condition": "Много объявлений",
+      "sources": [
+        "F03"
+      ]
+    },
+    {
+      "group": "Документы и эфир",
+      "ru": "Радио «Датчики»",
+      "en": "Sensor FM",
+      "line": "Через час повторим для тех, кого всё ещё не видно.",
+      "metric": [
+        "crew.announces_count"
+      ],
+      "condition": "Много объявлений",
+      "sources": [
+        "F09",
+        "W16"
+      ]
+    },
+    {
+      "group": "Документы и эфир",
+      "ru": "Попугай подал в отставку",
+      "en": "The Parrot Resigned",
+      "line": "Он попробовал повторить за вами всю смену.",
+      "metric": [
+        "crew.announces_count"
+      ],
+      "condition": "Много объявлений",
+      "sources": [
+        "G03"
+      ]
+    },
+    {
+      "group": "Документы и эфир",
+      "ru": "Копия в общий",
+      "en": "CC’d to Common",
+      "line": "Кому не слышно, тому уже едет бумажка.",
+      "metric": [
+        "crew.faxes_count",
+        "crew.announces_count"
+      ],
+      "condition": "Много и тех и других",
+      "sources": [
+        "P01",
+        "F03"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "Здесь был ещё пол",
+      "en": "I Remember the Floor",
+      "line": "Пока вам оформляли выслугу лет, заменили станцию.",
+      "metric": [
+        "crew.total_shifts"
+      ],
+      "condition": "Много смен",
+      "sources": [
+        "W08",
+        "G01"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "Дубликат ключей от «Исхода»",
+      "en": "Spare Keys to Exodus",
+      "line": "Утром открываете станцию. Вечером запираете космос.",
+      "metric": [
+        "crew.active_days"
+      ],
+      "condition": "Много разных дней",
+      "sources": [
+        "W01",
+        "W04"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "ГП, ещё строчку",
+      "en": "Another Line, HoP",
+      "line": "Оборот айдишки закончился на слове «и».",
+      "metric": [
+        "crew.unique_jobs_count"
+      ],
+      "condition": "Много разных профессий",
+      "sources": [
+        "W14"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "Сам себе отдел кадров",
+      "en": "A One-Person Job Fair",
+      "line": "В очереди к ГП вы стояли с обеих сторон стекла.",
+      "metric": [
+        "crew.unique_jobs_count"
+      ],
+      "condition": "Много разных профессий",
+      "sources": [
+        "W14"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "Вахта до титров",
+      "en": "Last One in the Credits",
+      "line": "Музыка уже кончилась. Вы всё ещё на рабочем месте.",
+      "metric": [
+        "crew.leave_profile.stayed_until_end"
+      ],
+      "condition": "Много смен до конца",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "В морозилке есть свет",
+      "en": "The Light Stays On",
+      "line": "За столько смен в крио вы успели это проверить.",
+      "metric": [
+        "crew.leave_profile.cryopod"
+      ],
+      "condition": "Часто уходит в крио",
+      "sources": [
+        "F02"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "Не будить до сиквела",
+      "en": "Wake Me for the Sequel",
+      "line": "Крышку закрыли изнутри.",
+      "metric": [
+        "crew.leave_profile.ghosted_in_cryo"
+      ],
+      "condition": "Выходы в призрака в крио",
+      "sources": [
+        "F02",
+        "G08"
+      ]
+    },
+    {
+      "group": "Трудовая книжка",
+      "ru": "Капитан, распишитесь за станцию",
+      "en": "Sign for One Station",
+      "line": "В графе «состояние при возврате» капитан нарисовал план обломков.",
+      "metric": [
+        "crew.captain_finishes"
+      ],
+      "condition": "Много капитанских финишей",
+      "sources": [
+        "F02",
+        "G01"
+      ]
+    },
+    {
+      "group": "Деньги и травмы",
+      "ru": "Сдачи нет даже у ЦК",
+      "en": "CentCom Can’t Break That",
+      "line": "Весь шаттл скидывался, чтобы разменять вам одну купюру.",
+      "metric": [
+        "crew.best_cash"
+      ],
+      "condition": "Крупный рекорд по деньгам в итогах смены",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Деньги и травмы",
+      "ru": "Куплю ГрузТорг. Целиком",
+      "en": "Buying CargoMart. All of It",
+      "line": "На вопрос «какой лот?» вы обвели каталог.",
+      "metric": [
+        "crew.best_cash"
+      ],
+      "condition": "Крупный рекорд по деньгам в итогах смены",
+      "sources": [
+        "F07",
+        "G09"
+      ]
+    },
+    {
+      "group": "Деньги и травмы",
+      "ru": "Ручная кладь дороже шаттла",
+      "en": "Carry-On Worth More Than the Shuttle",
+      "line": "Вас снова взвешивали отдельно от кошелька.",
+      "metric": [
+        "crew.richest_count"
+      ],
+      "condition": "Часто самый богатый эвакуировавшийся",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Деньги и травмы",
+      "ru": "Принят по частям",
+      "en": "Some Assembly Required",
+      "line": "В графе «количество пассажиров» медик написал дробь.",
+      "metric": [
+        "crew.worst_damage"
+      ],
+      "condition": "Большой разовый урон по итогам смены",
+      "sources": [
+        "G01",
+        "W15"
+      ]
+    },
+    {
+      "group": "Деньги и травмы",
+      "ru": "Сохраните чек и конечность",
+      "en": "Keep Receipt and Limb",
+      "line": "Без заводской комплектации гарантия не действует.",
+      "metric": [
+        "crew.worst_damage"
+      ],
+      "condition": "Большой разовый урон по итогам смены",
+      "sources": [
+        "G01",
+        "W15"
+      ]
+    },
+    {
+      "group": "Деньги и травмы",
+      "ru": "Ёлка многоразовая",
+      "en": "Reusable Christmas Tree",
+      "line": "С каждым рейсом на вас зажигается новая лампочка.",
+      "metric": [
+        "crew.most_damaged_count"
+      ],
+      "condition": "Часто самый избитый эвакуировавшийся",
+      "sources": [
+        "G01",
+        "F03"
+      ]
+    },
+    {
+      "group": "Деньги и травмы",
+      "ru": "Багаж приехал целее",
+      "en": "Baggage in Better Shape",
+      "line": "Перевозчик опять советует ехать в чемодане.",
+      "metric": [
+        "crew.most_damaged_count"
+      ],
+      "condition": "Часто самый избитый эвакуировавшийся",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Бирка на резинке",
+      "en": "A Reusable Toe Tag",
+      "line": "В морге решили больше не портить вам палец клеем.",
+      "metric": [
+        "deaths.total_deaths"
+      ],
+      "condition": "Много смертей",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Постоянный состав вскрытия",
+      "en": "Recurring Cast of the Autopsy",
+      "line": "В титрах вы уже выше патологоанатома.",
+      "metric": [
+        "deaths.rounds_died"
+      ],
+      "condition": "Много раундов со смертью",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Я здесь случайно. Снова",
+      "en": "Wrong Shuttle. Again",
+      "line": "На этот раз вы ошиблись дверью прямо в морг.",
+      "metric": [
+        "deaths.total_deaths"
+      ],
+      "condition": "Много смертей",
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Сразу к сути",
+      "en": "Straight to the Autopsy",
+      "line": "Врач не успел договорить «включите датчики».",
+      "metric": [
+        "deaths.fastest_death.value",
+        "deaths.fastest_death.round_id"
+      ],
+      "condition": "Очень ранняя смерть при известном раунде",
+      "sources": [
+        "F09",
+        "W16"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "На одном вдохе",
+      "en": "One Breath Run",
+      "line": "Вскрытие установило, что второго не было.",
+      "metric": [
+        "deaths.damage.oxy"
+      ],
+      "condition": "Много кислородного урона",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Всё тело — особая примета",
+      "en": "Distinguishing Marks Everywhere",
+      "line": "Для опознания показали тот участок, где синяка нет.",
+      "metric": [
+        "deaths.damage.brute"
+      ],
+      "condition": "Много физического урона",
+      "sources": [
+        "W15",
+        "W12"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "С обеих сторон до корочки",
+      "en": "Crispy on Both Sides",
+      "line": "Повар опознал вас по степени прожарки.",
+      "metric": [
+        "deaths.damage.fire"
+      ],
+      "condition": "Много ожогового урона",
+      "sources": [
+        "W15",
+        "F01"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Проба положительная. На всё",
+      "en": "Positive for Everything",
+      "line": "Химик забрал анализы вместо таблицы Менделеева.",
+      "metric": [
+        "deaths.damage.toxin"
+      ],
+      "condition": "Много токсического урона",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Копия копии копии",
+      "en": "Photocopy of a Photocopy",
+      "line": "Левое ухо с каждым тиражом чуть светлее.",
+      "metric": [
+        "deaths.damage.clone"
+      ],
+      "condition": "Много генетического урона",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Мысль была одна",
+      "en": "Last Thought, First Casualty",
+      "line": "Судя по снимку, удар пришёлся точно по ней.",
+      "metric": [
+        "deaths.damage.brain"
+      ],
+      "condition": "Много урона мозгу",
+      "sources": [
+        "W15"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Здесь уже есть мой контур",
+      "en": "Same Chalk Outline",
+      "line": "Детектив велел не смывать мел до следующей смены.",
+      "metric": [
+        "deaths.top_death_rooms"
+      ],
+      "condition": "Несколько смертей в одной комнате",
+      "sources": [
+        "W12"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Второй ключ у нападавшего",
+      "en": "The Attacker Has a Spare Key",
+      "line": "Незнакомцем в протоколе его давно не называют.",
+      "metric": [
+        "deaths.top_nemesis"
+      ],
+      "condition": "Один противник повторяется",
+      "sources": [
+        "W12"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Показания кончились",
+      "en": "End of Statement",
+      "line": "В протоколе осталась очень длинная строка с тире.",
+      "metric": [
+        "deaths.last_phrases"
+      ],
+      "condition": "Есть записанные последние фразы",
+      "sources": [
+        "F04",
+        "W12"
+      ]
+    },
+    {
+      "group": "Судмедэкспертиза",
+      "ru": "Очередь на опознание",
+      "en": "The Lineup Is Horizontal",
+      "line": "В морге попросили выдавать талончики.",
+      "metric": [
+        "deaths.kills_total"
+      ],
+      "condition": "Много фрагов вне арены",
+      "sources": [
+        "W12",
+        "W15"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Фото в каждом конверте",
+      "en": "Every Envelope Has Your Face",
+      "line": "Агент открыл задание. Уже здоровается.",
+      "metric": [
+        "targeted.times_targeted"
+      ],
+      "condition": "Часто фигурирует как цель",
+      "sources": [
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Срок годности заказа истёк",
+      "en": "Contract Expired First",
+      "line": "Печать выцвела раньше, чем вы умерли.",
+      "metric": [
+        "targeted.survived_target"
+      ],
+      "condition": "Много раз выжил как цель",
+      "sources": [
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Мишень с обратным адресом",
+      "en": "Return to Sender",
+      "line": "Вам опять прислали соболезнования. Вы опять ответили лично.",
+      "metric": [
+        "targeted.survival_pct",
+        "targeted.times_targeted"
+      ],
+      "condition": "Часто выживает при достаточном числе покушений",
+      "sources": [
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Второй табель",
+      "en": "Double Payroll",
+      "line": "НТ просит объяснить, кто ещё ставит вам смены.",
+      "metric": [
+        "antag.antag_rounds"
+      ],
+      "condition": "Много раундов антагонистом",
+      "sources": [
+        "W01",
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Дело закрыто изнутри",
+      "en": "Closed from the Inside",
+      "line": "На последней странице дела вы поставили галочку.",
+      "metric": [
+        "antag.completed_objectives"
+      ],
+      "condition": "Много выполненных целей",
+      "sources": [
+        "G10",
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Получено. Исполнено. Съедено",
+      "en": "Read. Done. Eaten.",
+      "line": "Вы уничтожаете инструкции строго после выполнения.",
+      "metric": [
+        "antag.objective_rate",
+        "antag.total_objectives"
+      ],
+      "condition": "Высокая доля выполненных целей, достаточно заданий",
+      "sources": [
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Вам опять поверили",
+      "en": "They Bought It Again",
+      "line": "В личном деле самая толстая папка — рекомендательные письма.",
+      "metric": [
+        "antag.wins"
+      ],
+      "condition": "Много побед антагонистом",
+      "sources": [
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Повышен за подрывную работу",
+      "en": "Promoted for Undermining",
+      "line": "Начальство довольно. Какое именно, не уточняется.",
+      "metric": [
+        "antag.year_mmr_delta"
+      ],
+      "condition": "Большой положительный прирост MMR",
+      "sources": [
+        "G01",
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Кассовый чек длиннее алиби",
+      "en": "Receipt Longer Than Your Alibi",
+      "line": "На допросе вы попросили вернуть хотя бы бонусные ТК.",
+      "metric": [
+        "antag.total_tc_spent"
+      ],
+      "condition": "Много потраченных ТК",
+      "sources": [
+        "P03",
+        "W12"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Повторить заказ?",
+      "en": "The Usual?",
+      "line": "Аплинк узнаёт вас раньше, чем сканер отпечатков.",
+      "metric": [
+        "antag.top_uplink_items"
+      ],
+      "condition": "Товар повторяется в сводке покупок",
+      "sources": [
+        "P03",
+        "W09"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Групповое фото на паспорт",
+      "en": "Group Passport Photo",
+      "line": "В кадре один человек. Подписи заняли оборот.",
+      "metric": [
+        "antag.ling_victims"
+      ],
+      "condition": "Несколько поглощений генокрада",
+      "sources": [
+        "W10"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "Чужие лица по размеру",
+      "en": "Made-to-Measure Faces",
+      "line": "В примерочной нашли семь комплектов зубов.",
+      "metric": [
+        "antag.ling_victims"
+      ],
+      "condition": "Несколько поглощений генокрада",
+      "sources": [
+        "W10"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "На бис, но за шлюзом",
+      "en": "Encore Outside the Airlock",
+      "line": "Зрители просят повторить любимое заклинание с безопасного расстояния.",
+      "metric": [
+        "antag.top_wizard_spells"
+      ],
+      "condition": "Одно заклинание покупали в нескольких раундах за мага",
+      "sources": [
+        "W11"
+      ]
+    },
+    {
+      "group": "Особые поручения",
+      "ru": "После титров тоже стреляют",
+      "en": "Post-Credits Shootout",
+      "line": "Экипаж разошёлся. Вы остались на дополнительный сеанс.",
+      "metric": [
+        "arena.kills"
+      ],
+      "condition": "Много фрагов именно на арене",
+      "sources": [
+        "G01"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Квента длиннее Яна",
+      "en": "Longer Than the Dog",
+      "line": "Ваша автобиография кончилась на слове «ассистент». У Яна там ещё пролог.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Ассистент",
+      "sources": [
+        "F01",
+        "W06"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Уполномочен пищать",
+      "en": "Licensed to Squeak",
+      "line": "Хонкоматерь заверила оба ботинка.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Клоун",
+      "sources": [
+        "W02",
+        "G06"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Свидетель промолчал письменно",
+      "en": "Silent in Writing",
+      "line": "В протоколе оставили место для невидимых чернил.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Мим",
+      "sources": [
+        "W03",
+        "W12"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Допрос на блюдце",
+      "en": "Interview over Cheese",
+      "line": "Свидетель № 349 согласился на сделку со следствием за сыр.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Детектив",
+      "sources": [
+        "F04",
+        "W12"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Задержан до выяснения вида",
+      "en": "Species Pending",
+      "line": "В графе «приметы» кто-то написал «вчера был выше».",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Офицер СБ",
+      "sources": [
+        "W13",
+        "W10"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Посол независимого карго",
+      "en": "Ambassador of Cargonia",
+      "line": "Границу провели скотчем. Таможню открыли в окошке.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Квартирмейстер или грузчик",
+      "sources": [
+        "F01",
+        "F07",
+        "F08"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Датчики, мать вашу",
+      "en": "Sensors, for the Love of Med",
+      "line": "Последний раз прошу сегодня. Через минуту полночь.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Врач или главврач",
+      "sources": [
+        "F09",
+        "W16"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Не трогайте ириску",
+      "en": "Step Away from the Toffee",
+      "line": "Инструктаж пришлось провести отдельно для ИИ.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Инженер",
+      "sources": [
+        "G02"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Уточните дверь",
+      "en": "Which Door?",
+      "line": "За смену вас попросили открыть всё, кроме вакансии второго ИИ.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "ИИ",
+      "sources": [
+        "F11",
+        "F12",
+        "W04"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Зарядка по закону",
+      "en": "Lawful Charging",
+      "line": "Выполню приказ через три процента.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Киборг",
+      "sources": [
+        "W05"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Гарантия до первой искры",
+      "en": "Warranty Void if Sparkling",
+      "line": "Каждому клиенту выдаётся схема и запасная гирлянда.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Робототехник",
+      "sources": [
+        "F03",
+        "F10"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Гречка в кружке",
+      "en": "Buckwheat in a Mug",
+      "line": "Экспертиза всё ещё не решила, пить ваш обед или резать.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Повар",
+      "sources": [
+        "F01"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Улика смыта по графику",
+      "en": "Evidence Removed on Schedule",
+      "line": "Детектив опоздал на место уборки.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Уборщик",
+      "sources": [
+        "F04",
+        "W12"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Отказано по собачьим причинам",
+      "en": "Denied by the Dog",
+      "line": "Ян погрыз заявление. Решение обжалованию не подлежит.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Глава персонала",
+      "sources": [
+        "F01",
+        "W14"
+      ]
+    },
+    {
+      "group": "По профессии",
+      "ru": "Литургия в три гудка",
+      "en": "Three Honks for the Faithful",
+      "line": "В первом ряду опять сидит мех.",
+      "metric": [
+        "crew.top_jobs"
+      ],
+      "condition": "Священник или капеллан",
+      "sources": [
+        "G06",
+        "W02"
+      ]
+    }
+  ]
+}
