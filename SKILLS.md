@@ -100,4 +100,14 @@ TestSwipeWithoutDatabase проверяет пролистывание без о
 
 В go test ./cmd/ProjectTauBot тест TestStationPhoto проверяет четыре плана, маркер, длинную подпись и отказ отправки через имитацию Telegram. Для запуска нужны PNG из web/static/images.
 
-TestRecordWithoutMap проверяет короткую запись, длинные имена и перенос фразы без пробелов. TestStationPhoto сверяет центр карты в составе выписки.
+TestRecordWithoutMap проверяет короткую запись, длинные имена и перенос фразы без пробелов. TestStationPhoto сверяет центр карты в составе выписки. `TestDailyDeckCache`, `TestLeadersDeckCache` и `TestFeedResetCooldown` проверяют кэши `/daily`, `/top` и паузу сброса `/feed`.
+
+## Проверить защиту API, админки и ERRO
+
+```sh
+go test -count=1 -run "TestWrappedSecurityLimitsAndHeaders|TestAdminSecretsCSRFAndNoAnalytics|TestStaticFileGuard|TestBallotCookieForwardedProtoRequiresProxy|TestCardVotesRateLimitMiddleware" ./internal/controller
+go test -count=1 -run "TestBuildMySQLDSN|TestBuildSSHHostKeyCallback" ./internal/errodb
+go test -count=1 -run "TestEscapeLikePattern|TestEmptyErroYearNegativeCachedForMySQLOnly" ./internal/service/stats/wrapped
+```
+
+Убедись, что `/web/static/data/state.json` и `*.yaml` под `/web/static/` отдают 404, формы `/admin/secrets` и `/admin/add_chronicle` отклоняют запросы без `csrf_token` и с `Sec-Fetch-Site: cross-site`, а на `/admin/*` нет `mc.yandex.ru`. При изменении `web/static/scripts/main.js` обнови параметр версии `?v=` в `web/templates/index.html`.
