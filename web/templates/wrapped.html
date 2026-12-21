@@ -1,8 +1,8 @@
 {{ template "header.html" . }}
-<link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261220.4">
+<link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261222.5">
 <script defer src="/web/static/scripts/card-votes.js?v=20261220.4"></script>
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261222.4">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261222.6">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -359,43 +359,45 @@
             <div class="archive-sheet mb-3 d-none" id="srv-blast"></div>
 
             <!-- Tactical NanoMap CRT Console -->
-            <div class="heatmap-console dossier-crt">
+            <div class="heatmap-console dossier-crt" id="srv-heatmap-console" data-mode="deaths">
                 <span class="crt-indicators" aria-hidden="true"></span>
                 <div class="heatmap-console-bar">
                     <span><span class="heatmap-led"></span>NANOMAP RADAR // <span id="hm-map-title">Box Station (Z=2)</span> · <b id="srv-map-year"></b></span>
                     <div class="heatmap-peak-readout" id="hm-deadliest-info"></div>
                 </div>
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                    <div class="d-flex flex-wrap gap-2 align-items-center">
-                        <div class="btn-group btn-group-sm" role="group" id="hm-map-pills"></div>
+                <div class="hm-toolbar mb-2">
+                    <div class="hm-toolbar-primary">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Карта станции" id="hm-map-pills"></div>
                         <div class="btn-group btn-group-sm" role="group" aria-label="Слой радара">
                             <button type="button" class="btn crt-layer-btn active" data-layer="deaths" id="btn-hm-deaths">
-                                <span class="crt-btn-led" aria-hidden="true"></span>Смерти (<span id="hm-deaths-cnt">0</span>)
+                                <span class="crt-btn-led" aria-hidden="true"></span>Смерти<span class="crt-layer-cnt" id="hm-deaths-cnt">0</span>
                             </button>
                             <button type="button" class="btn crt-layer-btn" data-layer="explosions" id="btn-hm-explosions">
-                                <span class="crt-btn-led" aria-hidden="true"></span>Взрывы (<span id="hm-exp-cnt">0</span>)
+                                <span class="crt-btn-led" aria-hidden="true"></span>Взрывы<span class="crt-layer-cnt" id="hm-exp-cnt">0</span>
                             </button>
                             <button type="button" class="btn crt-layer-btn" data-layer="emps" id="btn-hm-emps">
-                                <span class="crt-btn-led" aria-hidden="true"></span>ЭМИ (<span id="hm-emp-cnt">0</span>)
+                                <span class="crt-btn-led" aria-hidden="true"></span>ЭМИ<span class="crt-layer-cnt" id="hm-emp-cnt">0</span>
                             </button>
                             <button type="button" class="btn crt-layer-btn" data-layer="safety" id="btn-hm-safety">
                                 <span class="crt-btn-led" aria-hidden="true"></span>Безопасность
                             </button>
                         </div>
                     </div>
-                    <div class="d-flex flex-wrap gap-2 align-items-center">
-                        <div class="btn-group btn-group-sm" role="group" id="hm-subfilter-pills"></div>
-                        <div class="btn-group btn-group-sm" role="group" aria-label="Режим отрисовки">
-                            <button type="button" class="btn hm-ctrl-btn active" id="btn-hm-style-heat" title="Плавная плотность событий">
-                                Тепловая
-                            </button>
-                            <button type="button" class="btn hm-ctrl-btn" id="btn-hm-style-tiles" title="Точная сетка тайлов 1:1">
-                                Тайлы 1:1
+                    <div class="hm-toolbar-secondary">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Подфильтр слоя" id="hm-subfilter-pills"></div>
+                        <div class="hm-view-controls">
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Режим отрисовки">
+                                <button type="button" class="btn hm-ctrl-btn active" id="btn-hm-style-heat" title="Плавная плотность событий">
+                                    Тепловая
+                                </button>
+                                <button type="button" class="btn hm-ctrl-btn" id="btn-hm-style-tiles" title="Точная сетка тайлов 1:1">
+                                    Тайлы 1:1
+                                </button>
+                            </div>
+                            <button type="button" class="btn btn-sm hm-ctrl-btn active" id="btn-hm-pins" title="Показать/скрыть маркеры топ-5 очагов">
+                                Очаги #1–5
                             </button>
                         </div>
-                        <button type="button" class="btn btn-sm hm-ctrl-btn active" id="btn-hm-pins" title="Показать/скрыть маркеры топ-5 очагов">
-                            Очаги #1–5
-                        </button>
                     </div>
                 </div>
 
@@ -421,7 +423,7 @@
                             </div>
                             <div class="hm-legend-gradient" id="srv-hm-legend-grad"></div>
                             <div class="hm-legend-note" id="srv-hm-legend-note">
-                                Колёсико — зум · Перетаскивание — панорама · Клик по очагу справа — приблизить к точке
+                                Колёсико — зум · Перетаскивание — панорама · Клик по карточке — приблизить
                             </div>
                         </div>
                     </div>
@@ -1083,4 +1085,4 @@
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261218.1" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261222.5" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261222.7" defer></script>

@@ -3350,6 +3350,35 @@
         };
     }
 
+    function resolveNearestAreaName(layer, x, y, preferredHotspots) {
+        if (!layer) return "";
+        const lists = [
+            preferredHotspots,
+            layer.death_hotspots,
+            layer.explosion_hotspots,
+            layer.emp_hotspots,
+            layer.safety?.safest_rooms,
+            layer.safety?.safe_zones,
+        ];
+        let bestName = "";
+        let bestD2 = 82; // radius <= 9 tiles
+        for (const list of lists) {
+            if (!list || list.length === 0) continue;
+            for (const item of list) {
+                const nm = item?.area_name || item?.name;
+                if (!nm) continue;
+                const dx = item.x - x;
+                const dy = item.y - y;
+                const d2 = dx * dx + dy * dy;
+                if (d2 < bestD2) {
+                    bestD2 = d2;
+                    bestName = nm;
+                }
+            }
+        }
+        return bestName;
+    }
+
     function getServerHeatmapViewData(hm) {
         const layer = getActiveHeatmapLayer(hm);
         const mode = state.heatmapMode;
@@ -3476,6 +3505,8 @@
                 : '<i class="fa-solid fa-crosshairs me-1"></i>Очаги #1–5'
         );
 
+        $("#srv-heatmap-console").attr("data-mode", mode);
+
         const gradEl = $("#srv-hm-legend-grad");
         gradEl.removeClass("hm-grad-deaths hm-grad-explosions hm-grad-emps hm-grad-safety").addClass(`hm-grad-${mode}`);
 
@@ -3496,16 +3527,16 @@
             $("#srv-hm-legend-min").text("Зона риска");
             $("#srv-hm-legend-mid").text("Умеренно");
             $("#srv-hm-legend-max").text("Тихая гавань (99%+)");
-            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved text-success me-1"></i>Тихие гавани');
+            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved hm-title-icon me-1" aria-hidden="true"></i>Тихие гавани');
 
             $("#srv-hm-kpis").html(`
                 <div class="hm-kpi-cell">
-                    <div class="hm-kpi-label">Смен карты</div>
+                    <div class="hm-kpi-label">Смен</div>
                     <div class="hm-kpi-val">${fmtNum(safety.total_rounds || 0)}</div>
                 </div>
-                <div class="hm-kpi-cell">
-                    <div class="hm-kpi-label">Лучший бункер</div>
-                    <div class="hm-kpi-val text-success">${bestZone ? fmtPct(bestPct) : "—"}</div>
+                <div class="hm-kpi-cell hm-kpi-primary">
+                    <div class="hm-kpi-label">Лучшая зона</div>
+                    <div class="hm-kpi-val">${bestZone ? fmtPct(bestPct) : "—"}</div>
                 </div>
                 <div class="hm-kpi-cell">
                     <div class="hm-kpi-label">Тихих тайлов</div>
@@ -3514,7 +3545,7 @@
             `);
 
             if (!hotspots || hotspots.length === 0) {
-                $("#srv-hm-hotspots").html('<div class="text-muted small">Недостаточно данных для расчёта безопасных зон.</div>');
+                $("#srv-hm-hotspots").html('<div class="hm-empty-note">Недостаточно данных для расчёта безопасных зон.</div>');
                 return;
             }
 
@@ -3522,40 +3553,38 @@
             hotspots.forEach((z, idx) => {
                 const active = idx === state.heatmapActiveHotspot ? "active" : "";
                 const mainPct = getZonePct(z);
-                let tagline = "";
-                if (subFilter === "deaths") {
-                    tagline = z.deaths === 0
-                        ? "0 смертей за весь год!"
-                        : `С вероятностью ${fmtPct(mainPct)} смена здесь пройдёт без смертей`;
-                } else if (subFilter === "hazards") {
-                    tagline = (z.explosions === 0 && z.emps === 0)
-                        ? "0 взрывов и ЭМИ за весь год!"
-                        : `С вероятностью ${fmtPct(mainPct)} смена здесь пройдёт без взрывов и ЭМИ`;
+                const areaLabel = z.area_name || `Сектор (${z.x}, ${z.y})`;
+                const barPct = Math.max(8, Math.min(100, Math.round(mainPct)));
+                const isZero = subFilter === "deaths"
+                    ? z.deaths === 0
+                    : (subFilter === "hazards" ? (z.explosions === 0 && z.emps === 0) : z.incident_rounds === 0);
+
+                const tags = [];
+                if (isZero) {
+                    const zeroLabel = subFilter === "deaths"
+                        ? "0 смертей за год"
+                        : (subFilter === "hazards" ? "0 взрывов и ЭМИ" : "0 ЧП за год");
+                    tags.push(`<span class="hm-chip hm-chip-safe">${zeroLabel}</span>`);
                 } else {
-                    tagline = z.incident_rounds === 0
-                        ? "0 смертей, взрывов и ЭМИ за весь год!"
-                        : `С вероятностью ${fmtPct(mainPct)} смена здесь пройдёт спокойно`;
+                    if (z.deaths > 0) tags.push(`<span class="hm-chip hm-chip-antag">смертей: ${fmtNum(z.deaths)}</span>`);
+                    if (z.explosions > 0) tags.push(`<span class="hm-chip hm-chip-blast">взрывов: ${fmtNum(z.explosions)}</span>`);
+                    if (z.emps > 0) tags.push(`<span class="hm-chip hm-chip-role">ЭМИ: ${fmtNum(z.emps)}</span>`);
                 }
-                const metaParts = [
-                    `(${z.x}, ${z.y})`,
-                    `смертей: ${fmtNum(z.deaths)}`,
-                    `взрывов: ${fmtNum(z.explosions)}`,
-                    `ЭМИ: ${fmtNum(z.emps)}`,
-                ];
                 if (z.calm_streak > 1) {
-                    metaParts.push(`1 ЧП раз в ~${fmtNum(z.calm_streak)} смен`);
+                    tags.push(`<span class="hm-chip hm-chip-safe-soft">1 ЧП / ~${fmtNum(z.calm_streak)} смен</span>`);
                 }
                 if (z.safer_factor >= 2) {
-                    metaParts.push(`в ${fmtDec(z.safer_factor)}× тише очага #1`);
+                    tags.push(`<span class="hm-chip hm-chip-safe-soft">в ${fmtDec(z.safer_factor)}× тише #1</span>`);
                 }
+                const tagsHtml = tags.length ? `<div class="hm-hotspot-tags">${tags.join("")}</div>` : "";
 
-                hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-safety ${active}" data-hotspot-idx="${idx}">
+                hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-safety ${active}" data-hotspot-idx="${idx}" title="Приблизить к зоне (${z.x}, ${z.y})">
                     <div class="hm-hotspot-head">
-                        <span class="text-truncate"><span class="hm-hotspot-rank">#${z.rank || idx + 1}</span> <b>${esc(z.area_name || `Сектор (${z.x}, ${z.y})`)}</b></span>
+                        <span class="hm-hotspot-title"><span class="hm-hotspot-rank">#${z.rank || idx + 1}</span><span class="hm-hotspot-area">${esc(areaLabel)}</span></span>
                         <span class="hm-safety-pct">${fmtPct(mainPct)}</span>
                     </div>
-                    <div class="hm-safety-tagline">${esc(tagline)}</div>
-                    <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                    <div class="hm-hotspot-bar" aria-hidden="true"><span style="width:${barPct}%"></span></div>
+                    ${tagsHtml}
                 </button>`;
             });
             $("#srv-hm-hotspots").html(hsHtml);
@@ -3563,52 +3592,66 @@
         }
 
         const maxTile = pts.length > 0 ? pts[0].count : 0;
-        $("#srv-hm-legend-min").text(`Редко (1)`);
+        const totalLabel = mode === "explosions" ? "Взрывов" : (mode === "emps" ? "ЭМИ" : "Смертей");
+        $("#srv-hm-legend-min").text("Редко (1)");
         $("#srv-hm-legend-mid").text(mode === "emps" ? "Зона импульсов" : (mode === "explosions" ? "Зона взрывов" : "Горячая зона"));
         $("#srv-hm-legend-max").text(maxTile > 0 ? `Пик тайла: ${fmtNum(maxTile)}` : "Пик");
-        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги');
+        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye hm-title-icon me-1" aria-hidden="true"></i>Главные очаги');
 
         const topTile = pts.length > 0 ? pts[0] : null;
         $("#srv-hm-kpis").html(`
-            <div class="hm-kpi-cell">
-                <div class="hm-kpi-label">Событий</div>
+            <div class="hm-kpi-cell hm-kpi-primary">
+                <div class="hm-kpi-label">${totalLabel}</div>
                 <div class="hm-kpi-val">${fmtNum(total)}</div>
             </div>
-            <div class="hm-kpi-cell">
-                <div class="hm-kpi-label">Тайлов</div>
+            <div class="hm-kpi-cell" title="Уникальных тайлов с событиями">
+                <div class="hm-kpi-label">Точек</div>
                 <div class="hm-kpi-val">${fmtNum(pts.length)}</div>
             </div>
             <div class="hm-kpi-cell">
-                <div class="hm-kpi-label">Макс / тайл</div>
+                <div class="hm-kpi-label">Пик / точка</div>
                 <div class="hm-kpi-val">${topTile ? fmtNum(topTile.count) : "0"}</div>
             </div>
         `);
 
         if (!hotspots || hotspots.length === 0) {
-            $("#srv-hm-hotspots").html('<div class="text-muted small">На выбранном слое событий не зафиксировано.</div>');
+            $("#srv-hm-hotspots").html('<div class="hm-empty-note">На выбранном слое событий не зафиксировано.</div>');
             return;
         }
 
+        const maxZoneCount = Math.max(...hotspots.map(item => item.zone_count || 0), 1);
         let hsHtml = "";
         hotspots.forEach((h, idx) => {
             const active = idx === state.heatmapActiveHotspot ? "active" : "";
-            const metaParts = [];
-            if (h.area_name) metaParts.push(esc(h.area_name));
-            metaParts.push(`Тайл (${h.x}, ${h.y})`, `пик ${fmtNum(h.peak_count)}`);
-            if (h.top_role) metaParts.push(esc(h.top_role));
-            if (mode === "deaths" && h.antag_pct > 0) metaParts.push(`${fmtPct(h.antag_pct)} антаги`);
-            if (mode === "explosions" && h.max_range > 0) metaParts.push(`радиус до ${h.max_range}`);
+            const areaLabel = h.area_name || `Сектор (${h.x}, ${h.y})`;
+            const barPct = Math.max(8, Math.round(((h.zone_count || 0) / maxZoneCount) * 100));
+
+            const tags = [];
+            if (h.peak_count > 1 && h.peak_count < h.zone_count) {
+                tags.push(`<span class="hm-chip hm-chip-peak" title="Максимум событий на одной клетке очага">пик ${fmtNum(h.peak_count)}</span>`);
+            }
+            if (h.top_role) {
+                tags.push(`<span class="hm-chip hm-chip-role" title="Самая частая профессия погибших в этом очаге">${esc(translateBanJob(h.top_role))}</span>`);
+            }
+            if (mode === "deaths" && h.antag_pct > 0) {
+                tags.push(`<span class="hm-chip hm-chip-antag" title="Доля смертей антагонистов в этом очаге">${fmtPct(h.antag_pct)} антаги</span>`);
+            }
+            if (mode === "explosions" && h.max_range > 0) {
+                tags.push(`<span class="hm-chip hm-chip-blast">радиус до ${fmtNum(h.max_range)}</span>`);
+            }
+            const tagsHtml = tags.length ? `<div class="hm-hotspot-tags">${tags.join("")}</div>` : "";
 
             const quoteHtml = h.sample_phrase
-                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="text-muted">(#${h.sample_round})</span>` : ""}</div>`
+                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="hm-round-tag">#${h.sample_round}</span>` : ""}</div>`
                 : "";
 
-            hsHtml += `<div class="vote-hotspot"><button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}">
+            hsHtml += `<div class="vote-hotspot"><button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}" title="Приблизить к точке (${h.x}, ${h.y})">
                 <div class="hm-hotspot-head">
-                    <span><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span> <b>${fmtNum(h.zone_count)}</b> ${esc(unit)}</span>
-                    <span class="text-info">${fmtPct(h.share_pct)} сектора</span>
+                    <span class="hm-hotspot-title"><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span><span class="hm-hotspot-area">${esc(areaLabel)}</span></span>
+                    <span class="hm-hotspot-stat"><strong class="hm-hotspot-share">${fmtPct(h.share_pct)}</strong><span class="hm-hotspot-count">${fmtNum(h.zone_count)}</span></span>
                 </div>
-                <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                <div class="hm-hotspot-bar" aria-hidden="true"><span style="width:${barPct}%"></span></div>
+                ${tagsHtml}
                 ${quoteHtml}
             </button>${quoteHtml ? voteFor("phrase", h) : ""}</div>`;
         });
@@ -3702,16 +3745,21 @@
                     : (view.subFilter === "hazards"
                         ? (topSafe.hazard_free_pct ?? Math.min(topSafe.explosion_free_pct, topSafe.emp_free_pct))
                         : topSafe.survival_pct);
-                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${fmtPct(pct)} тихих смен`);
+                $("#hm-deadliest-info")
+                    .text(`Гавань #1: ${topSafe.area_name || `(${topSafe.x}, ${topSafe.y})`} · ${fmtPct(pct)}`)
+                    .attr("title", `Координаты: (${topSafe.x}, ${topSafe.y})`);
             } else {
-                $("#hm-deadliest-info").text("");
+                $("#hm-deadliest-info").text("").removeAttr("title");
             }
         } else if (view.pts && view.pts.length > 0 && view.pts[0].count > 0) {
             const dt = view.pts[0];
-            const roleNote = (view.mode === "deaths" && dt.top_role) ? ` (${dt.top_role})` : "";
-            $("#hm-deadliest-info").text(`Пиковый тайл: (${dt.x}, ${dt.y}) — ${fmtNum(dt.count)} ${view.unit}${roleNote}`);
+            const areaName = resolveNearestAreaName(layer, dt.x, dt.y, view.hotspots);
+            const roleNote = (view.mode === "deaths" && dt.top_role) ? ` · ${translateBanJob(dt.top_role)}` : "";
+            $("#hm-deadliest-info")
+                .text(`Пик: ${areaName || `(${dt.x}, ${dt.y})`} · ${fmtNum(dt.count)} ${view.unit}${roleNote}`)
+                .attr("title", `Координаты пикового тайла: (${dt.x}, ${dt.y})`);
         } else {
-            $("#hm-deadliest-info").text("");
+            $("#hm-deadliest-info").text("").removeAttr("title");
         }
 
         renderServerHeatmapControls(view);
@@ -3922,7 +3970,7 @@
                 const hull = stationHullMaskCache[layer.map_key];
                 const inStation = !hull || hull[(tileX << 8) | tileY] === 1;
                 if (!inStation) {
-                    lines.push(`Тайл (${tileX}, ${tileY}) — <span class="text-muted">открытый космос</span>`);
+                    lines.push(`(${tileX}, ${tileY}) — <span class="hm-muted">открытый космос</span>`);
                     lines.push(`<span class="text-warning">Без скафандра тут не выжить</span>`);
                 } else {
                     const countInRadius = (arr, r) => {
@@ -3963,19 +4011,11 @@
                     }
 
                     // Nearest known zone/room label within 9 tiles
-                    let roomLabel = "";
-                    let bestD2 = 82;
-                    for (const z of [...(layer.safety?.safe_zones || []), ...(layer.safety?.safest_rooms || []), ...(layer.death_hotspots || [])]) {
-                        const dx = z.x - tileX, dy = z.y - tileY;
-                        const d2 = dx * dx + dy * dy;
-                        const nm = z.area_name || z.name;
-                        if (nm && d2 < bestD2) {
-                            bestD2 = d2;
-                            roomLabel = nm;
-                        }
-                    }
+                    const roomLabel = resolveNearestAreaName(layer, tileX, tileY, activeZones);
 
-                    lines.push(`Тайл (${tileX}, ${tileY})${roomLabel ? ` · <span class="text-info">${esc(roomLabel)}</span>` : ""}`);
+                    lines.push(roomLabel
+                        ? `<b>${esc(roomLabel)}</b> <span class="hm-muted">(${tileX}, ${tileY})</span>`
+                        : `(${tileX}, ${tileY})`);
                     if (totRounds > 0) {
                         const pctCls = estCalm >= 95 ? "text-success" : (estCalm >= 80 ? "text-warning" : "text-danger");
                         const lbl = isExactZone ? "Тихих смен в зоне" : "Оценка тихой смены";
@@ -4006,16 +4046,23 @@
                 }
 
                 const targetPt = exactPt || bestPt;
+                const roomLabel = ctxInfo.layer
+                    ? resolveNearestAreaName(ctxInfo.layer, targetPt ? targetPt.x : tileX, targetPt ? targetPt.y : tileY, null)
+                    : "";
                 if (targetPt) {
                     const header = exactPt
-                        ? `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`
-                        : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`;
+                        ? (roomLabel
+                            ? `<b>${esc(roomLabel)}</b> · <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit} <span class="hm-muted">(${targetPt.x}, ${targetPt.y})</span>`
+                            : `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`)
+                        : (roomLabel
+                            ? `<b>${esc(roomLabel)}</b> · <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit} <span class="hm-muted">рядом (${targetPt.x}, ${targetPt.y})</span>`
+                            : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`);
                     lines.push(header);
                     if (nearSum > targetPt.count) {
                         lines.push(`В зоне 5×5 рядом: <b>${fmtNum(nearSum)}</b>`);
                     }
                     if (targetPt.top_role) {
-                        lines.push(`Роль: <span class="text-info">${esc(targetPt.top_role)}</span>`);
+                        lines.push(`Роль: <span class="text-info">${esc(translateBanJob(targetPt.top_role))}</span>`);
                     }
                     if (targetPt.max_range > 0) {
                         lines.push(`Макс. радиус: <b>${targetPt.max_range}</b> тайл.`);
@@ -4027,10 +4074,12 @@
                         lines.push(`Раунд: <span class="text-warning">#${targetPt.round_id}</span>`);
                     }
                     if (targetPt.last_phrase) {
-                        lines.push(`<span class="fst-italic text-muted">«${esc(targetPt.last_phrase)}»</span>`);
+                        lines.push(`<span class="fst-italic hm-muted">«${esc(targetPt.last_phrase)}»</span>`);
                     }
                 } else {
-                    lines.push(`Тайл (${tileX}, ${tileY}) — пусто`);
+                    lines.push(roomLabel
+                        ? `<b>${esc(roomLabel)}</b> <span class="hm-muted">(${tileX}, ${tileY})</span> — пусто`
+                        : `Тайл (${tileX}, ${tileY}) — пусто`);
                 }
             }
 
