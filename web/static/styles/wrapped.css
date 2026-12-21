@@ -46,7 +46,7 @@
 
     /* 5-step archival micro-typography scale */
     --fs-hero: clamp(1.6rem, 2.35vw, 2.05rem);
-    --fs-title: 1.05rem;
+    --fs-title: 0.96rem;
     --fs-body: 0.94rem;
     --fs-sm: 0.875rem;
     --fs-meta: 0.79rem;
@@ -171,11 +171,13 @@
 
 .dossier-kicker {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     font-family: var(--archive-mono);
     font-size: var(--fs-meta);
     font-weight: 700;
+    line-height: 1.3;
     letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--link);
@@ -192,12 +194,13 @@
 .wrapped-title {
     font-family: var(--archive-heading);
     font-weight: 700;
-    font-size: clamp(1.7rem, 2.9vw, 2.45rem);
-    letter-spacing: -0.015em;
+    font-size: clamp(1.65rem, 2.8vw, 2.35rem);
+    letter-spacing: -0.01em;
     text-transform: uppercase;
     color: var(--ink);
-    line-height: 1.05;
+    line-height: 1.08;
     margin: 0;
+    text-wrap: balance;
 }
 
 .wrapped-title #header-year-badge {
@@ -213,8 +216,11 @@
 
 .wrapped-subtitle {
     color: var(--muted-ink);
-    font-size: 0.88rem;
-    margin-top: 0.4rem;
+    font-size: 0.94rem;
+    line-height: 1.4;
+    max-width: 56ch;
+    margin-top: 0.38rem;
+    text-wrap: pretty;
 }
 
 .dossier-evidence-photo {
@@ -702,13 +708,18 @@
 }
 
 .card-catalog-title {
-    font-weight: 650;
-    font-size: 0.92rem;
+    font-family: var(--archive-heading);
+    font-weight: 700;
+    font-size: 1.14rem;
+    line-height: 1.2;
     color: var(--ink);
+    text-wrap: balance;
 }
 
 .card-catalog-sub {
     font-size: var(--fs-sm);
+    line-height: 1.38;
+    margin-top: 0.1rem;
     color: var(--muted-ink);
 }
 
@@ -742,8 +753,9 @@
 
 .section-heading {
     font-family: var(--archive-heading);
-    font-size: clamp(1.32rem, 2.2vw, 1.68rem);
+    font-size: clamp(1.32rem, 2.15vw, 1.68rem);
     font-weight: 700;
+    line-height: 1.16;
     text-transform: uppercase;
     letter-spacing: 0.02em;
     color: var(--light-ink);
@@ -754,6 +766,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.55rem;
+    text-wrap: balance;
 }
 
 .section-code {
@@ -771,7 +784,8 @@
 .section-meta-note {
     margin-left: auto;
     font-family: system-ui, sans-serif;
-    font-size: var(--fs-sm);
+    font-size: 0.85rem;
+    line-height: 1.35;
     font-weight: 400;
     text-transform: none;
     letter-spacing: 0;
@@ -851,18 +865,20 @@
 .sheet-title {
     margin: 0;
     font-family: var(--archive-heading);
-    font-size: 1.18rem;
+    font-size: clamp(1.18rem, 1.55vw, 1.34rem);
     font-weight: 700;
-    line-height: 1.15;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
+    line-height: 1.2;
+    text-transform: none;
+    letter-spacing: 0.008em;
     color: var(--ink);
+    text-wrap: balance;
 }
 
 .sheet-meta {
-    font-family: var(--archive-mono);
-    font-size: var(--fs-meta);
-    line-height: 1.2;
+    font-family: system-ui, sans-serif;
+    font-size: 0.82rem;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
     color: var(--muted-ink);
 }
 
@@ -905,14 +921,16 @@
 
 .sheet-col-title {
     margin: 0 0 0.55rem 0;
-    padding-bottom: 0.32rem;
+    padding-bottom: 0.34rem;
     border-bottom: 1px dashed var(--line);
-    font-family: var(--archive-heading);
+    font-family: system-ui, sans-serif;
     font-size: var(--fs-title);
     font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.025em;
+    line-height: 1.3;
+    text-transform: none;
+    letter-spacing: -0.005em;
     color: var(--ink);
+    text-wrap: balance;
 }
 
 .sheet-medbay .sheet-col-title {
@@ -925,10 +943,11 @@
 
 .sheet-sublabel {
     font-family: var(--archive-mono);
-    font-size: var(--fs-meta);
+    font-size: 0.75rem;
     font-weight: 700;
+    line-height: 1.3;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     color: var(--muted-ink);
     margin: 0.65rem 0 0.35rem 0;
 }
@@ -938,7 +957,8 @@
 }
 
 .sheet-note {
-    font-size: var(--fs-sm);
+    font-size: 0.84rem;
+    line-height: 1.38;
     color: var(--muted-ink);
 }
 
@@ -1894,9 +1914,10 @@
 .brig-heading h3 {
     color: inherit;
     margin: 0;
-    font: 700 clamp(1.3rem, 2.1vw, 1.85rem)/1.2 var(--archive-heading);
-    text-transform: uppercase;
-    letter-spacing: 0.025em;
+    font: 700 clamp(1.22rem, 1.75vw, 1.45rem)/1.2 var(--archive-heading);
+    text-transform: none;
+    letter-spacing: 0.01em;
+    text-wrap: balance;
 }
 
 .brig-heading i { font-size: 0.78em; margin-right: 0.25em; }
@@ -2041,13 +2062,17 @@
     padding-bottom: 1rem;
 }
 
-.job-groups h6 {
-    font-family: var(--archive-heading);
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
+.job-groups h4 {
+    font-family: system-ui, sans-serif;
+    font-size: var(--fs-title);
+    font-weight: 700;
+    line-height: 1.3;
+    text-transform: none;
+    letter-spacing: -0.005em;
     border-bottom: 2px solid #baa370;
     padding-bottom: 0.3rem;
-    margin: 0;
+    margin: 0 0 0.15rem;
+    text-wrap: balance;
 }
 
 .job-entry {
@@ -2852,12 +2877,16 @@
     min-width: 0;
 }
 
-.heatmap-console h6 {
+.heatmap-console h3 {
     color: #77cdff;
     border-bottom: 1px dashed rgba(43, 170, 255, 0.35);
     padding-bottom: 0.4rem;
-    font-family: var(--archive-heading);
-    text-transform: uppercase;
+    font-family: system-ui, sans-serif;
+    font-size: var(--fs-title);
+    font-weight: 700;
+    line-height: 1.3;
+    text-transform: none;
+    text-wrap: balance;
 }
 
 .heatmap-console-bar {
@@ -3422,15 +3451,17 @@
     min-width: 0;
 }
 
-.syndie-card h6 {
+.syndie-card h3 {
     color: #ff9a9a;
-    font-family: var(--archive-heading);
+    font-family: system-ui, sans-serif;
     font-weight: 700;
-    font-size: 1.02rem;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    font-size: var(--fs-title);
+    line-height: 1.3;
+    text-transform: none;
+    letter-spacing: -0.005em;
     border-bottom: 1px dashed rgba(255, 130, 130, 0.3);
-    padding-bottom: 0.35rem;
+    padding-bottom: 0.38rem;
+    text-wrap: balance;
 }
 
 .syndie-section .wrapped-table { color: #f8e5e5; }
@@ -3546,16 +3577,18 @@
     min-width: 0;
 }
 
-.arena-card h6 {
+.arena-card h3 {
     color: var(--wrapped-amber);
-    font-family: var(--archive-heading);
+    font-family: system-ui, sans-serif;
     font-weight: 700;
-    font-size: 1.02rem;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    font-size: var(--fs-title);
+    line-height: 1.3;
+    text-transform: none;
+    letter-spacing: -0.005em;
     border-bottom: 1px dashed rgba(255, 182, 39, 0.32);
-    padding-bottom: 0.35rem;
+    padding-bottom: 0.38rem;
     margin-bottom: 0.6rem;
+    text-wrap: balance;
 }
 
 .thunderdome-section .rank-medal {
@@ -3712,10 +3745,12 @@
 }
 
 .share-card h2 {
-    margin: 0.2rem 0 0.35rem;
-    font-size: 1.28rem;
+    margin: 0.25rem 0 0.35rem;
+    font-size: clamp(1.22rem, 1.6vw, 1.38rem);
+    line-height: 1.2;
     font-family: var(--archive-heading);
-    text-transform: uppercase;
+    text-transform: none;
+    text-wrap: balance;
 }
 
 .share-card-actions { min-width: 0; }
@@ -3876,7 +3911,9 @@
     .dossier-stamp { display: none; }
     .dossier-controls-bar .btn-group { flex-wrap: wrap; max-width: 100%; }
     .wrapped-mode-btn { padding: 0.4rem 0.72rem; font-size: 0.8rem; }
-    .wrapped-title { font-size: 1.45rem; }
+    .wrapped-title { font-size: 1.42rem; }
+    .section-heading { font-size: 1.22rem; }
+    .sheet-title { font-size: 1.12rem; }
     .dossier-toc { margin-left: 0; gap: 0.3rem; }
     .dossier-toc-tab { padding: 0.25rem 0.52rem; font-size: 0.75rem; }
     .cta-input-group { flex-direction: column; align-items: stretch !important; max-width: 100%; }

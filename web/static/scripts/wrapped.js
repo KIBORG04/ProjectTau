@@ -276,7 +276,7 @@
         };
         panel.html(`<div class="sheet-header">
             <div class="sheet-header-left"><span class="sheet-form-code">ВЗРЫВОТЕХНИКА</span>
-            <h4 class="sheet-title">Самый мощный потенциальный взрыв</h4></div>
+            <h3 class="sheet-title">Рекордный взрыв</h3></div>
             <a class="wrapped-link" href="/round/${b.round_id}">#${b.round_id} · ${esc(b.date)} ${esc(b.time || "")}</a>
         </div>
         ${typical || canCap ? `<div class="blast-controls">
@@ -1424,7 +1424,7 @@
         const serversList = d.servers || [];
         if (serversList.length <= 1) {
             $("#srv-servers-block").addClass("d-none");
-            $("#srv-maps-card-title").text("Топ карт года");
+            $("#srv-maps-card-title").text("Карты года");
         } else {
             $("#srv-servers-block").removeClass("d-none");
             $("#srv-maps-card-title").text("Серверы и карты");
@@ -1760,7 +1760,7 @@
         const lifeCols = [];
         const records = [];
         const sum = (rows, key) => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
-        const col = (title, content) => `<div class="sheet-col"><h6 class="sheet-col-title">${esc(title)}</h6>${content}</div>`;
+        const col = (title, content) => `<div class="sheet-col"><h4 class="sheet-col-title">${esc(title)}</h4>${content}</div>`;
         const table = (headers, rows) => `<table class="wrapped-table community-table">
             <thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
             <tbody>${rows.map(row => `<tr>${row.map(cell =>
@@ -1941,7 +1941,7 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЕР-03</span>
-                        <h4 class="sheet-title">Аудитория и поколения</h4>
+                        <h3 class="sheet-title">Аудитория и поколения</h3>
                     </div>
                     <span class="sheet-meta">по логу подключений</span>
                 </div>
@@ -2051,7 +2051,7 @@
                 </div>` : "";
                 records.push(`<div class="col"><section class="brig-jobs archive-sheet">
                     <div class="brig-heading">
-                        <h3><i class="fa-solid fa-user-lock"></i> Блокировки по ролям</h3>
+                        <h3><i class="fa-solid fa-user-lock"></i> Баны ролей</h3>
                         <div class="d-flex align-items-center gap-2 flex-wrap">
                             ${switchHtml}
                             <span id="brig-jobs-count">${esc(countLabel)}</span>
@@ -2092,9 +2092,9 @@
                     <div id="lib-books-body" class="lib-books-list mt-1" tabindex="0" role="region" aria-label="Издания библиотеки NT">${buildLibraryBooksHtml({ featured_books, recent_books })}</div>`;
             }
 
-            lifeCols.push(col("Библиотека НТ за всё время", `
+            lifeCols.push(col("Библиотека НТ", `
                 <div class="community-total">${pluralRu(books, "книга", "книги", "книг")} <small>· ${fmtNum(chars)} знаков</small></div>
-                <p class="sheet-note mb-2">${avgChars ? `В среднем ${fmtNum(avgChars)} зн. на издание.` : ""}</p>
+                <p class="sheet-note mb-2">За всё время${avgChars ? ` · в среднем ${fmtNum(avgChars)} зн. на издание.` : "."}</p>
                 <div class="community-tags">${tagsHtml}</div>
                 ${showcaseHtml}`));
         }
@@ -2144,9 +2144,9 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЕР-11</span>
-                        <h4 class="sheet-title">Библиотека НТ и ксено-вайтлисты</h4>
+                        <h3 class="sheet-title">Библиотека и вайтлисты</h3>
                     </div>
-                    <span class="sheet-meta">архивные фонды и допуски к расам</span>
+                    <span class="sheet-meta">фонды НТ и допуски</span>
                 </div>
                 <div class="sheet-grid ${gridCls}">${lifeCols.join("")}</div>
             `);
@@ -2219,7 +2219,7 @@
             </div>`;
         };
         panel.querySelector(".nomination-groups").innerHTML = [...groups].map(([group, items]) =>
-            `<section><h6>${esc(group)}</h6>${items.map(row).join("")}</section>`
+            `<section><h4>${esc(group)}</h4>${items.map(row).join("")}</section>`
         ).join("");
         panel.querySelectorAll("[data-podium]").forEach(el => {
             const tip = new bootstrap.Tooltip(el, {
@@ -2259,7 +2259,7 @@
             </div>`;
         };
         panel.querySelector(".job-groups").innerHTML = [...departments].map(([dept, jobs]) =>
-            `<section data-department="${esc(dept)}"><h6>${esc(dept)}</h6>${jobs.map(row).join("")}</section>`
+            `<section data-department="${esc(dept)}"><h4>${esc(dept)}</h4>${jobs.map(row).join("")}</section>`
         ).join("");
         panel.querySelectorAll("[data-podium]").forEach(el => {
             const tip = new bootstrap.Tooltip(el, {
@@ -2304,8 +2304,8 @@
         // Keep source and denominator accessible without repeating them above the lists.
         const source = tel.archived_at ? ` · Снимок от ${tel.archived_at}` : "";
         const basis = lobby.total_demand ? "всех заявок" : "заявок по сохранённым профессиям";
-        $("#srv-lobby-group h6").attr("title", `Высокий приоритет · доля от ${basis}${source}`);
-        $("#srv-chem-group h6").attr("title", `Доля от всего объёма реакций${source}`);
+        $("#srv-lobby-group .sheet-col-title").attr("title", `Высокий приоритет · доля от ${basis}${source}`);
+        $("#srv-chem-group .sheet-col-title").attr("title", `Доля от всего объёма реакций${source}`);
         if (!tel.available) {
             $("#srv-life-telemetry, #srv-hazards-telemetry, #srv-deadliest-rooms-group, #srv-arena-dossier").addClass("d-none");
             if (medRiskGrid) medRiskGrid.className = "sheet-grid sheet-grid-2";
@@ -2486,7 +2486,7 @@
             mrHtml += `</div>`;
         }
         if (dem.worst_rated_modes && dem.worst_rated_modes.length > 0) {
-            mrHtml += `<div class="sheet-sublabel">Самые «душные» режимы</div><div class="paper-labels">`;
+            mrHtml += `<div class="sheet-sublabel">Худшие по оценке</div><div class="paper-labels">`;
             mrHtml += dem.worst_rated_modes.map(m => `<span class="paper-label paper-label-low-score">${esc(m.mode)} <b>${fmtDec(m.avg, 2)}</b></span>`).join("");
             mrHtml += `</div>`;
         }
@@ -3496,7 +3496,7 @@
             $("#srv-hm-legend-min").text("Зона риска");
             $("#srv-hm-legend-mid").text("Умеренно");
             $("#srv-hm-legend-max").text("Тихая гавань (99%+)");
-            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved text-success me-1"></i>Тихие гавани сектора');
+            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved text-success me-1"></i>Тихие гавани');
 
             $("#srv-hm-kpis").html(`
                 <div class="hm-kpi-cell">
@@ -3566,7 +3566,7 @@
         $("#srv-hm-legend-min").text(`Редко (1)`);
         $("#srv-hm-legend-mid").text(mode === "emps" ? "Зона импульсов" : (mode === "explosions" ? "Зона взрывов" : "Горячая зона"));
         $("#srv-hm-legend-max").text(maxTile > 0 ? `Пик тайла: ${fmtNum(maxTile)}` : "Пик");
-        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги сектора');
+        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги');
 
         const topTile = pts.length > 0 ? pts[0] : null;
         $("#srv-hm-kpis").html(`
@@ -4306,7 +4306,7 @@
         $("#plr-habits-box").html(`
             <div class="dotted-ledger mb-2">${habitRows.join("")}</div>
             ${leaveTotal ? `<hr class="sheet-divider">
-            <div class="sheet-sublabel">Как заканчивались смены</div>
+            <div class="sheet-sublabel">Финал смен</div>
             ${leaveBarHtml}
             <div class="dotted-ledger">${leaveRowsHtml}</div>
             <div class="dotted-ledger leave-early-ledger">${earlyRowHtml}</div>` : ""}
@@ -4402,7 +4402,7 @@
         const dRooms = d.deaths.top_death_rooms || [];
         if (dRooms.length > 0) {
             $("#plr-death-rooms").html(
-                `<div class="sheet-sublabel mt-0">Твои бермудские отсеки</div><div class="dotted-ledger">${
+                `<div class="sheet-sublabel mt-0">Опасные отсеки</div><div class="dotted-ledger">${
                     dRooms.map(rm => dottedRow(esc(rm.name), fmtNum(rm.count))).join("")
                 }</div>`
             ).removeClass("d-none");
@@ -4562,7 +4562,7 @@
         }
         const panel = $("#plr-special-mentions").toggleClass("d-none", !items.length);
         if (!items.length) return panel.empty();
-        panel.html(`<h6 class="sheet-col-title mt-3">Особые отметки</h6>
+        panel.html(`<h4 class="sheet-col-title mt-3">Особые отметки</h4>
             <div class="case-marks">${items.map(item => `<div class="case-mark">
                 ${markSketch(item)}
                 <div><strong>${esc(item.title)}</strong><span>${esc(item.unit)} · <b>${fmtNum(item.value)}</b></span></div>
