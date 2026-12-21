@@ -39,7 +39,7 @@ docker compose up
 
 ### Дополнительная статистика в итогах станции
 
-Итоги читают агрегаты из представлений MySQL `erro_monthly_online`, `erro_player_cohorts`, `erro_ban_stats`, `erro_ban_job_stats`, `erro_whitelist_stats`, `erro_library_stats` и `erro_library_books`. Если представлений нет, можно положить выгрузки в `config/erro_stats/`. В текущем `docker-compose.yml` том `./config:/usr/src/taustats/config` примонтирован только к `online_stats_worker`, а в образ `projecttau` каталог `config` попадает при сборке; чтобы обновлять CSV в `config/erro_stats/` без пересборки образа, добавьте этот том и в сервис `projecttau`.
+Итоги читают агрегаты из представлений MySQL `erro_monthly_online`, `erro_player_cohorts`, `erro_ban_stats`, `erro_ban_job_stats`, `erro_whitelist_stats`, `erro_library_stats` и `erro_library_books`. Если представлений нет, можно положить выгрузки в `config/erro_stats/`. В `docker-compose.yml` том `./config:/usr/src/taustats/config:ro` примонтирован только для чтения в оба сервиса (`projecttau` и `online_stats_worker`), а в Docker-образ конфиги не попадают.
 
 Для явного выбора каталога с агрегатами задайте `WRAPPED_ERRO_STATS_DIR` перед запуском. Этот параметр сохраняет основной источник телеметрии. Переменная `WRAPPED_ERRO_CSV_DIR` переключает на CSV всю телеметрию (если переменная задана, откат к MySQL отключается даже при неверном пути). Для локального тестирования без MySQL и без копирования выгрузок за пределы репозитория можно также положить сырые CSV в игнорируемый Git и Docker каталог `config/erro_csv/` — он используется автоматически, когда `config/online_stats.yaml` отсутствует или не настроен. После замены файлов перезапустите приложение для сброса кеша.
 

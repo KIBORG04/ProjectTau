@@ -36,8 +36,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     volumes:
       - stats_data:/usr/src/taustats/web/static/data
-      # Mount config read-only in production:
-      # - ./config:/usr/src/taustats/config:ro
+      - ./config:/usr/src/taustats/config:ro
     restart: always
 
   online_stats_worker:

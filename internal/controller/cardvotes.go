@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"encoding/json"
@@ -177,7 +178,9 @@ func cardLeaders(c *gin.Context) {
 	}
 
 	raw, err, _ := cardLeadersFlight.Do(kind, func() (any, error) {
-		db := r.Database.WithContext(c.Request.Context())
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		db := r.Database.WithContext(ctx)
 		load := func(low bool) ([]votes.Entry, error) {
 			list, err := votes.Leaders(db, kind, low)
 			for i := range list {
