@@ -1415,6 +1415,207 @@ func fillPlayerService(db *gorm.DB, resp *PlayerWrappedResponse, variants []stri
 	return useStandardCrew
 }
 
+type commLogRow struct {
+	ID      int32
+	RoundID int32
+	Date    string
+	Author  string
+	Title   string
+	Content string
+	Type    string
+}
+
+func formatCommunicationQuote(cs commLogRow) (QuoteItem, bool) {
+	cleanFull := SanitizeMarkupText(cs.Content)
+	if cleanFull == "" {
+		return QuoteItem{}, false
+	}
+	singleLine := strings.Join(strings.Fields(cleanFull), " ")
+	preview := TruncateRunes(singleLine, 180)
+	fullText := ""
+	if cleanFull != preview {
+		fullText = cleanFull
+	}
+	return QuoteItem{
+		SourceID:  cs.ID,
+		RoundID:   cs.RoundID,
+		Date:      trimDate(cs.Date),
+		Author:    CleanText(cs.Author),
+		Role:      SanitizeMarkupText(cs.Title),
+		Text:      preview,
+		FullText:  fullText,
+		ExtraInfo: cs.Type,
+	}, true
+}
+
+const (
+	defaultAnnouncesLimit = 50
+	maxAnnouncesLimit     = 100
+)
+
+// NormalizeAnnounceKind validates and normalizes the teletype filter kind.
+func NormalizeAnnounceKind(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "all":
+		return "all", true
+	case "fax":
+		return "fax", true
+	case "station":
+		return "station", true
+	default:
+		return "", false
+	}
+}
+
+func clampAnnouncesPage(offset, limit int) (int, int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = defaultAnnouncesLimit
+	}
+	if limit > maxAnnouncesLimit {
+		limit = maxAnnouncesLimit
+	}
+	return offset, limit
+}
+
+// PlayerAnnouncesContext returns paginated announcements and faxes for the player or characters in a year.
+func PlayerAnnouncesContext(ctx context.Context, year int, rawCkey string, explicitChars []string, kind string, offset, limit int) (*PlayerAnnouncesResponse, error) {
+	normKind, ok := NormalizeAnnounceKind(kind)
+	if !ok {
+		return nil, fmt.Errorf("invalid announce kind: %q", kind)
+	}
+	offset, limit = clampAnnouncesPage(offset, limit)
+
+	if r.Database == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	cleanExplicit := make([]string, 0, len(explicitChars))
+	for _, ch := range explicitChars {
+		ch = CleanText(ch)
+		if ch != "" {
+			cleanExplicit = append(cleanExplicit, ch)
+		}
+	}
+
+	resolvedCkey := ""
+	chars := cleanExplicit
+	if strings.TrimSpace(rawCkey) != "" {
+		if len(cleanExplicit) > 0 {
+			resolvedCkey = NormalizeCkey(rawCkey)
+		} else {
+			disc, err := DiscoverPlayerCharacters(year, rawCkey)
+			if err != nil {
+				return nil, err
+			}
+			resolvedCkey = disc.ResolvedCkey
+			if resolvedCkey == "" {
+				resolvedCkey = NormalizeCkey(rawCkey)
+			}
+			for _, ch := range disc.Characters {
+				if ch.SelectedByDefault {
+					chars = append(chars, ch.Name)
+				}
+			}
+			if len(chars) == 0 {
+				for i, ch := range disc.Characters {
+					if i >= 3 {
+						break
+					}
+					if ch.ShiftsInYear > 0 {
+						chars = append(chars, ch.Name)
+					}
+				}
+			}
+		}
+	}
+	if chars == nil {
+		chars = []string{}
+	}
+
+	resp := &PlayerAnnouncesResponse{
+		Year:       year,
+		Ckey:       resolvedCkey,
+		Characters: chars,
+		Kind:       normKind,
+		Offset:     offset,
+		Limit:      limit,
+		Items:      []QuoteItem{},
+	}
+
+	variants := BuildNameVariants(chars)
+	if len(variants) == 0 {
+		return resp, nil
+	}
+
+	db := r.Database.WithContext(ctx)
+	dateFrom, dateTo, _ := YearDateRange(year)
+	bounds := getYearRoundBoundsDB(db, dateFrom, dateTo)
+
+	var counts struct {
+		AllCount  int
+		Announces int
+		Faxes     int
+	}
+	if err := db.Raw(`
+		SELECT COUNT(*)::int AS all_count,
+		       COUNT(*) FILTER (WHERE c.type = 'station')::int AS announces,
+		       COUNT(*) FILTER (WHERE c.type = 'fax-station')::int AS faxes
+		FROM communication_logs c
+		JOIN roots r ON r.round_id = c.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND c.root_id BETWEEN ? AND ?
+		  AND lower(c.author) IN ?
+		  AND c.content <> '';
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&counts).Error; err != nil {
+		return nil, err
+	}
+	resp.AnnouncesCount = counts.Announces
+	resp.FaxesCount = counts.Faxes
+	switch normKind {
+	case "fax":
+		resp.Total = counts.Faxes
+	case "station":
+		resp.Total = counts.Announces
+	default:
+		resp.Total = counts.AllCount
+	}
+
+	var rows []commLogRow
+	query := `
+		SELECT c.id, c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
+		FROM communication_logs c
+		JOIN roots r ON r.round_id = c.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND c.root_id BETWEEN ? AND ?
+		  AND lower(c.author) IN ?
+		  AND c.content <> ''`
+	args := []any{dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants}
+	if normKind == "fax" {
+		query += ` AND c.type = 'fax-station'`
+	} else if normKind == "station" {
+		query += ` AND c.type = 'station'`
+	}
+	query += ` ORDER BY c.root_id DESC, c.id DESC LIMIT ? OFFSET ?;`
+	args = append(args, limit+1, offset)
+
+	if err := db.Raw(query, args...).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) > limit {
+		resp.HasMore = true
+		rows = rows[:limit]
+	}
+	for _, row := range rows {
+		if item, ok := formatCommunicationQuote(row); ok {
+			resp.Items = append(resp.Items, item)
+		}
+	}
+	return resp, nil
+}
+
 func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, useStandardCrew bool, primary *PortraitPersona) {
 	crewPos := CrewPositions()
 	// Captain round finishes (scores.captain)
@@ -1588,15 +1789,7 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 	resp.Crew.AnnouncesCount = commCounts.Announces
 	resp.Crew.FaxesCount = commCounts.Faxes
 
-	var commSamples []struct {
-		ID      int32
-		RoundID int32
-		Date    string
-		Author  string
-		Title   string
-		Content string
-		Type    string
-	}
+	var commSamples []commLogRow
 	db.Raw(`
 		SELECT c.id, c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
 		FROM communication_logs c
@@ -1609,26 +1802,11 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 		LIMIT 8;
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&commSamples)
 	for _, cs := range commSamples {
-		cleanFull := SanitizeMarkupText(cs.Content)
-		if cleanFull == "" {
+		item, ok := formatCommunicationQuote(cs)
+		if !ok {
 			continue
 		}
-		singleLine := strings.Join(strings.Fields(cleanFull), " ")
-		preview := TruncateRunes(singleLine, 180)
-		fullText := ""
-		if cleanFull != preview {
-			fullText = cleanFull
-		}
-		resp.Crew.AnnounceSamples = append(resp.Crew.AnnounceSamples, QuoteItem{
-			SourceID:  cs.ID,
-			RoundID:   cs.RoundID,
-			Date:      trimDate(cs.Date),
-			Author:    CleanText(cs.Author),
-			Role:      SanitizeMarkupText(cs.Title),
-			Text:      preview,
-			FullText:  fullText,
-			ExtraInfo: cs.Type,
-		})
+		resp.Crew.AnnounceSamples = append(resp.Crew.AnnounceSamples, item)
 		if len(resp.Crew.AnnounceSamples) >= 4 {
 			break
 		}

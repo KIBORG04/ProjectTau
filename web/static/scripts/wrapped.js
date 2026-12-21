@@ -39,6 +39,19 @@
         banJobsMode: "single",
         libBooksTab: "featured",
         playerPhraseDeck: [],
+        playerAnnounces: {
+            expanded: false,
+            kind: "all",
+            items: [],
+            offset: 0,
+            total: 0,
+            announcesCount: 0,
+            faxesCount: 0,
+            hasMore: false,
+            loading: false,
+            error: "",
+            reqSeq: 0,
+        },
         recalcTimer: null,
     };
 
@@ -835,6 +848,34 @@
             }
         });
 
+        $("#btn-plr-announces-expand").on("click", function () {
+            if (!state.playerData) return;
+            const pa = state.playerAnnounces;
+            if (pa.expanded) {
+                pa.expanded = false;
+                pa.reqSeq++;
+                pa.loading = false;
+                pa.error = "";
+                renderPlayerAnnouncesPreview(state.playerData);
+            } else {
+                pa.expanded = true;
+                pa.kind = "all";
+                loadPlayerAnnounces({ kind: "all", append: false });
+            }
+        });
+
+        $(document).on("click", ".announces-filter-btn", function () {
+            const kind = $(this).data("kind");
+            if (!kind || !state.playerData) return;
+            if (state.playerAnnounces.kind === kind && !state.playerAnnounces.error) return;
+            loadPlayerAnnounces({ kind, append: false });
+        });
+
+        $(document).on("click", "#btn-plr-announces-more", function () {
+            if (!state.playerData || state.playerAnnounces.loading) return;
+            loadPlayerAnnounces({ kind: state.playerAnnounces.kind, append: state.playerAnnounces.items.length > 0 });
+        });
+
         // Heatmap map, layer, sub-filter & style switches
         $(document).on("click", "#hm-map-pills .hm-map-pill", function () {
             const key = $(this).data("map-key");
@@ -1300,6 +1341,7 @@
             if (id !== reportId || state.mode !== "player" || state.year !== year) return;
             state.playerData = data;
             state.playerPhraseDeck = [];
+            resetPlayerAnnouncesState();
             state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
             renderPlayerDashboard(data);
             setLoading(false);
@@ -4312,6 +4354,193 @@
         $("#plr-case-medbay").toggleClass("d-none", !medical && !hasMap && !deaths.last_phrases?.length);
     }
 
+    function resetPlayerAnnouncesState() {
+        const pa = state.playerAnnounces;
+        pa.reqSeq++;
+        pa.expanded = false;
+        pa.kind = "all";
+        pa.items = [];
+        pa.offset = 0;
+        pa.total = 0;
+        pa.announcesCount = 0;
+        pa.faxesCount = 0;
+        pa.hasMore = false;
+        pa.loading = false;
+        pa.error = "";
+    }
+
+    function renderAnnounceCard(s, { showAuthor = false, showDate = false } = {}) {
+        const hasFull = Boolean(s.full_text && s.full_text !== s.text);
+        let typeTag = "";
+        if (s.extra_info === "fax-station") {
+            typeTag = `<span class="announces-type-tag is-fax">Факс</span>`;
+        } else if (s.extra_info === "station") {
+            typeTag = `<span class="announces-type-tag">Указ</span>`;
+        }
+        const metaParts = [esc(s.role || "Сообщение")];
+        if (showAuthor && s.author) metaParts.push(esc(s.author));
+        if (showDate && s.date) metaParts.push(esc(s.date));
+        metaParts.push(`<a class="wrapped-link" href="/round/${Number(s.round_id) || 0}">#${Number(s.round_id) || 0}</a>`);
+        return `<div class="col-md-6"><div class="quote-card h-100 mb-0">
+            <div class="quote-card-meta mb-1">${voteFor("announcement", s)}${typeTag}${metaParts.join(" · ")}</div>
+            <div class="quote-card-reason announce-preview">«${esc(s.text)}»</div>
+            ${hasFull ? `<div class="quote-card-reason announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(s.full_text)}»</div>
+            <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
+        </div></div>`;
+    }
+
+    function renderPlayerAnnouncesPreview(d) {
+        const samples = d?.crew?.announce_samples || [];
+        const totalComms = (d?.crew?.announces_count || 0) + (d?.crew?.faxes_count || 0);
+        const $wrapper = $("#plr-announces-wrapper");
+        const $box = $("#plr-announces-box");
+        const $controls = $("#plr-announces-controls");
+        const $footer = $("#plr-announces-footer");
+        const $meta = $("#plr-announces-meta");
+        const $btn = $("#btn-plr-announces-expand");
+
+        $controls.addClass("d-none").empty();
+        $footer.addClass("d-none").empty();
+
+        if (!samples.length) {
+            $wrapper.addClass("d-none");
+            $box.empty();
+            $btn.addClass("d-none").attr("aria-expanded", "false");
+            return;
+        }
+
+        const showAuthor = (d?.characters || []).length > 1;
+        $wrapper.removeClass("d-none");
+        $meta.text("избранные сообщения");
+        $box.html(samples.slice(0, 2).map(s => renderAnnounceCard(s, { showAuthor, showDate: false })).join(""));
+
+        const canExpand = totalComms > Math.min(samples.length, 2) || samples.length > 2;
+        if (canExpand) {
+            const countLabel = fmtNum(Math.max(totalComms, samples.length));
+            $btn.removeClass("d-none")
+                .attr("aria-expanded", "false")
+                .text(`Раскрыть все (${countLabel})`);
+        } else {
+            $btn.addClass("d-none").attr("aria-expanded", "false").text("");
+        }
+    }
+
+    function renderPlayerAnnouncesControls() {
+        const pa = state.playerAnnounces;
+        const $controls = $("#plr-announces-controls");
+        const hasBoth = pa.faxesCount > 0 && pa.announcesCount > 0;
+        if (!hasBoth && pa.kind === "all") {
+            $controls.addClass("d-none").empty();
+            return;
+        }
+        const allCount = pa.announcesCount + pa.faxesCount;
+        const tabs = [
+            { kind: "all", label: `Все (${fmtNum(allCount)})` },
+            { kind: "fax", label: `Факсы (${fmtNum(pa.faxesCount)})` },
+            { kind: "station", label: `Указы (${fmtNum(pa.announcesCount)})` },
+        ];
+        $controls.html(tabs.map(t =>
+            `<button type="button" class="announces-filter-btn${pa.kind === t.kind ? " active" : ""}" data-kind="${t.kind}" aria-pressed="${pa.kind === t.kind}">${t.label}</button>`
+        ).join("")).removeClass("d-none");
+    }
+
+    function renderPlayerAnnouncesFooter() {
+        const pa = state.playerAnnounces;
+        const $footer = $("#plr-announces-footer");
+        if (pa.loading) {
+            $footer.html(`<span class="announces-footer-note">Загрузка сообщений…</span>`).removeClass("d-none");
+            return;
+        }
+        if (pa.error) {
+            $footer.html(
+                `<span class="announces-footer-note text-danger">${esc(pa.error)}</span>` +
+                `<button type="button" class="btn btn-sm btn-dossier-outline" id="btn-plr-announces-more">Повторить</button>`
+            ).removeClass("d-none");
+            return;
+        }
+        if (pa.hasMore) {
+            const remaining = Math.max(0, pa.total - pa.items.length);
+            const label = remaining > 0
+                ? `Показать ещё (осталось ${fmtNum(remaining)})`
+                : "Показать ещё";
+            $footer.html(`<button type="button" class="btn btn-sm btn-dossier-outline" id="btn-plr-announces-more">${label}</button>`).removeClass("d-none");
+            return;
+        }
+        $footer.addClass("d-none").empty();
+    }
+
+    async function loadPlayerAnnounces({ kind = "all", append = false } = {}) {
+        const d = state.playerData;
+        if (!d) return;
+        const year = state.year;
+        const pa = state.playerAnnounces;
+        const seq = ++pa.reqSeq;
+        const offset = append ? pa.offset : 0;
+        const limit = 50;
+
+        pa.expanded = true;
+        pa.kind = kind;
+        pa.loading = true;
+        pa.error = "";
+        if (!append) {
+            pa.items = [];
+            pa.offset = 0;
+            pa.hasMore = false;
+            $("#plr-announces-box").empty();
+        }
+
+        $("#btn-plr-announces-expand")
+            .removeClass("d-none")
+            .attr("aria-expanded", "true")
+            .text("Свернуть");
+        $("#plr-announces-meta").text("загрузка…");
+        renderPlayerAnnouncesControls();
+        renderPlayerAnnouncesFooter();
+
+        try {
+            const res = await postJSON("/api/wrapped/player/announces", {
+                year,
+                ckey: d.ckey || "",
+                chars: Array.isArray(d.characters) ? d.characters : [],
+                kind,
+                offset,
+                limit,
+            });
+            if (seq !== pa.reqSeq || state.playerData !== d || state.year !== year || !pa.expanded) return;
+
+            const newItems = Array.isArray(res.items) ? res.items : [];
+            pa.items = append ? pa.items.concat(newItems) : newItems;
+            pa.offset = offset + newItems.length;
+            pa.total = Number(res.total || 0);
+            pa.announcesCount = Number(res.announces_count || 0);
+            pa.faxesCount = Number(res.faxes_count || 0);
+            pa.hasMore = Boolean(res.has_more);
+            pa.loading = false;
+            pa.error = "";
+
+            const showAuthor = (d.characters || []).length > 1;
+            const html = newItems.map(s => renderAnnounceCard(s, { showAuthor, showDate: true })).join("");
+            const $box = $("#plr-announces-box");
+            if (append) {
+                $box.append(html);
+            } else if (newItems.length > 0) {
+                $box.html(html);
+            } else {
+                $box.html(`<div class="col-12"><div class="sheet-note">Сообщений выбранного типа не найдено.</div></div>`);
+            }
+
+            $("#plr-announces-meta").text(`показано ${fmtNum(pa.items.length)} из ${fmtNum(pa.total)}`);
+            renderPlayerAnnouncesControls();
+            renderPlayerAnnouncesFooter();
+        } catch (xhr) {
+            if (seq !== pa.reqSeq || state.playerData !== d || state.year !== year || !pa.expanded) return;
+            pa.loading = false;
+            pa.error = xhr?.responseJSON?.error || "Не удалось загрузить сообщения.";
+            $("#plr-announces-meta").text("ошибка загрузки");
+            renderPlayerAnnouncesFooter();
+        }
+    }
+
     function renderPlayerDashboard(d) {
         const arch = d.archetype;
         showPersonnelPortrait(portrait, d.ckey || d.characters?.[0], d, document.getElementById("wrapped-poster-canvas"));
@@ -4454,24 +4683,8 @@
             ${extRecords.length ? `<hr class="sheet-divider"><div class="dotted-ledger">${extRecords.join("")}</div>` : ""}
         `);
 
-        const samples = d.crew.announce_samples || [];
-        if (samples.length > 0) {
-            $("#plr-announces-wrapper").removeClass("d-none");
-            $("#plr-announces-box").html(
-                samples.slice(0, 2).map(s => {
-                    const hasFull = Boolean(s.full_text && s.full_text !== s.text);
-                    return `<div class="col-md-6"><div class="quote-card h-100 mb-0">
-                        <div class="quote-card-meta mb-1">${voteFor("announcement", s)}${esc(s.role || "Сообщение")} · <a class="wrapped-link" href="/round/${s.round_id}">#${s.round_id}</a></div>
-                        <div class="quote-card-reason announce-preview">«${esc(s.text)}»</div>
-                        ${hasFull ? `<div class="quote-card-reason announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(s.full_text)}»</div>
-                        <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
-                    </div></div>`;
-                }).join("")
-            );
-        } else {
-            $("#plr-announces-wrapper").addClass("d-none");
-            $("#plr-announces-box").empty();
-        }
+        resetPlayerAnnouncesState();
+        renderPlayerAnnouncesPreview(d);
 
         // Targeted & Awards
         let taHtml = "";

@@ -2411,6 +2411,86 @@
     box-shadow: 0 0 0 0.14rem rgba(165, 119, 18, 0.22);
 }
 
+/* ==================== PLAYER TELETYPE EXPANSION ==================== */
+#plr-announces-wrapper .sheet-header {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.sheet-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.announces-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-bottom: 0.75rem;
+}
+
+.announces-filter-btn {
+    border: 1px solid rgba(79, 104, 126, 0.45);
+    border-radius: 2px;
+    background: rgba(255, 252, 245, 0.85);
+    color: var(--ink);
+    font-family: var(--archive-mono);
+    font-size: var(--fs-meta);
+    font-weight: 700;
+    padding: 0.18rem 0.55rem;
+}
+
+.announces-filter-btn:hover {
+    background: rgba(79, 104, 126, 0.12);
+}
+
+.announces-filter-btn.active,
+.announces-filter-btn.active:hover,
+.announces-filter-btn.active:focus-visible {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fffaf0;
+}
+
+.announces-type-tag {
+    display: inline-block;
+    margin-right: 0.35rem;
+    padding: 0.02rem 0.35rem;
+    border-radius: 2px;
+    border: 1px solid rgba(79, 104, 126, 0.4);
+    background: rgba(79, 104, 126, 0.1);
+    color: var(--accent);
+    font-family: var(--archive-mono);
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    vertical-align: middle;
+}
+
+.announces-type-tag.is-fax {
+    border-color: rgba(148, 55, 70, 0.42);
+    background: rgba(148, 55, 70, 0.09);
+    color: #943746;
+}
+
+.announces-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    margin-top: 0.85rem;
+}
+
+.announces-footer-note {
+    font-family: var(--archive-mono);
+    font-size: var(--fs-meta);
+    color: var(--muted-ink);
+}
+
 /* ==================== PEER RANKINGS & BENCHMARKS ==================== */
 .percentile-pill {
     display: inline-flex;
