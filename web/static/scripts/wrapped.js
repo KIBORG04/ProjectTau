@@ -708,6 +708,7 @@
             if (state.playerData && state.playerData.year === state.year) {
                 setLoading(false);
                 $("#player-dashboard").removeClass("d-none");
+                syncBioFlavorOverflow();
                 syncActionButtons(true);
                 syncDossierToc();
                 drawPoster();
@@ -831,6 +832,11 @@
             if (sel) return;
             toggleBioFlavor($(this).closest("#plr-bio-box"));
         });
+
+        window.addEventListener("resize", scheduleBioFlavorOverflowSync, { passive: true });
+        if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(scheduleBioFlavorOverflowSync);
+        }
 
         $(document).on("click", ".announce-toggle-btn", function () {
             const $card = $(this).closest(".quote-card");
@@ -1346,6 +1352,7 @@
             renderPlayerDashboard(data);
             setLoading(false);
             $("#player-dashboard").removeClass("d-none");
+            syncBioFlavorOverflow();
             syncActionButtons(true);
             syncDossierToc();
             drawPoster();
@@ -4541,6 +4548,41 @@
         }
     }
 
+    let bioOverflowRafId = 0;
+
+    function syncBioFlavorOverflow() {
+        const $box = $("#plr-bio-box");
+        if (!$box.length || $box.hasClass("d-none")) return;
+        const $quote = $box.find(".bio-quote");
+        const $btn = $box.find(".bio-toggle-btn");
+        if (!$quote.length || !$btn.length) return;
+        const el = $quote[0];
+        if (!el || el.offsetParent === null) return;
+
+        const wasExpanded = $quote.hasClass("is-collapsible") && !$quote.hasClass("is-collapsed");
+        $quote.addClass("is-collapsed");
+        const overflows = el.scrollHeight - el.clientHeight > 1;
+        if (!overflows) {
+            $quote.removeClass("is-collapsible is-collapsed").removeAttr("title");
+            $btn.addClass("d-none").attr("aria-expanded", "false").text("Показать полностью");
+            return;
+        }
+        $quote.addClass("is-collapsible")
+            .toggleClass("is-collapsed", !wasExpanded)
+            .attr("title", wasExpanded ? "Нажмите, чтобы свернуть" : "Нажмите, чтобы развернуть");
+        $btn.removeClass("d-none")
+            .attr("aria-expanded", String(wasExpanded))
+            .text(wasExpanded ? "Свернуть" : "Показать полностью");
+    }
+
+    function scheduleBioFlavorOverflowSync() {
+        if (bioOverflowRafId) return;
+        bioOverflowRafId = window.requestAnimationFrame(() => {
+            bioOverflowRafId = 0;
+            syncBioFlavorOverflow();
+        });
+    }
+
     function renderPlayerDashboard(d) {
         const arch = d.archetype;
         showPersonnelPortrait(portrait, d.ckey || d.characters?.[0], d, document.getElementById("wrapped-poster-canvas"));
@@ -4572,18 +4614,16 @@
             if (bio.species) attrs.push(bio.species);
             if (bio.gender) attrs.push(bio.gender);
             if (bio.age > 0) attrs.push(`${bio.age} лет`);
-            const isLongFlavor = flavor.length > 420 || flavor.split(/\r?\n/).length > 6;
-            const quoteClass = isLongFlavor ? "bio-quote is-collapsible is-collapsed" : "bio-quote";
-            const quoteTitle = isLongFlavor ? ` title="Нажмите, чтобы развернуть"` : "";
             $("#plr-bio-box").html(`
                 ${flavor ? voteFor("flavor", bio) : ""}
                 <div class="d-flex flex-wrap align-items-baseline gap-2 gap-md-3">
                     <span class="bio-hand-name">${esc(bio.name)}</span>
                     <span class="bio-attrs">${esc(attrs.join(" · ") || "сотрудник")}</span>
                 </div>
-                ${flavor ? `<div class="${quoteClass}"${quoteTitle}>«${esc(flavor)}»</div>` : ""}
-                ${isLongFlavor ? `<button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link bio-toggle-btn" aria-expanded="false">Показать полностью</button>` : ""}
+                ${flavor ? `<div class="bio-quote is-collapsed">«${esc(flavor)}»</div>` : ""}
+                ${flavor ? `<button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link bio-toggle-btn d-none" aria-expanded="false">Показать полностью</button>` : ""}
             `).removeClass("d-none");
+            syncBioFlavorOverflow();
         } else {
             $("#plr-bio-box").addClass("d-none");
         }
