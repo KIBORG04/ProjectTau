@@ -1213,8 +1213,23 @@ func isSecOrCommandRole(role string) bool {
 	return dept == "СБ" || dept == "Командование"
 }
 
+const (
+	empAnomalyMaxSharePct  = 70.0
+	empAnomalyMinZoneCount = 5
+)
+
 // BuildHotspotZones clusters heat points into top spatially separated hotspot zones using 2D NMS.
 func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases []HeatmapPhraseSample) []HotspotZone {
+	return buildHotspotZones(pts, total, antagPts, phrases, 0, 0)
+}
+
+// BuildEMPHotspotZones clusters EMP points while excluding anomalous dominant clusters
+// (such as singularity EMP emitters) whose zone share exceeds empAnomalyMaxSharePct.
+func BuildEMPHotspotZones(pts []HeatPoint, total int) []HotspotZone {
+	return buildHotspotZones(pts, total, nil, nil, empAnomalyMaxSharePct, empAnomalyMinZoneCount)
+}
+
+func buildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases []HeatmapPhraseSample, maxSharePct float64, minAnomalyCount int) []HotspotZone {
 	if len(pts) == 0 || total <= 0 {
 		return []HotspotZone{}
 	}
@@ -1308,6 +1323,7 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 	})
 
 	chosen := make([]HotspotZone, 0, maxZones)
+	excluded := make([][2]int, 0, 2)
 	for _, cand := range cands {
 		if len(chosen) >= maxZones {
 			break
@@ -1355,6 +1371,16 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 			if dx*dx+dy*dy < minSepSq {
 				tooClose = true
 				break
+			}
+		}
+		if !tooClose {
+			for _, ex := range excluded {
+				dx := px - ex[0]
+				dy := py - ex[1]
+				if dx*dx+dy*dy < minSepSq {
+					tooClose = true
+					break
+				}
 			}
 		}
 		if tooClose {
@@ -1406,6 +1432,12 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 			continue
 		}
 
+		sharePct := roundPct(zoneCount, total)
+		if maxSharePct > 0 && zoneCount >= minAnomalyCount && sharePct > maxSharePct {
+			excluded = append(excluded, [2]int{px, py})
+			continue
+		}
+
 		topRole := ""
 		topRoleWeight := 0
 		for role, w := range roleWeights {
@@ -1444,7 +1476,7 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 			Y:            py,
 			ZoneCount:    zoneCount,
 			PeakCount:    bestPeak,
-			SharePct:     roundPct(zoneCount, total),
+			SharePct:     sharePct,
 			TopRole:      topRole,
 			AntagPct:     antagPct,
 			MaxRange:     maxRange,
@@ -1453,6 +1485,69 @@ func BuildHotspotZones(pts []HeatPoint, total int, antagPts []HeatPoint, phrases
 			SampleAuthor: sampleAuthor,
 			SampleRound:  sampleRound,
 		})
+	}
+
+	// Re-centering onto the strongest tile can change final zone totals, so sort before ranking.
+	sort.Slice(chosen, func(i, j int) bool {
+		if chosen[i].ZoneCount != chosen[j].ZoneCount {
+			return chosen[i].ZoneCount > chosen[j].ZoneCount
+		}
+		if chosen[i].PeakCount != chosen[j].PeakCount {
+			return chosen[i].PeakCount > chosen[j].PeakCount
+		}
+		if chosen[i].X != chosen[j].X {
+			return chosen[i].X < chosen[j].X
+		}
+		return chosen[i].Y < chosen[j].Y
+	})
+
+	effectiveTotal := total
+	if len(excluded) > 0 {
+		// minSep (16) - zoneRadius (6) = 10 > 9, so R=9 around excluded centers is disjoint from chosen zones.
+		const (
+			excludedTileRadius   = 9
+			excludedTileRadiusSq = excludedTileRadius * excludedTileRadius
+		)
+		var excludedMask [256][256]bool
+		excludedCount := 0
+		for _, ex := range excluded {
+			ex0, ex1 := ex[0]-excludedTileRadius, ex[0]+excludedTileRadius
+			if ex0 < 1 {
+				ex0 = 1
+			}
+			if ex1 > 255 {
+				ex1 = 255
+			}
+			ey0, ey1 := ex[1]-excludedTileRadius, ex[1]+excludedTileRadius
+			if ey0 < 1 {
+				ey0 = 1
+			}
+			if ey1 > 255 {
+				ey1 = 255
+			}
+			for tx := ex0; tx <= ex1; tx++ {
+				dx := tx - ex[0]
+				for ty := ey0; ty <= ey1; ty++ {
+					dy := ty - ex[1]
+					if dx*dx+dy*dy <= excludedTileRadiusSq && !excludedMask[tx][ty] {
+						excludedMask[tx][ty] = true
+						excludedCount += grid[tx][ty]
+					}
+				}
+			}
+		}
+		effectiveTotal = total - excludedCount
+	}
+
+	for i := range chosen {
+		chosen[i].Rank = i + 1
+		if len(excluded) > 0 && effectiveTotal > 0 {
+			sp := roundPct(chosen[i].ZoneCount, effectiveTotal)
+			if sp > 100.0 {
+				sp = 100.0
+			}
+			chosen[i].SharePct = sp
+		}
 	}
 
 	return chosen
@@ -1829,7 +1924,7 @@ func fillServerHeatmap(resp *ServerWrappedResponse, dateFrom, dateTo string, bou
 		secHS := labelHotspots(BuildHotspotZones(secPts, secTot, nil, acc.phrases), key, erroCoords, mask)
 		expHS := labelHotspots(BuildHotspotZones(exPts, exTot, nil, nil), key, erroCoords, mask)
 		heavyHS := labelHotspots(BuildHotspotZones(heavyExPts, heavyExTot, nil, nil), key, erroCoords, mask)
-		empHS := labelHotspots(BuildHotspotZones(emPts, emTot, nil, nil), key, erroCoords, mask)
+		empHS := labelHotspots(BuildEMPHotspotZones(emPts, emTot), key, erroCoords, mask)
 
 		var deadliestHS *HotspotZone
 		if len(deathHS) > 0 {

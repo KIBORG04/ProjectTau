@@ -3565,27 +3565,10 @@
 }
 
 /* ==================== SURVIVAL BRIEFING ON MEDBAY SHEET ==================== */
-.safety-recipe-banner {
-    background: rgba(43, 122, 117, 0.09);
-    border: 1px solid rgba(43, 122, 117, 0.38);
-    border-left: 4px solid var(--wrapped-medbay);
-    border-radius: 2px;
-    padding: 0.68rem 0.9rem;
-    margin-bottom: 0.9rem;
-    color: var(--ink);
-}
-
-.safety-recipe-text {
-    font-size: var(--fs-body);
-    line-height: 1.42;
-    flex: 1 1 320px;
-}
-
-.safety-rooms-list,
-.safety-spec-list {
+.safety-rooms-list {
     display: flex;
     flex-direction: column;
-    gap: 0.36rem;
+    gap: 0.45rem;
 }
 
 .safety-room-btn {
@@ -3599,7 +3582,7 @@
     border: 1px solid rgba(90, 110, 125, 0.34);
     border-left: 3px solid var(--wrapped-medbay);
     border-radius: 2px;
-    padding: 0.36rem 0.55rem;
+    padding: 0.45rem 0.65rem;
     color: var(--ink);
     cursor: pointer;
     transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
@@ -3610,9 +3593,6 @@
     border-color: var(--wrapped-medbay);
     transform: translateX(2px);
 }
-
-.safety-room-btn.safety-spec-bomb { border-left-color: var(--wrapped-gold); }
-.safety-room-btn.safety-spec-emp { border-left-color: var(--link); }
 
 .safety-room-name {
     font-weight: 600;
@@ -4243,8 +4223,11 @@
     .inventory-row .delta-pill { padding-inline: .15rem; }
 }
 #player-dashboard .sheet-grid.single-column,
-#srv-economy-grid:has(> .sheet-col:first-child.d-none) { grid-template-columns: minmax(0, 1fr); }
-#player-dashboard .first-column, #srv-economy-grid:has(> .sheet-col:first-child.d-none) #srv-chem-group {
+#srv-economy-grid:has(> .sheet-col:first-child.d-none),
+#srv-survival-briefing-grid:has(> .sheet-col:first-child.d-none) { grid-template-columns: minmax(0, 1fr); }
+#player-dashboard .first-column,
+#srv-economy-grid:has(> .sheet-col:first-child.d-none) #srv-chem-group,
+#srv-survival-briefing-grid:has(> .sheet-col:first-child.d-none) #srv-safety-timeline-col {
     border-left: 0;
     padding-left: 0;
 }

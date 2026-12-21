@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261222.5">
 <script defer src="/web/static/scripts/card-votes.js?v=20261220.4"></script>
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261222.6">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261222.7">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -444,37 +444,27 @@
                         <span class="sheet-form-code">ФОРМА МБ-09</span>
                         <h3 class="sheet-title">Протокол выживания</h3>
                     </div>
-                    <span class="sheet-meta">по отсекам и профессиям</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="sheet-meta" id="srv-survival-map-label">по отсекам и профессиям</span>
+                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2 d-none" id="btn-jump-safety-layer" title="Показать тихие гавани на радаре">
+                            <i class="fa-solid fa-shield-halved me-1" aria-hidden="true"></i>На радар
+                        </button>
+                    </div>
                 </div>
 
                 <div id="srv-survival-briefing" class="d-none">
-                    <div class="safety-recipe-banner">
-                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                            <div class="safety-recipe-text" id="srv-safety-recipe"></div>
-                            <button type="button" class="btn btn-sm btn-outline-primary fw-semibold text-nowrap" id="btn-jump-safety-layer">
-                                <i class="fa-solid fa-crosshairs me-1" aria-hidden="true"></i>Бункеры на радаре
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="sheet-grid sheet-grid-3 mb-3">
-                        <div class="sheet-col">
+                    <div class="sheet-grid sheet-grid-2" id="srv-survival-briefing-grid">
+                        <div class="sheet-col" id="srv-safety-rooms-col">
                             <h4 class="sheet-col-title">Безопасные отсеки</h4>
                             <div class="sheet-note mb-2" id="srv-safety-rooms-sub">
-                                Вероятность смены без ЧП · клик — на радар
+                                Жилые отсеки без техов и коридоров · клик — на радар
                             </div>
                             <div id="srv-safety-rooms" class="safety-rooms-list"></div>
-                            <div id="srv-safety-contrast" class="sheet-note mt-2 pt-2 border-top d-none"></div>
                         </div>
-                        <div class="sheet-col">
-                            <h4 class="sheet-col-title">Спецбункеры</h4>
-                            <div id="srv-safety-specialists" class="safety-spec-list mb-2"></div>
-                            <div id="srv-safety-map-summary" class="mt-2 pt-2 border-top"></div>
-                        </div>
-                        <div class="sheet-col">
+                        <div class="sheet-col" id="srv-safety-timeline-col">
                             <h4 class="sheet-col-title">Таймер опасности</h4>
                             <div id="srv-safety-timeline-kpis" class="row g-2 mb-2 text-center"></div>
-                            <div class="sheet-note mb-1" id="srv-safety-timeline-sub">
+                            <div class="sheet-note mb-2" id="srv-safety-timeline-sub">
                                 Распределение смертей по минутам смены:
                             </div>
                             <div id="srv-safety-timeline-bars" class="safety-timeline-bars"></div>
@@ -1085,4 +1075,4 @@
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261218.1" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261222.7" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261222.10" defer></script>

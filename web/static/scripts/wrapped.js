@@ -2374,7 +2374,7 @@
         }
 
         // 2. Deadliest Station Rooms
-        const deadRooms = (tel.deadliest_rooms || []).slice(0, 10);
+        const deadRooms = (tel.deadliest_rooms || []).slice(0, 6);
         if (deadRooms.length > 0) {
             $("#srv-deadliest-rooms-group").removeClass("d-none");
             if (medRiskGrid) medRiskGrid.className = "sheet-grid sheet-grid-3";
@@ -3161,8 +3161,13 @@
         return res;
     }
 
-    function computeClientHotspots(pts, total) {
+    const EMP_ANOMALY_MAX_SHARE_PCT = 70;
+    const EMP_ANOMALY_MIN_ZONE_COUNT = 5;
+
+    function computeClientHotspots(pts, total, opts = {}) {
         if (!pts || pts.length === 0 || total <= 0) return [];
+        const maxSharePct = opts.maxSharePct || 0;
+        const minAnomalyCount = opts.minAnomalyCount || 0;
         const grid = new Map();
         const ptMap = new Map();
         for (const p of pts) {
@@ -3190,6 +3195,7 @@
         cands.sort((a, b) => (b.zoneSum - a.zoneSum) || (b.peak - a.peak));
 
         const chosen = [];
+        const excluded = [];
         for (const c of cands) {
             if (chosen.length >= 5) break;
             let px = c.x, py = c.y, bestPeak = grid.get((px << 8) | py) || 0;
@@ -3207,6 +3213,7 @@
                 }
             }
             if (chosen.some(prev => (px - prev.x) ** 2 + (py - prev.y) ** 2 < 256)) continue;
+            if (excluded.some(ex => (px - ex.x) ** 2 + (py - ex.y) ** 2 < 256)) continue;
             let zoneCount = 0;
             for (let dx = -6; dx <= 6; dx++) {
                 for (let dy = -6; dy <= 6; dy++) {
@@ -3216,16 +3223,58 @@
                     zoneCount += grid.get((nx << 8) | ny) || 0;
                 }
             }
+            if (zoneCount <= 0) continue;
+            const sharePct = Math.round((zoneCount * 1000) / total) / 10;
+            if (maxSharePct > 0 && zoneCount >= minAnomalyCount && sharePct > maxSharePct) {
+                excluded.push({ x: px, y: py });
+                continue;
+            }
             chosen.push({
                 rank: chosen.length + 1,
                 x: px,
                 y: py,
                 zone_count: zoneCount,
                 peak_count: bestPeak,
-                share_pct: Math.round((zoneCount * 1000) / total) / 10,
+                share_pct: sharePct,
                 top_role: (ptMap.get((px << 8) | py) || {}).top_role || "",
             });
         }
+
+        chosen.sort((a, b) =>
+            (b.zone_count - a.zone_count) ||
+            (b.peak_count - a.peak_count) ||
+            (a.x - b.x) ||
+            (a.y - b.y)
+        );
+
+        let effectiveTotal = total;
+        if (excluded.length > 0) {
+            const excludedTiles = new Set();
+            let excludedCount = 0;
+            for (const ex of excluded) {
+                for (let dx = -9; dx <= 9; dx++) {
+                    for (let dy = -9; dy <= 9; dy++) {
+                        if (dx * dx + dy * dy > 81) continue;
+                        const nx = ex.x + dx;
+                        const ny = ex.y + dy;
+                        if (nx < 1 || nx > 255 || ny < 1 || ny > 255) continue;
+                        const key = (nx << 8) | ny;
+                        if (excludedTiles.has(key)) continue;
+                        excludedTiles.add(key);
+                        excludedCount += grid.get(key) || 0;
+                    }
+                }
+            }
+            effectiveTotal = total - excludedCount;
+        }
+
+        chosen.forEach((z, idx) => {
+            z.rank = idx + 1;
+            if (excluded.length > 0 && effectiveTotal > 0) {
+                z.share_pct = Math.min(100, Math.round((z.zone_count * 1000) / effectiveTotal) / 10);
+            }
+        });
+
         return chosen;
     }
 
@@ -3387,6 +3436,7 @@
         let hotspots = layer.death_hotspots || [];
         let total = layer.total_deaths || 0;
         let unit = "смертей";
+        let empAnomalyExcluded = false;
 
         if (mode === "deaths") {
             if (subFilter === "antags" && (layer.antag_death_points || []).length > 0) {
@@ -3419,8 +3469,44 @@
             state.heatmapSubFilter = "all";
             subFilter = "all";
             pts = layer.emp_points || [];
-            hotspots = layer.emp_hotspots || [];
             total = layer.total_emps || 0;
+            const rawEmp = layer.emp_hotspots || [];
+            const hasAnomalousServerEmp = rawEmp.some(h =>
+                (h.share_pct || 0) > EMP_ANOMALY_MAX_SHARE_PCT &&
+                (h.zone_count || 0) >= EMP_ANOMALY_MIN_ZONE_COUNT
+            );
+            if (hasAnomalousServerEmp && pts.length > 0) {
+                hotspots = computeClientHotspots(pts, total, {
+                    maxSharePct: EMP_ANOMALY_MAX_SHARE_PCT,
+                    minAnomalyCount: EMP_ANOMALY_MIN_ZONE_COUNT,
+                }).map(h => {
+                    let bestName = "";
+                    let bestD2 = 37;
+                    for (const prev of rawEmp) {
+                        if (!prev?.area_name) continue;
+                        const dx = prev.x - h.x;
+                        const dy = prev.y - h.y;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            bestName = prev.area_name;
+                        }
+                    }
+                    return {
+                        ...h,
+                        area_name: bestName || resolveNearestAreaName(layer, h.x, h.y, null),
+                    };
+                });
+                empAnomalyExcluded = true;
+            } else {
+                hotspots = rawEmp
+                    .filter(h => !((h.share_pct || 0) > EMP_ANOMALY_MAX_SHARE_PCT && (h.zone_count || 0) >= EMP_ANOMALY_MIN_ZONE_COUNT))
+                    .map((h, idx) => ({ ...h, rank: idx + 1 }));
+                empAnomalyExcluded = hotspots.length > 0 &&
+                    total > 0 &&
+                    hotspots[0].zone_count > 0 &&
+                    hotspots[0].share_pct > (hotspots[0].zone_count * 100 / total) * 1.5;
+            }
         } else if (mode === "safety") {
             unit = "смен";
             const safety = layer.safety || {};
@@ -3438,10 +3524,15 @@
         }
 
         if (mode !== "safety" && (!hotspots || hotspots.length === 0) && pts.length > 0) {
-            hotspots = computeClientHotspots(pts, total);
+            hotspots = mode === "emps"
+                ? computeClientHotspots(pts, total, {
+                    maxSharePct: EMP_ANOMALY_MAX_SHARE_PCT,
+                    minAnomalyCount: EMP_ANOMALY_MIN_ZONE_COUNT,
+                })
+                : computeClientHotspots(pts, total);
         }
 
-        return { layer, mode, subFilter, pts, hotspots, total, unit };
+        return { layer, mode, subFilter, pts, hotspots, total, unit, empAnomalyExcluded };
     }
 
     function syncHeatmapPills($container, items, activeKey, pillClass, dataAttr) {
@@ -3527,7 +3618,9 @@
             $("#srv-hm-legend-min").text("Зона риска");
             $("#srv-hm-legend-mid").text("Умеренно");
             $("#srv-hm-legend-max").text("Тихая гавань (99%+)");
-            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved hm-title-icon me-1" aria-hidden="true"></i>Тихие гавани');
+            $("#srv-hm-sidebar-title")
+                .html('<i class="fa-solid fa-shield-halved hm-title-icon me-1" aria-hidden="true"></i>Тихие гавани')
+                .attr("title", "5 разнесённых по корпусу тихих зон радиуса 5 тайлов (включая техи и коридоры)");
 
             $("#srv-hm-kpis").html(`
                 <div class="hm-kpi-cell">
@@ -3596,7 +3689,13 @@
         $("#srv-hm-legend-min").text("Редко (1)");
         $("#srv-hm-legend-mid").text(mode === "emps" ? "Зона импульсов" : (mode === "explosions" ? "Зона взрывов" : "Горячая зона"));
         $("#srv-hm-legend-max").text(maxTile > 0 ? `Пик тайла: ${fmtNum(maxTile)}` : "Пик");
-        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye hm-title-icon me-1" aria-hidden="true"></i>Главные очаги');
+        const sidebarTitle = $("#srv-hm-sidebar-title")
+            .html('<i class="fa-solid fa-bullseye hm-title-icon me-1" aria-hidden="true"></i>Главные очаги');
+        if (mode === "emps" && view.empAnomalyExcluded) {
+            sidebarTitle.attr("title", "Доли пересчитаны без аномального очага ЭМИ (>70%, вероятная сингулярность)");
+        } else {
+            sidebarTitle.removeAttr("title");
+        }
 
         const topTile = pts.length > 0 ? pts[0] : null;
         $("#srv-hm-kpis").html(`
@@ -3615,7 +3714,10 @@
         `);
 
         if (!hotspots || hotspots.length === 0) {
-            $("#srv-hm-hotspots").html('<div class="hm-empty-note">На выбранном слое событий не зафиксировано.</div>');
+            const emptyMsg = mode === "emps" && total > 0
+                ? "Очаги ЭМИ с долей выше 70% (вероятная сингулярность) скрыты."
+                : "На выбранном слое событий не зафиксировано.";
+            $("#srv-hm-hotspots").html(`<div class="hm-empty-note">${emptyMsg}</div>`);
             return;
         }
 
@@ -3770,129 +3872,76 @@
         const hm = d?.heatmap;
         if (!hm) {
             $("#srv-survival-briefing").addClass("d-none");
+            $("#btn-jump-safety-layer").addClass("d-none");
+            $("#srv-survival-map-label").text("по отсекам и профессиям");
             return;
         }
         const layer = getActiveHeatmapLayer(hm);
         const safety = layer?.safety || {};
         const timeline = hm.shift_timeline || {};
-        const safestJobs = d.hall_of_fame?.safest_jobs || [];
-        const hasZones = (safety.safe_zones || []).length > 0 || (safety.safest_rooms || []).length > 0;
-        if (!hasZones && !timeline.available) {
+        const hasSafeRooms = (safety.safest_rooms || []).length > 0;
+        const hasSafeZones = (safety.safe_zones || []).length > 0;
+        const hasZones = hasSafeRooms || hasSafeZones;
+        const hasTimeline = !!timeline.available;
+
+        $("#btn-jump-safety-layer").toggleClass("d-none", !hasSafeZones);
+        $("#srv-survival-map-label").text(layer?.title || "по отсекам и профессиям");
+
+        if (!hasZones && !hasTimeline) {
             $("#srv-survival-briefing").addClass("d-none");
             return;
         }
         $("#srv-survival-briefing").removeClass("d-none");
+        $("#srv-safety-rooms-col").toggleClass("d-none", !hasZones);
+        $("#srv-safety-timeline-col").toggleClass("d-none", !hasTimeline);
+        $("#srv-survival-briefing-grid").attr(
+            "class",
+            hasZones && hasTimeline ? "sheet-grid sheet-grid-2" : "sheet-grid"
+        );
 
-        // 1. Dynamic CentCom Survival Recipe Banner
-        const topRoom = (safety.safest_rooms || [])[0];
-        const topZone = (safety.safe_zones || [])[0];
-        const bestSpot = topRoom
-            ? { name: topRoom.name, pct: topRoom.survival_pct, x: topRoom.x, y: topRoom.y }
-            : (topZone ? { name: topZone.area_name, pct: topZone.survival_pct, x: topZone.x, y: topZone.y } : null);
-        const bestJob = safestJobs[0];
-        const deadRoom = safety.deadliest_room;
-
-        let recipeParts = [];
-        if (bestSpot) {
-            recipeParts.push(
-                `<b>Рецепт выживания (${esc(layer.title)}):</b> ` +
-                `с вероятностью <b>${fmtPct(bestSpot.pct)}</b> в отсеке <b>«${esc(bestSpot.name)}»</b> смена пройдёт без смертей, взрывов и ЭМИ`
-            );
-            if (deadRoom && deadRoom.death_rounds > 0 && bestSpot.pct > deadRoom.death_free_pct) {
-                recipeParts[0] += ` (против <b>${fmtPct(deadRoom.death_free_pct)}</b> в отсеке «${esc(deadRoom.name)}»).`;
-            } else {
-                recipeParts[0] += `.`;
+        const formatSafeMeta = (deaths, explosions, emps, incidentRounds) => {
+            if (incidentRounds === 0 || (deaths === 0 && explosions === 0 && emps === 0)) {
+                return "без ЧП за год";
             }
-        }
-        if (bestJob) {
-            recipeParts.push(`Самая мирная роль — <b>${esc(bestJob.job)}</b> (выживаемость <b>${fmtPct(bestJob.survival_rate)}</b>).`);
-        }
-        if (timeline.available && timeline.peak_window_label) {
-            recipeParts.push(`Пик опасности: <b>${esc(timeline.peak_window_label)}</b> смены.`);
-        }
-        if (safety.nuked_rounds > 0) {
-            recipeParts.push(`<span class="sheet-note">Исключение: ядерный подрыв (${fmtNum(safety.nuked_rounds)} смен · ${fmtPct(safety.nuke_pct)}), где спасает только шаттл.</span>`);
-        }
-        $("#srv-safety-recipe").html(recipeParts.join(" "));
+            const parts = [];
+            if (deaths > 0) parts.push(`смертей: ${fmtNum(deaths)}`);
+            if (explosions > 0) parts.push(`взрывов рядом: ${fmtNum(explosions)}`);
+            if (emps > 0) parts.push(`ЭМИ: ${fmtNum(emps)}`);
+            return parts.join(" · ");
+        };
 
-        // 2. Safest Compartments List
-        const rooms = (safety.safest_rooms || []).slice(0, 6);
-        if (rooms.length > 0) {
+        // 1. Safest Compartments List (top 5)
+        if (hasSafeRooms) {
+            $("#srv-safety-rooms-sub").text("Жилые отсеки без техов и коридоров · клик — на радар");
+            const rooms = (safety.safest_rooms || []).slice(0, 5);
             $("#srv-safety-rooms").html(rooms.map((rm, idx) => {
-                const meta = [];
-                meta.push(`смертей: ${fmtNum(rm.total_deaths)}`);
-                if (rm.nearby_explosions > 0) meta.push(`взрывов рядом: ${fmtNum(rm.nearby_explosions)}`);
-                if (rm.nearby_emps > 0) meta.push(`ЭМИ: ${fmtNum(rm.nearby_emps)}`);
-                if (rm.incident_rounds === 0) meta.push("0 ЧП за год");
+                const meta = formatSafeMeta(rm.total_deaths || 0, rm.nearby_explosions || 0, rm.nearby_emps || 0, rm.incident_rounds);
                 return `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${rm.x}" data-y="${rm.y}" data-subfilter="all" title="Показать отсек на радаре">
                     <div class="min-w-0">
                         <div class="safety-room-name text-truncate">${idx + 1}. ${esc(rm.name)}</div>
-                        <div class="safety-room-meta">${meta.join(" · ")}</div>
+                        <div class="safety-room-meta">${meta}</div>
                     </div>
                     <span class="safety-pct-badge">${fmtPct(rm.survival_pct)}</span>
                 </button>`;
             }).join(""));
-        } else if ((safety.safe_zones || []).length > 0) {
-            $("#srv-safety-rooms").html(safety.safe_zones.slice(0, 5).map((z, idx) =>
-                `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${z.x}" data-y="${z.y}" data-subfilter="all" title="Показать зону на радаре">
+        } else if (hasSafeZones) {
+            $("#srv-safety-rooms-sub").text("Тихие зоны корпуса · клик — на радар");
+            $("#srv-safety-rooms").html(safety.safe_zones.slice(0, 5).map((z, idx) => {
+                const meta = formatSafeMeta(z.deaths || 0, z.explosions || 0, z.emps || 0, z.incident_rounds);
+                return `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${z.x}" data-y="${z.y}" data-subfilter="all" title="Показать зону на радаре">
                     <div class="min-w-0">
                         <div class="safety-room-name text-truncate">${idx + 1}. ${esc(z.area_name)}</div>
-                        <div class="safety-room-meta">(${z.x}, ${z.y}) · смертей: ${z.deaths} · взр.: ${z.explosions} · ЭМИ: ${z.emps}</div>
+                        <div class="safety-room-meta">${meta}</div>
                     </div>
                     <span class="safety-pct-badge">${fmtPct(z.survival_pct)}</span>
-                </button>`
-            ).join(""));
+                </button>`;
+            }).join(""));
         } else {
-            $("#srv-safety-rooms").html('<div class="sheet-note">Нет данных по отсекам</div>');
+            $("#srv-safety-rooms").empty();
         }
 
-        if (deadRoom && deadRoom.death_rounds > 0) {
-            $("#srv-safety-contrast").html(
-                `Для сравнения: в <b>«${esc(deadRoom.name)}»</b> гибнут в <b>${fmtPct(Math.round((100 - deadRoom.death_free_pct) * 10) / 10)}</b> смен (${fmtNum(deadRoom.total_deaths)} смертей).`
-            ).removeClass("d-none");
-        } else {
-            $("#srv-safety-contrast").addClass("d-none").empty();
-        }
-
-        // 3. Specialist Bunkers & Safest Jobs
-        const specs = [];
-        if (safety.safest_anti_death) {
-            const z = safety.safest_anti_death;
-            specs.push({ cls: "", title: "Тихая гавань (от смертей)", z, pct: z.death_free_pct, sf: "deaths", sub: `${z.deaths} смертей за ${fmtNum(safety.total_rounds)} смен` });
-        }
-        if (safety.safest_bomb_shelter) {
-            const z = safety.safest_bomb_shelter;
-            specs.push({ cls: "safety-spec-bomb", title: "Бомбоубежище (от взрывов)", z, pct: z.explosion_free_pct, sf: "hazards", sub: `${z.explosions} взрывов в радиусе` });
-        }
-        if (safety.safest_cyborg_bunker) {
-            const z = safety.safest_cyborg_bunker;
-            specs.push({ cls: "safety-spec-emp", title: "Бункер киборгов (анти-ЭМИ)", z, pct: z.emp_free_pct, sf: "hazards", sub: `${z.emps} ЭМИ в радиусе` });
-        }
-        if (specs.length > 0) {
-            $("#srv-safety-specialists").html(specs.map(s =>
-                `<button type="button" class="safety-room-btn safety-locate-btn ${s.cls}" data-x="${s.z.x}" data-y="${s.z.y}" data-subfilter="${s.sf}" title="Показать на радаре">
-                    <div class="min-w-0">
-                        <div class="safety-room-meta">${esc(s.title)}</div>
-                        <div class="safety-room-name text-truncate">${esc(s.z.area_name)} <span class="sheet-note fw-normal">(${s.z.x}, ${s.z.y})</span></div>
-                        <div class="safety-room-meta">${esc(s.sub)}</div>
-                    </div>
-                    <span class="safety-pct-badge">${fmtPct(s.pct)}</span>
-                </button>`
-            ).join(""));
-        } else {
-            $("#srv-safety-specialists").html('<div class="sheet-note">Нет данных</div>');
-        }
-
-        const summaryFacts = [];
-        if (safety.total_rounds > 0) {
-            summaryFacts.push(dottedRow("Смен на карте", fmtNum(safety.total_rounds)));
-            summaryFacts.push(dottedRow("Тихих тайлов (0 ЧП)", fmtPct(safety.safe_tile_ratio_pct), "is-green"));
-            summaryFacts.push(dottedRow("Ядерных подрывов", `${fmtNum(safety.nuked_rounds || 0)} (${fmtPct(safety.nuke_pct)})`, safety.nuked_rounds > 0 ? "is-stamp" : ""));
-        }
-        $("#srv-safety-map-summary").html(summaryFacts.length ? `<div class="dotted-ledger">${summaryFacts.join("")}</div>` : '<div class="sheet-note">Нет данных</div>');
-
-        // 4. Shift Danger Timeline
-        if (timeline.available) {
+        // 2. Shift Danger Timeline
+        if (hasTimeline) {
             $("#srv-safety-timeline-kpis").html(`
                 <div class="col-4">
                     <div class="wrapped-inset">
@@ -5319,7 +5368,7 @@
             $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
             return;
         }
-        const limit = isSafe ? 5 : 6;
+        const limit = 6;
         const rateHeader = isSafe ? "Выжив." : "Смертн.";
         const rateCls = isSafe ? "text-success" : "text-danger";
         let html = `<thead><tr><th>Должность</th><th class="text-end">${rateHeader}</th></tr></thead><tbody>`;
