@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,9 +15,67 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 var dialerCounter atomic.Int64
+
+func buildSSHHostKeyCallback(cfg *DBConfig) (ssh.HostKeyCallback, error) {
+	if hostKey := strings.TrimSpace(cfg.SSHHostKey); hostKey != "" {
+		pubKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(hostKey))
+		if err != nil {
+			return nil, fmt.Errorf("invalid ssh_host_key: %w", err)
+		}
+		return ssh.FixedHostKey(pubKey), nil
+	}
+
+	knownHostsPath := strings.TrimSpace(cfg.SSHKnownHosts)
+	if knownHostsPath == "" {
+		knownHostsPath = strings.TrimSpace(os.Getenv("ERRO_SSH_KNOWN_HOSTS"))
+	}
+	if knownHostsPath != "" {
+		cb, err := knownhosts.New(knownHostsPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to load ssh known_hosts %q: %w", knownHostsPath, err)
+		}
+		return cb, nil
+	}
+
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		defaultPath := filepath.Join(home, ".ssh", "known_hosts")
+		if info, err := os.Stat(defaultPath); err == nil && !info.IsDir() {
+			cb, err := knownhosts.New(defaultPath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to load default ssh known_hosts %q: %w", defaultPath, err)
+			}
+			return cb, nil
+		}
+	}
+
+	if os.Getenv("ERRO_SSH_INSECURE_IGNORE_HOST_KEY") == "1" {
+		log.Printf("[errodb] WARNING: SSH host key verification disabled via ERRO_SSH_INSECURE_IGNORE_HOST_KEY=1\n")
+		return ssh.InsecureIgnoreHostKey(), nil
+	}
+
+	return nil, fmt.Errorf("SSH host key verification is required: configure ssh_known_hosts, ssh_host_key, or ERRO_SSH_KNOWN_HOSTS")
+}
+
+func buildMySQLDSN(cfg *DBConfig, netName, addr string) string {
+	mc := mysql.NewConfig()
+	mc.User = cfg.User
+	mc.Passwd = cfg.Password
+	mc.Net = netName
+	mc.Addr = addr
+	mc.DBName = cfg.DBName
+	mc.ParseTime = true
+	mc.Timeout = 10 * time.Second
+	mc.ReadTimeout = 90 * time.Second
+	mc.WriteTimeout = 30 * time.Second
+	if tlsCfg := strings.TrimSpace(cfg.TLS); tlsCfg != "" {
+		mc.TLSConfig = tlsCfg
+	}
+	return mc.FormatDSN()
+}
 
 // parseMySQLDateTime parses a MySQL datetime string, returning (time, false) for NULL/empty/zero dates.
 func parseMySQLDateTime(raw string) (time.Time, bool) {
@@ -67,13 +126,17 @@ func WithMySQLConn(cfg *DBConfig, fn func(db *sql.DB) error) error {
 			return fmt.Errorf("failed to parse SSH private key: %w", err)
 		}
 
+		hostKeyCallback, err := buildSSHHostKeyCallback(cfg)
+		if err != nil {
+			return err
+		}
+
 		sshConfig := &ssh.ClientConfig{
 			User: cfg.SSHUser,
 			Auth: []ssh.AuthMethod{
 				ssh.PublicKeys(signer),
 			},
-			// TODO: replace InsecureIgnoreHostKey with known_hosts verification to prevent MITM attacks
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+			HostKeyCallback: hostKeyCallback,
 			Timeout:         15 * time.Second,
 		}
 
@@ -95,11 +158,9 @@ func WithMySQLConn(cfg *DBConfig, fn func(db *sql.DB) error) error {
 		})
 		defer mysql.DeregisterDialContext(networkName)
 
-		dsn = fmt.Sprintf("%s:%s@%s(%s)/%s?parseTime=true",
-			cfg.User, cfg.Password, networkName, mysqlAddr, cfg.DBName)
+		dsn = buildMySQLDSN(cfg, networkName, mysqlAddr)
 	} else {
-		dsn = fmt.Sprintf("%s:%s@tcp(%s)/%s?parseTime=true",
-			cfg.User, cfg.Password, mysqlAddr, cfg.DBName)
+		dsn = buildMySQLDSN(cfg, "tcp", mysqlAddr)
 	}
 
 	log.Printf("[errodb] Connecting to MySQL (%s)...\n", mysqlAddr)
