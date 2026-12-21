@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"net/http"
 	"strings"
 	"time"
@@ -13,6 +15,48 @@ import (
 )
 
 const defaultCSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://mc.yandex.ru https://mc.yandex.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://mc.yandex.ru https://mc.yandex.com; connect-src 'self' https://mc.yandex.ru https://mc.yandex.com; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
+const adminCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
+const adminCSRFCookie = "tau_admin_csrf"
+
+func isHTTPSRequest(ctx *gin.Context) bool {
+	if ctx.Request.TLS != nil {
+		return true
+	}
+	return strings.TrimSpace(c.Config.Proxy) != "" && strings.EqualFold(ctx.GetHeader("X-Forwarded-Proto"), "https")
+}
+
+func ensureAdminCSRF(ctx *gin.Context) string {
+	if token, err := ctx.Cookie(adminCSRFCookie); err == nil && len(token) >= 16 {
+		return token
+	}
+	token := rand.Text()
+	ctx.SetSameSite(http.SameSiteStrictMode)
+	ctx.SetCookie(adminCSRFCookie, token, 0, "/admin", "", isHTTPSRequest(ctx), true)
+	return token
+}
+
+func adminCSRFMiddleware(ctx *gin.Context) {
+	ctx.Header("Content-Security-Policy", adminCSP)
+	ctx.Header("Cache-Control", "private, no-store")
+	token := ensureAdminCSRF(ctx)
+	ctx.Set("adminCSRFToken", token)
+
+	if ctx.Request.Method == http.MethodPost && (ctx.Request.URL.Path == "/admin/secrets" || ctx.Request.URL.Path == "/admin/add_chronicle") {
+		if site := ctx.GetHeader("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+			ctx.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		cookieToken, err := ctx.Cookie(adminCSRFCookie)
+		formToken := ctx.PostForm("csrf_token")
+		if err != nil || cookieToken == "" || formToken == "" || !hmac.Equal([]byte(formToken), []byte(cookieToken)) {
+			ctx.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+	}
+	ctx.Next()
+}
 
 func securityHeadersMiddleware(ctx *gin.Context) {
 	ctx.Header("X-Content-Type-Options", "nosniff")
@@ -50,8 +94,10 @@ func runUpdateDB(c *gin.Context) {
 
 	user := c.MustGet(gin.AuthUserKey).(string)
 	c.HTML(200, "secrets.html", gin.H{
-		"user": user,
-		"logs": logs,
+		"user":             user,
+		"logs":             logs,
+		"csrfToken":        c.GetString("adminCSRFToken"),
+		"disableAnalytics": true,
 	})
 }
 
@@ -136,9 +182,9 @@ func initializeRoutes() {
 		apiRoute.GET("/uplink", api.UplinkGET)
 		apiRoute.POST("/uplink", api.UplinkGET)
 
-		apiRoute.POST("/cards/scores", cardScores)
+		apiRoute.POST("/cards/scores", cardScoresLimiter.Middleware("слишком много запросов, повторите позже"), cardScores)
 		apiRoute.POST("/cards/vote", cardVote)
-		apiRoute.GET("/cards/ratings/:kind", cardLeaders)
+		apiRoute.GET("/cards/ratings/:kind", cardLeadersLimiter.Middleware("слишком много запросов, повторите позже"), cardLeaders)
 		apiRoute.GET("/random_announce", api.RandomAnnounceGET)
 
 		apiRoute.GET("/random_achievement", api.RandomAchievementGET)
@@ -213,13 +259,15 @@ func initializeRoutes() {
 	// gin.Accounts is a shortcut for map[string]string
 	authorized := base.Group("/admin", gin.BasicAuth(gin.Accounts{
 		c.Config.AdminConfig.Login: c.Config.AdminConfig.Password,
-	}))
+	}), adminCSRFMiddleware)
 	{
 		// hit "localhost:8080/admin/secrets
 		authorized.GET("/secrets", func(c *gin.Context) {
 			user := c.MustGet(gin.AuthUserKey).(string)
 			c.HTML(200, "secrets.html", gin.H{
-				"user": user,
+				"user":             user,
+				"csrfToken":        c.GetString("adminCSRFToken"),
+				"disableAnalytics": true,
 			})
 		})
 

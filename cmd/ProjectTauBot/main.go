@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tg "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -33,17 +34,96 @@ type event struct {
 	action  string
 }
 type deck struct {
-	mode, kind string
-	scores     map[votes.Card]votes.Score
-	pending    map[votes.Card]chan error
-	sent       int
-	showMap    bool
-	nextPhoto  *preparedPhoto
-	upcoming   <-chan deck
-	rows       []votes.Entry
-	details    map[int32]wrapped.RankedPhraseContext
-	index      int
-	touched    time.Time
+	mode, kind    string
+	scores        map[votes.Card]votes.Score
+	pending       map[votes.Card]chan error
+	sent          int
+	showMap       bool
+	nextPhoto     *preparedPhoto
+	upcoming      <-chan deck
+	rows          []votes.Entry
+	details       map[int32]wrapped.RankedPhraseContext
+	index         int
+	touched       time.Time
+	lastFeedReset time.Time
+}
+
+const (
+	feedResetCooldown = 10 * time.Second
+	leadersCacheTTL   = 30 * time.Second
+)
+
+type cachedDeck struct {
+	rows      []votes.Entry
+	details   map[int32]wrapped.RankedPhraseContext
+	day       string
+	expiresAt time.Time
+}
+
+var (
+	botNow = time.Now
+
+	dailyCacheMu sync.RWMutex
+	dailyCache   cachedDeck
+
+	leadersCacheMu sync.RWMutex
+	leadersCache   = make(map[string]cachedDeck)
+)
+
+func cloneDeckData(rows []votes.Entry, details map[int32]wrapped.RankedPhraseContext) ([]votes.Entry, map[int32]wrapped.RankedPhraseContext) {
+	rowsCopy := make([]votes.Entry, len(rows))
+	copy(rowsCopy, rows)
+	var detailsCopy map[int32]wrapped.RankedPhraseContext
+	if details != nil {
+		detailsCopy = make(map[int32]wrapped.RankedPhraseContext, len(details))
+		for k, v := range details {
+			detailsCopy[k] = v
+		}
+	}
+	return rowsCopy, detailsCopy
+}
+
+func loadDailyDeckCached(today string, loader func() ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error)) ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error) {
+	dailyCacheMu.RLock()
+	if dailyCache.day == today && len(dailyCache.rows) > 0 {
+		rows, details := cloneDeckData(dailyCache.rows, dailyCache.details)
+		dailyCacheMu.RUnlock()
+		return rows, details, nil
+	}
+	dailyCacheMu.RUnlock()
+
+	rows, details, err := loader()
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rows) > 0 {
+		rc, dc := cloneDeckData(rows, details)
+		dailyCacheMu.Lock()
+		dailyCache = cachedDeck{rows: rc, details: dc, day: today}
+		dailyCacheMu.Unlock()
+	}
+	return rows, details, nil
+}
+
+func loadLeadersDeckCached(key string, loader func() ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error)) ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error) {
+	now := botNow()
+	leadersCacheMu.RLock()
+	if cached, ok := leadersCache[key]; ok && now.Before(cached.expiresAt) {
+		rows, details := cloneDeckData(cached.rows, cached.details)
+		leadersCacheMu.RUnlock()
+		return rows, details, nil
+	}
+	leadersCacheMu.RUnlock()
+
+	rows, details, err := loader()
+	if err != nil {
+		return nil, nil, err
+	}
+	rc, dc := cloneDeckData(rows, details)
+	leadersCacheMu.Lock()
+	leadersCache[key] = cachedDeck{rows: rc, details: dc, expiresAt: botNow().Add(leadersCacheTTL)}
+	leadersCacheMu.Unlock()
+	return rows, details, nil
 }
 
 var moscow = time.FixedZone("MSK", 3*3600)
@@ -262,7 +342,15 @@ func (b bot) handle(db *gorm.DB, e event, d *deck) (string, tg.ReplyKeyboardMark
 		if !votes.ValidKind(kind) {
 			return welcome, homeKeys(), nil
 		}
-		*d = deck{mode: mode, kind: kind}
+		if mode == "feed" && d.mode == "feed" && len(d.rows) > 0 && !d.lastFeedReset.IsZero() && botNow().Sub(d.lastFeedReset) < feedResetCooldown {
+			// Keep current feed to prevent spamming full reloads.
+		} else {
+			nextDeck := deck{mode: mode, kind: kind}
+			if mode == "feed" {
+				nextDeck.lastFeedReset = botNow()
+			}
+			*d = nextDeck
+		}
 	} else {
 		if len(d.rows) == 0 {
 			return welcome, homeKeys(), nil
@@ -341,24 +429,49 @@ func (b bot) handle(db *gorm.DB, e event, d *deck) (string, tg.ReplyKeyboardMark
 }
 
 func (d *deck) load(db *gorm.DB) error {
+	loadPhraseDetails := func(rows []votes.Entry) (map[int32]wrapped.RankedPhraseContext, error) {
+		if d.kind != "phrase" || len(rows) == 0 {
+			return nil, nil
+		}
+		ids := make([]int32, len(rows))
+		for i, c := range rows {
+			ids[i] = c.SourceID
+		}
+		return wrapped.RankedPhraseContexts(db, ids)
+	}
+
 	var err error
 	switch d.mode {
 	case "daily":
-		d.rows, err = votes.PhraseDeck(db, day(time.Now()), true)
+		today := day(botNow())
+		d.rows, d.details, err = loadDailyDeckCached(today, func() ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error) {
+			rows, loadErr := votes.PhraseDeck(db, today, true)
+			if loadErr != nil {
+				return nil, nil, loadErr
+			}
+			details, loadErr := loadPhraseDetails(rows)
+			return rows, details, loadErr
+		})
+		return err
 	case "feed":
 		d.rows, err = votes.PhraseDeck(db, rand.Text(), false)
+		if err != nil {
+			return err
+		}
+		d.details, err = loadPhraseDetails(d.rows)
+		return err
 	default:
-		d.rows, err = votes.Leaders(db, d.kind, d.mode == "low")
-	}
-	if err != nil || d.kind != "phrase" {
+		key := d.mode + "/" + d.kind
+		d.rows, d.details, err = loadLeadersDeckCached(key, func() ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error) {
+			rows, loadErr := votes.Leaders(db, d.kind, d.mode == "low")
+			if loadErr != nil {
+				return nil, nil, loadErr
+			}
+			details, loadErr := loadPhraseDetails(rows)
+			return rows, details, loadErr
+		})
 		return err
 	}
-	ids := make([]int32, len(d.rows))
-	for i, c := range d.rows {
-		ids[i] = c.SourceID
-	}
-	d.details, err = wrapped.RankedPhraseContexts(db, ids)
-	return err
 }
 
 // Reserve one public deck only near the end of an active feed. Never put a

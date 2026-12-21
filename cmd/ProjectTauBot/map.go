@@ -50,6 +50,8 @@ type preparedPhoto struct {
 	data func() []byte
 }
 
+var photoRenderSem = make(chan struct{}, 4)
+
 func (d deck) prepareNextPhoto() *preparedPhoto {
 	if d.index+1 >= len(d.rows) {
 		return nil
@@ -59,9 +61,17 @@ func (d deck) prepareNextPhoto() *preparedPhoto {
 	if cachedFile(id) != "" {
 		return nil
 	}
+	select {
+	case photoRenderSem <- struct{}{}:
+	default:
+		return nil
+	}
 	location := d.details[id]
 	p := &preparedPhoto{id, sync.OnceValue(func() []byte { return deathPhoto(card, location) })}
-	go p.data()
+	go func() {
+		defer func() { <-photoRenderSem }()
+		p.data()
+	}()
 	return p
 }
 

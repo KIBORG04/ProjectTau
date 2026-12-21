@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"sync/atomic"
+
 	"ssstatistics/internal/repository"
 	"ssstatistics/internal/service/cleaning"
 	"ssstatistics/internal/service/maps"
@@ -54,7 +56,14 @@ func StartDBUpdaters() []string {
 	return logs
 }
 
+var updaterRunning atomic.Bool
+
 func StartUpdaters() []string {
+	if !updaterRunning.CompareAndSwap(false, true) {
+		return []string{"Сбор данных уже выполняется."}
+	}
+	defer updaterRunning.Store(false)
+
 	var logs []string
 	logs = append(logs, StartRegularUpdaters()...)
 	logs = append(logs, StartDBUpdaters()...)

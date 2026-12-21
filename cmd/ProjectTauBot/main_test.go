@@ -146,3 +146,91 @@ func TestNextBatchReady(t *testing.T) {
 		t.Fatal(text, err)
 	}
 }
+
+func TestDailyDeckCache(t *testing.T) {
+	dailyCacheMu.Lock()
+	dailyCache = cachedDeck{}
+	dailyCacheMu.Unlock()
+
+	calls := 0
+	loader := func() ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error) {
+		calls++
+		return []votes.Entry{{Card: votes.Card{Kind: "phrase", SourceID: int32(calls)}, Body: "фраз"}}, map[int32]wrapped.RankedPhraseContext{
+			int32(calls): {Author: "A"},
+		}, nil
+	}
+
+	rows1, details1, err := loadDailyDeckCached("2026-12-21", loader)
+	if err != nil || len(rows1) != 1 || calls != 1 {
+		t.Fatalf("first load failed: calls=%d err=%v rows=%d", calls, err, len(rows1))
+	}
+	// Mutating caller copy must not affect cached value.
+	rows1[0].Body = "mutated"
+	details1[1] = wrapped.RankedPhraseContext{Author: "MUTATED"}
+
+	rows2, details2, err := loadDailyDeckCached("2026-12-21", loader)
+	if err != nil || calls != 1 {
+		t.Fatalf("expected cache hit on same day: calls=%d err=%v", calls, err)
+	}
+	if rows2[0].Body != "фраз" || details2[1].Author != "A" {
+		t.Fatalf("cache was mutated by caller: body=%q author=%q", rows2[0].Body, details2[1].Author)
+	}
+
+	rows3, _, err := loadDailyDeckCached("2026-12-22", loader)
+	if err != nil || calls != 2 || rows3[0].SourceID != 2 {
+		t.Fatalf("expected reload on new day: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestLeadersDeckCache(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	oldNow := botNow
+	botNow = func() time.Time { return now }
+	t.Cleanup(func() {
+		botNow = oldNow
+		leadersCacheMu.Lock()
+		clear(leadersCache)
+		leadersCacheMu.Unlock()
+	})
+
+	calls := 0
+	loader := func() ([]votes.Entry, map[int32]wrapped.RankedPhraseContext, error) {
+		calls++
+		return []votes.Entry{{Card: votes.Card{Kind: "phrase", SourceID: int32(calls)}, Body: "топ"}}, nil, nil
+	}
+
+	if _, _, err := loadLeadersDeckCached("top/phrase", loader); err != nil || calls != 1 {
+		t.Fatalf("initial load failed: calls=%d err=%v", calls, err)
+	}
+	if _, _, err := loadLeadersDeckCached("top/phrase", loader); err != nil || calls != 1 {
+		t.Fatalf("expected cache hit within TTL: calls=%d err=%v", calls, err)
+	}
+	now = now.Add(leadersCacheTTL + time.Second)
+	if _, _, err := loadLeadersDeckCached("top/phrase", loader); err != nil || calls != 2 {
+		t.Fatalf("expected reload after TTL: calls=%d err=%v", calls, err)
+	}
+}
+
+func TestFeedResetCooldown(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	oldNow := botNow
+	botNow = func() time.Time { return now }
+	t.Cleanup(func() { botNow = oldNow })
+
+	c := votes.Card{Kind: "phrase", SourceID: 77}
+	d := deck{
+		mode:          "feed",
+		kind:          "phrase",
+		rows:          []votes.Entry{{Card: c, Body: "текущая карточка"}},
+		scores:        map[votes.Card]votes.Score{c: {Score: 3}},
+		lastFeedReset: now,
+	}
+
+	text, _, err := (bot{}).handle(nil, event{action: "feed", user: 1, message: 10}, &d)
+	if err != nil {
+		t.Fatalf("unexpected error during cooldown: %v", err)
+	}
+	if !strings.Contains(text, "текущая карточка") {
+		t.Fatalf("expected current feed to be kept during cooldown, got: %s", text)
+	}
+}

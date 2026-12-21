@@ -903,39 +903,36 @@ func ChronicleByDatetimeGET(c *gin.Context) {
 
 func AddChronicle(c *gin.Context) {
 	user := c.MustGet(gin.AuthUserKey).(string)
+	csrfToken := c.GetString("adminCSRFToken")
+	render := func(status int, logs []string) {
+		c.HTML(status, "secrets.html", gin.H{
+			"user":             user,
+			"logs":             logs,
+			"csrfToken":        csrfToken,
+			"disableAnalytics": true,
+		})
+	}
 
 	dateStr := c.PostForm("date")
 	event := c.PostForm("event")
 	priorityStr := c.PostForm("priority")
 
 	if dateStr == "" || event == "" || priorityStr == "" {
-		c.HTML(http.StatusBadRequest, "secrets.html", gin.H{
-			"user": user,
-			"logs": []string{"Все поля обязательны для заполнения"},
-		})
+		render(http.StatusBadRequest, []string{"Все поля обязательны для заполнения"})
 		return
 	}
 
 	priority, err := strconv.Atoi(priorityStr)
 	if err != nil {
-		c.HTML(http.StatusBadRequest, "secrets.html", gin.H{
-			"user": user,
-			"logs": []string{"Ошибка парсинга приоритета"},
-		})
+		render(http.StatusBadRequest, []string{"Ошибка парсинга приоритета"})
 		return
 	}
 
 	err = r.AddNewChronicle(dateStr, event, priority)
 	if err != nil {
-		c.HTML(http.StatusBadRequest, "secrets.html", gin.H{
-			"user": user,
-			"logs": []string{fmt.Sprintf("Ошибка: %s", err.Error())},
-		})
+		render(http.StatusBadRequest, []string{fmt.Sprintf("Ошибка: %s", err.Error())})
 		return
 	}
 
-	c.HTML(200, "secrets.html", gin.H{
-		"user": user,
-		"logs": []string{fmt.Sprintf("Хроника добавлена!\n%s - %s", dateStr, event)},
-	})
+	render(http.StatusOK, []string{fmt.Sprintf("Хроника добавлена!\n%s - %s", dateStr, event)})
 }
