@@ -25,7 +25,7 @@ go test -v -count=1 -run ^TestWrappedReadOnlyIntegration$ ./internal/service/sta
 
 ## Проверить число новичков
 
-В `internal/service/stats/wrapped/erro_source.go` приоритет источников такой: `WRAPPED_ERRO_STATS_DIR` (по умолчанию `config/erro_stats`) дополняет/перекрывает витрины сообщества, а основная телеметрия берётся из `WRAPPED_ERRO_CSV_DIR`, затем `WRAPPED_ERRO_CONFIG` (по умолчанию `config/online_stats.yaml`) и далее локального dev-fallback `localDevErroCSVDir` (`C:\Users\Alexey\Downloads\results`).
+В `internal/service/stats/wrapped/erro_source.go` приоритет источников такой: `WRAPPED_ERRO_STATS_DIR` (по умолчанию `config/erro_stats`) дополняет/перекрывает витрины сообщества, а основная телеметрия берётся из `WRAPPED_ERRO_CSV_DIR`, затем `WRAPPED_ERRO_CONFIG` (по умолчанию `config/online_stats.yaml`) и далее локального dev-fallback `config/erro_csv` (в `.gitignore` и `.dockerignore`). Если `WRAPPED_ERRO_CSV_DIR` задан явно, но каталог недоступен, код не откатывается к MySQL.
 
 - Проверь `TestArchivedStationLists`. При `WRAPPED_ERRO_ARCHIVE_FALLBACK=1` с недоступной MySQL и подходящим CSV-снимком проверь дату в подсказках заголовков лобби и реагентов. Для старой схемы подсказка указывает доли среди сохранённых профессий. Без снимка обе колонки должны скрыться.
 - В `/wrapped` переключись со станции на досье и обратно. PNG доступен только в досье. Проверь четыре цитаты, перенос длинного имени, отсутствие нападавшего, прокрутку книг и реагентов и переключение между рекордным и обычным взрывами. Проверь пустой отчёт и повторное открытие непустого, шесть цветов урона и одинаковую цитату на превью и в PNG, если нет номинаций.

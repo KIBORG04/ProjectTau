@@ -439,14 +439,33 @@ func TestErroYearBundleRetriesEmptySourceAndKeepsLoadedData(t *testing.T) {
 	}
 }
 
+func resolveIntegrationErroCSVDir() string {
+	if envDir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CSV_DIR")); envDir != "" {
+		if info, err := os.Stat(envDir); err == nil && info.IsDir() {
+			return envDir
+		}
+		return ""
+	}
+	candidate := filepath.Join("..", "..", "..", "..", "config", "erro_csv")
+	entries, err := os.ReadDir(candidate)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".csv") {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func TestWrappedReadOnlyIntegration(t *testing.T) {
 	if !setupReadOnlyDB(t) {
 		return
 	}
 
 	hasSampleCSV := false
-	sampleDir := `C:\Users\Alexey\Downloads\results`
-	if info, err := os.Stat(sampleDir); err == nil && info.IsDir() {
+	if sampleDir := resolveIntegrationErroCSVDir(); sampleDir != "" {
 		wrapped.SetErroCSVDir(sampleDir)
 		t.Cleanup(func() { wrapped.SetErroCSVDir("") })
 		hasSampleCSV = true
@@ -570,8 +589,8 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		}
 		if srv.Telemetry.Arena.TotalDeaths <= 1000 || len(srv.Telemetry.Arena.TopKillers) == 0 {
 			t.Errorf("unexpected Arena stats: %+v", srv.Telemetry.Arena)
-		} else if srv.Telemetry.Arena.TopKillers[0].Name != "anzerg86" || srv.Telemetry.Arena.TopKillers[0].Count != 83 {
-			t.Errorf("expected TopKillers[0]={anzerg86, 83}, got %+v", srv.Telemetry.Arena.TopKillers[0])
+		} else if srv.Telemetry.Arena.TopKillers[0].Name == "" || srv.Telemetry.Arena.TopKillers[0].Count <= 0 {
+			t.Errorf("expected non-empty TopKillers[0] with positive count, got %+v", srv.Telemetry.Arena.TopKillers[0])
 		}
 	}
 	hasHuman := false
@@ -780,13 +799,13 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 		t.Errorf("expected Carl Reid to have non-empty TopDeathRooms from erro_death")
 	}
 	if hasSampleCSV {
-		topGladiator := srv.Telemetry.Arena.TopKillers[0].Name
-		arenaPlr, err := wrapped.GetPlayerWrapped(2026, topGladiator, nil)
+		topGladiator := srv.Telemetry.Arena.TopKillers[0]
+		arenaPlr, err := wrapped.GetPlayerWrapped(2026, topGladiator.Name, nil)
 		if err != nil {
-			t.Fatalf("GetPlayerWrapped(%s) failed: %v", topGladiator, err)
+			t.Fatalf("GetPlayerWrapped(%s) failed: %v", topGladiator.Name, err)
 		}
-		if !arenaPlr.HasArenaData || arenaPlr.Arena.Kills != 83 || arenaPlr.Arena.KillsRank != 1 {
-			t.Errorf("expected %s Arena kills=83 rank=1, got %+v (has=%v)", topGladiator, arenaPlr.Arena, arenaPlr.HasArenaData)
+		if !arenaPlr.HasArenaData || arenaPlr.Arena.Kills != topGladiator.Count || arenaPlr.Arena.KillsRank != 1 {
+			t.Errorf("expected %s Arena kills=%d rank=1, got %+v (has=%v)", topGladiator.Name, topGladiator.Count, arenaPlr.Arena, arenaPlr.HasArenaData)
 		}
 		foundArenaRank1 := false
 		for _, rnk := range arenaPlr.Rankings {
@@ -795,7 +814,7 @@ func TestWrappedReadOnlyIntegration(t *testing.T) {
 			}
 		}
 		if !foundArenaRank1 {
-			t.Errorf("expected %s to hold Rank #1 on Гладиатор Арены (EORG), got rankings: %+v", topGladiator, arenaPlr.Rankings)
+			t.Errorf("expected %s to hold Rank #1 on Гладиатор Арены (EORG), got rankings: %+v", topGladiator.Name, arenaPlr.Rankings)
 		}
 	}
 

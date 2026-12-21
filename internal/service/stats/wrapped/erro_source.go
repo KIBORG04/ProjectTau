@@ -94,7 +94,70 @@ func stationCommunity(bundle *ErroYearBundle, year int) *errodb.CommunityStats {
 	return &data
 }
 
-const localDevErroCSVDir = `C:\Users\Alexey\Downloads\results`
+const (
+	defaultErroConfigPath  = "config/online_stats.yaml"
+	defaultLocalErroCSVDir = "config/erro_csv"
+)
+
+type erroSourceKind int
+
+const (
+	erroSourceNone erroSourceKind = iota
+	erroSourceCSV
+	erroSourceMySQL
+)
+
+type erroSourceSpec struct {
+	kind           erroSourceKind
+	dir            string
+	cfgPath        string
+	cfg            *errodb.DBConfig
+	cfgErr         error
+	fromDefaultDir bool
+}
+
+func resolveErroSource() erroSourceSpec {
+	// 1. Programmatic CSV override (tests/debug)
+	erroCfgMu.RLock()
+	overrideDir := erroCSVDirOverride
+	erroCfgMu.RUnlock()
+	if overrideDir != "" {
+		return erroSourceSpec{kind: erroSourceCSV, dir: overrideDir}
+	}
+
+	// 2. Explicit env var CSV dir (never falls through to MySQL, even if missing)
+	if envDir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CSV_DIR")); envDir != "" {
+		return erroSourceSpec{kind: erroSourceCSV, dir: envDir}
+	}
+
+	// 3. Production SSH+MySQL config (reusing config/online_stats.yaml)
+	cfgPath := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CONFIG"))
+	if cfgPath == "" {
+		cfgPath = defaultErroConfigPath
+	}
+	var cfgErr error
+	if fileExists(cfgPath) {
+		cfg, err := errodb.LoadDBConfig(cfgPath)
+		if err != nil {
+			cfgErr = err
+		} else if cfg.SSHHost != "" || (cfg.Host != "" && cfg.User != "") {
+			return erroSourceSpec{kind: erroSourceMySQL, cfgPath: cfgPath, cfg: cfg}
+		}
+	}
+
+	// 4. Local repo-relative dev fallback when prod online_stats.yaml is absent/unconfigured
+	if dirExists(defaultLocalErroCSVDir) {
+		return erroSourceSpec{
+			kind:           erroSourceCSV,
+			dir:            defaultLocalErroCSVDir,
+			cfgPath:        cfgPath,
+			cfgErr:         cfgErr,
+			fromDefaultDir: true,
+		}
+	}
+
+	return erroSourceSpec{kind: erroSourceNone, cfgPath: cfgPath, cfgErr: cfgErr}
+}
 
 var (
 	jobPrefRegex    = regexp.MustCompile(`\|([^|]+)\|HIGH=(\d+)\|MEDIUM=(\d+)\|LOW=(\d+)\|NEVER=(\d+)\|BANNED=(\d+)\|YOUNG=(\d+)\|`)
@@ -209,40 +272,21 @@ func fileExists(path string) bool {
 }
 
 func loadErroYearRaw(year int) (*errodb.YearRawData, error) {
-	// 1. Programmatic CSV override (tests/debug)
-	erroCfgMu.RLock()
-	overrideDir := erroCSVDirOverride
-	erroCfgMu.RUnlock()
-	if overrideDir != "" && dirExists(overrideDir) {
-		return errodb.LoadYearDataFromCSVDir(overrideDir, year)
+	src := resolveErroSource()
+	if src.cfgErr != nil {
+		log.Printf("[wrapped] failed to parse %s: %v\n", src.cfgPath, src.cfgErr)
 	}
-
-	// 2. Explicit env var CSV dir
-	if envDir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CSV_DIR")); envDir != "" && dirExists(envDir) {
-		return errodb.LoadYearDataFromCSVDir(envDir, year)
-	}
-
-	// 3. Production SSH+MySQL config (reusing config/online_stats.yaml)
-	cfgPath := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CONFIG"))
-	if cfgPath == "" {
-		cfgPath = "config/online_stats.yaml"
-	}
-	if fileExists(cfgPath) {
-		cfg, err := errodb.LoadDBConfig(cfgPath)
-		if err != nil {
-			log.Printf("[wrapped] failed to parse %s: %v\n", cfgPath, err)
-		} else if cfg.SSHHost != "" || (cfg.Host != "" && cfg.User != "") {
-			return errodb.FetchYearDataFromMySQL(cfg, year)
+	switch src.kind {
+	case erroSourceCSV:
+		if src.fromDefaultDir {
+			log.Printf("[wrapped] errodb: using local CSV dir %s for year %d\n", src.dir, year)
 		}
+		return errodb.LoadYearDataFromCSVDir(src.dir, year)
+	case erroSourceMySQL:
+		return errodb.FetchYearDataFromMySQL(src.cfg, year)
+	default:
+		return nil, nil
 	}
-
-	// 4. Local Windows dev fallback when prod online_stats.yaml is absent
-	if dirExists(localDevErroCSVDir) {
-		log.Printf("[wrapped] errodb: using local CSV dir %s for year %d\n", localDevErroCSVDir, year)
-		return errodb.LoadYearDataFromCSVDir(localDevErroCSVDir, year)
-	}
-
-	return nil, nil
 }
 
 // Check files during station refresh, not on every profile lookup.

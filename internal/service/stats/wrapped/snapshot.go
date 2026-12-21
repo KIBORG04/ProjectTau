@@ -342,33 +342,15 @@ func hashCSVDirFingerprint(dir string) string {
 
 func currentErroSourceTag(year int) string {
 	_ = year
-	erroCfgMu.RLock()
-	overrideDir := erroCSVDirOverride
-	erroCfgMu.RUnlock()
-	if overrideDir != "" && dirExists(overrideDir) {
-		return "csv:" + hashCSVDirFingerprint(overrideDir)
+	src := resolveErroSource()
+	switch src.kind {
+	case erroSourceCSV:
+		return "csv:" + hashCSVDirFingerprint(src.dir)
+	case erroSourceMySQL:
+		return "mysql"
+	default:
+		return "none"
 	}
-
-	if envDir := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CSV_DIR")); envDir != "" && dirExists(envDir) {
-		return "csv:" + hashCSVDirFingerprint(envDir)
-	}
-
-	cfgPath := strings.TrimSpace(os.Getenv("WRAPPED_ERRO_CONFIG"))
-	if cfgPath == "" {
-		cfgPath = "config/online_stats.yaml"
-	}
-	if fileExists(cfgPath) {
-		cfg, err := errodb.LoadDBConfig(cfgPath)
-		if err == nil && (cfg.SSHHost != "" || (cfg.Host != "" && cfg.User != "")) {
-			return "mysql"
-		}
-	}
-
-	if dirExists(localDevErroCSVDir) {
-		return "csv:" + hashCSVDirFingerprint(localDevErroCSVDir)
-	}
-
-	return "none"
 }
 
 func currentServerSourceTag(year int) string {
