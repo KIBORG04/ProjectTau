@@ -755,6 +755,18 @@ img { max-width: 100%; }
     box-shadow: none;
 }
 
+.btn-wrapped {
+    border-color: #5e0606;
+    background-color: #8b0a0a;
+    color: #ffffff;
+}
+.btn-wrapped:hover, .btn-wrapped:focus, .btn-wrapped:active {
+    border-color: #460404;
+    background-color: #600506;
+    color: #ffffff;
+    box-shadow: none;
+}
+
 .btn-outline-primary, .btn-outline-secondary { border-color: var(--line); color: var(--link); }
 .btn-outline-primary:hover, .btn-outline-primary:focus, .btn-outline-primary:active,
 .btn-check:checked + .btn-outline-primary {
@@ -776,6 +788,9 @@ img { max-width: 100%; }
     outline: 2px solid var(--link);
     outline-offset: 2px;
     box-shadow: none;
+}
+.btn-wrapped:focus-visible {
+    outline-color: #5e0606;
 }
 
 .form-control, .form-select, .archive-filters input[type="date"] {
