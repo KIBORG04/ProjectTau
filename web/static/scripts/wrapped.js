@@ -69,6 +69,26 @@
         return Number(n || 0).toLocaleString("ru-RU");
     }
 
+    const decFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+
+    function fmtDec(n, digits) {
+        const v = Number(n || 0);
+        if (!Number.isFinite(v)) return "0";
+        if (digits !== undefined) {
+            return v.toLocaleString("ru-RU", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+        }
+        return decFmt.format(v);
+    }
+
+    function fmtPct(n, digits) {
+        return `${fmtDec(n, digits)}%`;
+    }
+
+    function fmtRuDecimals(str) {
+        if (str === null || str === undefined) return "";
+        return String(str).replace(/(^|[^\d.])(\d+)\.(\d+)(?!\d|\.\d)/g, "$1$2,$3");
+    }
+
     function pluralRu(n, one, few, many) {
         const abs = Math.abs(Math.trunc(Number(n) || 0));
         const mod100 = abs % 100;
@@ -1282,7 +1302,7 @@
         const sign = deltaPct > 0 ? "+" : "";
         const cls = deltaPct > 2 ? "delta-up" : (deltaPct < -2 ? "delta-down" : "delta-flat");
         el.attr("class", `delta-pill ${cls}`)
-            .text(`${sign}${deltaPct}% к ${prevYear}`)
+            .text(`${sign}${fmtPct(deltaPct)} к ${prevYear}`)
             .removeClass("d-none");
     }
 
@@ -1298,11 +1318,11 @@
         const peakLink = ov.peak_crew_round.round_id
             ? `<a class="wrapped-link" href="/round/${ov.peak_crew_round.round_id}">#${ov.peak_crew_round.round_id}</a>`
             : "";
-        $("#srv-peak-crew").html(`В среднем ${ov.avg_crew_per_round} за смену · Пик: ${ov.peak_crew} ${peakLink}`)
+        $("#srv-peak-crew").html(`В среднем ${fmtDec(ov.avg_crew_per_round)} за смену · Пик: ${ov.peak_crew} ${peakLink}`)
             .attr("title", "Среднее по сменам, в которых кто-то играл. Учитываются входы за экипаж.");
 
-        $("#srv-survival-rate").text(`${ov.survival_rate}%`);
-        $("#srv-escape-rate").text(`На шаттле эвакуировалось: ${ov.escape_rate}%`);
+        $("#srv-survival-rate").text(fmtPct(ov.survival_rate));
+        $("#srv-escape-rate").text(`На шаттле эвакуировалось: ${fmtPct(ov.escape_rate)}`);
 
         const blood = ov.bloodiest_round || {};
         $("#srv-blood-val").text(blood.label || "—");
@@ -1386,13 +1406,13 @@
         $("#plr-targeted-count").closest(".col-6").toggleClass("d-none", !d.targeted.times_targeted);
         $("#plr-total-shifts").text(fmtNum(d.crew.total_shifts));
         $("#plr-active-days").text(pluralRu(d.crew.active_days, "активный день", "активных дня", "активных дней"));
-        $("#plr-survival").text(`${d.crew.survival_rate}%`);
+        $("#plr-survival").text(fmtPct(d.crew.survival_rate));
         $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
         $("#plr-antag-rounds").text(d.disputed_name ? "—" : fmtNum(d.antag.antag_rounds));
         const deltaSign = d.antag.year_mmr_delta >= 0 ? "+" : "";
-        $("#plr-antag-winrate").text(d.disputed_name ? "Несколько владельцев имени" : `WR: ${d.antag.winrate}% · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
+        $("#plr-antag-winrate").text(d.disputed_name ? "Несколько владельцев имени" : `WR: ${fmtPct(d.antag.winrate)} · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
         $("#plr-targeted-count").text(fmtNum(d.targeted.times_targeted));
-        $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${d.targeted.survival_pct}%)`);
+        $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${fmtPct(d.targeted.survival_pct)})`);
     }
 
     function renderServerDashboard(d) {
@@ -1422,14 +1442,14 @@
         // Chaos, Economy & Bureaucracy split by archival domain
         const ce = d.chaos_and_economy;
         const faxRate = ce.faxes_sent > 0 ? Math.round(ce.faxes_answered * 100 / ce.faxes_sent) : 0;
-        const avgEmp = ov.total_rounds > 0 ? (ce.emps_count / ov.total_rounds).toFixed(1) : "0";
+        const avgEmp = ov.total_rounds > 0 ? fmtDec(ce.emps_count / ov.total_rounds, 1) : "0";
 
         // Case II: Economy, Supply & Station Daily Life ledger
         renderInventory(ce, ov.prev_year);
 
         // Case IV: Chancellery header summary & Case VI: Awards summary
         $("#srv-centcom-kpis").text(
-            `факсов: ${fmtNum(ce.faxes_sent)} (отв. ${faxRate}%) · объявлений: ${fmtNum(ce.station_announces)} · без капитана: ${ce.captainless_pct}%`
+            `факсов: ${fmtNum(ce.faxes_sent)} (отв. ${faxRate}%) · объявлений: ${fmtNum(ce.station_announces)} · без капитана: ${fmtPct(ce.captainless_pct)}`
         );
         $("#srv-awards-totals").text(
             `медалей: ${fmtNum(ce.medals_awarded)} · ачивок: ${fmtNum(ce.achievements_got)}`
@@ -1438,7 +1458,7 @@
         // Case III: 6 Focused Hazard Slips
         const sixthHazard = (ce.power_loss_events > 0 || ce.events_endured > 0)
             ? { val: fmtNum(ce.power_loss_events), lbl: "Обесточиваний", sub: `Событий: ${fmtNum(ce.events_endured)} · Погибло глав: ${fmtNum(ce.dead_command)}` }
-            : { val: `${ce.captainless_pct}%`, lbl: "Смены без капитана", sub: `С капитаном прошло ${fmtNum(ce.rounds_with_captain)} смен` };
+            : { val: fmtPct(ce.captainless_pct), lbl: "Смены без капитана", sub: `С капитаном прошло ${fmtNum(ce.rounds_with_captain)} смен` };
 
         const chaosCards = [
             { alert: true, val: fmtNum(ce.total_deaths), lbl: "Смертей за год", sub: `Из них самоубийств: ${fmtNum(ce.suicides_count)}` },
@@ -1492,7 +1512,7 @@
                 return;
             }
             $(sel).html(`<div class="crt-kv-list">${items.map(i =>
-                crtKvRow(esc(i.name), `${i.count} <small class="text-muted">(${i.winrate}%)</small>`, " text-warning")
+                crtKvRow(esc(i.name), `${i.count} <small class="text-muted">(${fmtPct(i.winrate)})</small>`, " text-warning")
             ).join("")}</div>`);
         };
         renderMiniList("#srv-ling-list", d.antag_meta.top_ling_powers);
@@ -2165,7 +2185,7 @@
             const podiumLines = leadersAll.map(l => {
                 const who = (l.ckey && l.character) ? `${l.ckey} · ${l.character}` : (l.ckey || l.character || "—");
                 const detail = l.detail ? ` (${l.detail})` : "";
-                return `#${l.rank}  ${who} — ${l.value}${detail}`;
+                return `#${l.rank}  ${who} — ${fmtRuDecimals(l.value)}${detail}`;
             });
             if (board.first_tied > first.length) {
                 podiumLines.push(`… и ещё ${fmtNum(board.first_tied - first.length)} на 1-м месте`);
@@ -2193,7 +2213,7 @@
                 <div class="job-title"><i class="fa-solid ${esc(board.icon || "fa-award")} fa-fw" aria-hidden="true"></i> ${esc(board.title)}</div>
                 <div class="job-winners">${winnersHtml}</div>
                 <details class="job-podium">
-                    <summary aria-label="Топ-3 · ${esc(board.title)}"><b>${esc(topVal)}</b> <i class="fa-solid fa-ranking-star" aria-hidden="true"></i></summary>
+                    <summary aria-label="Топ-3 · ${esc(board.title)}"><b>${esc(fmtRuDecimals(topVal))}</b> <i class="fa-solid fa-ranking-star" aria-hidden="true"></i></summary>
                     <div>${esc(podium)}</div>
                 </details>
             </div>`;
@@ -2310,15 +2330,15 @@
         if (rel.graceful_shutdowns > 0) {
             relRows.push(dottedRow("Штатных выключений", fmtNum(rel.graceful_shutdowns)));
         }
-        relRows.push(dottedRow("Среднее лобби", `${rel.avg_lobby_min || 0} мин.`));
+        relRows.push(dottedRow("Среднее лобби", `${fmtDec(rel.avg_lobby_min)} мин.`));
         relRows.push(dottedRow(
-            `Финишный онлайн${rel.ghost_share_pct > 0 ? ` (призраков ${rel.ghost_share_pct}%)` : ""}`,
-            String(rel.avg_end_clients || 0)
+            `Финишный онлайн${rel.ghost_share_pct > 0 ? ` (призраков ${fmtPct(rel.ghost_share_pct)})` : ""}`,
+            fmtDec(rel.avg_end_clients)
         ));
 
         $("#srv-tel-reliability").html(`
             <div class="row g-2 mb-3 text-center">
-                <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-green">${rel.uptime_pct || 0}%</div><div class="inset-kpi-label">Аптайм</div></div></div>
+                <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-green">${fmtPct(rel.uptime_pct)}</div><div class="inset-kpi-label">Аптайм</div></div></div>
                 <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-link">${fmtNum(rel.total_started)}</div><div class="inset-kpi-label">Стартов</div>${startsSubNote}</div></div>
                 <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-stamp">${fmtNum(rel.server_crashes)}</div><div class="inset-kpi-label">Крашей</div></div></div>
             </div>
@@ -2429,7 +2449,7 @@
                     kdHtml += `<tr>
                         <td class="text-muted">${i + 1}</td>
                         <td><span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(row.ckey)}">${esc(row.ckey)}</span></td>
-                        <td class="text-end fw-bold text-warning">${row.kd.toFixed(2)}</td>
+                        <td class="text-end fw-bold text-warning">${fmtDec(row.kd, 2)}</td>
                         <td class="text-end small text-muted">${row.kills} / ${row.deaths}</td>
                     </tr>`;
                 });
@@ -2450,7 +2470,7 @@
             for (const r of dem.ratings) {
                 const pct = Math.min(100, Math.round((r.avg / 5) * 100));
                 rHtml += `<div class="bar-item">
-                    <div class="bar-item-head"><span class="bar-item-name">${esc(r.name)}</span><span class="bar-item-val"><b>${r.avg.toFixed(2)}</b> <span class="bar-item-sub">/ 5</span></span></div>
+                    <div class="bar-item-head"><span class="bar-item-name">${esc(r.name)}</span><span class="bar-item-val"><b>${fmtDec(r.avg, 2)}</b> <span class="bar-item-sub">/ 5</span></span></div>
                     <div class="rating-bar-track"><div class="rating-bar-fill" style="width:${pct}%"></div></div>
                 </div>`;
             }
@@ -2462,12 +2482,12 @@
         let mrHtml = "";
         if (dem.best_rated_modes && dem.best_rated_modes.length > 0) {
             mrHtml += `<div class="sheet-sublabel">Любимые режимы</div><div class="paper-labels mb-2">`;
-            mrHtml += dem.best_rated_modes.map(m => `<span class="paper-label paper-label-favorite">${esc(m.mode)} <b>${m.avg.toFixed(2)}</b></span>`).join("");
+            mrHtml += dem.best_rated_modes.map(m => `<span class="paper-label paper-label-favorite">${esc(m.mode)} <b>${fmtDec(m.avg, 2)}</b></span>`).join("");
             mrHtml += `</div>`;
         }
         if (dem.worst_rated_modes && dem.worst_rated_modes.length > 0) {
             mrHtml += `<div class="sheet-sublabel">Самые «душные» режимы</div><div class="paper-labels">`;
-            mrHtml += dem.worst_rated_modes.map(m => `<span class="paper-label paper-label-low-score">${esc(m.mode)} <b>${m.avg.toFixed(2)}</b></span>`).join("");
+            mrHtml += dem.worst_rated_modes.map(m => `<span class="paper-label paper-label-low-score">${esc(m.mode)} <b>${fmtDec(m.avg, 2)}</b></span>`).join("");
             mrHtml += `</div>`;
         }
         $("#srv-mode-ratings").html(mrHtml);
@@ -2475,7 +2495,7 @@
         const ratedRounds = dem.top_rated_rounds || [];
         $("#srv-top-rated-rounds").html(ratedRounds.length
             ? `<div class="dotted-ledger">${ratedRounds.map(tr =>
-                dottedRow(`<a class="wrapped-link" href="/round/${tr.round_id}">#${tr.round_id}</a> ${esc(tr.sub_text)}`, esc(tr.label))
+                dottedRow(`<a class="wrapped-link" href="/round/${tr.round_id}">#${tr.round_id}</a> ${esc(tr.sub_text)}`, esc(fmtRuDecimals(tr.label)))
             ).join("")}</div>`
             : '<span class="sheet-note">Нет данных</span>');
 
@@ -2978,7 +2998,7 @@
             },
             syncUI() {
                 const zoom = this.baseSize / Math.max(1, this.viewSize);
-                $(`#${this.prefix}-hm-zoom-label`).text(`${zoom.toFixed(1)}×`);
+                $(`#${this.prefix}-hm-zoom-label`).text(`${fmtDec(zoom, 1)}×`);
                 $(`#btn-${this.prefix}-hm-focus`).toggleClass("active", this.frameMode === "station");
                 $(`#btn-${this.prefix}-hm-full`).toggleClass("active", this.frameMode === "full");
             },
@@ -3485,11 +3505,11 @@
                 </div>
                 <div class="hm-kpi-cell">
                     <div class="hm-kpi-label">Лучший бункер</div>
-                    <div class="hm-kpi-val text-success">${bestZone ? `${bestPct}%` : "—"}</div>
+                    <div class="hm-kpi-val text-success">${bestZone ? fmtPct(bestPct) : "—"}</div>
                 </div>
                 <div class="hm-kpi-cell">
                     <div class="hm-kpi-label">Тихих тайлов</div>
-                    <div class="hm-kpi-val">${safety.safe_tile_ratio_pct || 0}%</div>
+                    <div class="hm-kpi-val">${fmtPct(safety.safe_tile_ratio_pct)}</div>
                 </div>
             `);
 
@@ -3506,15 +3526,15 @@
                 if (subFilter === "deaths") {
                     tagline = z.deaths === 0
                         ? "0 смертей за весь год!"
-                        : `С вероятностью ${mainPct}% смена здесь пройдёт без смертей`;
+                        : `С вероятностью ${fmtPct(mainPct)} смена здесь пройдёт без смертей`;
                 } else if (subFilter === "hazards") {
                     tagline = (z.explosions === 0 && z.emps === 0)
                         ? "0 взрывов и ЭМИ за весь год!"
-                        : `С вероятностью ${mainPct}% смена здесь пройдёт без взрывов и ЭМИ`;
+                        : `С вероятностью ${fmtPct(mainPct)} смена здесь пройдёт без взрывов и ЭМИ`;
                 } else {
                     tagline = z.incident_rounds === 0
                         ? "0 смертей, взрывов и ЭМИ за весь год!"
-                        : `С вероятностью ${mainPct}% смена здесь пройдёт спокойно`;
+                        : `С вероятностью ${fmtPct(mainPct)} смена здесь пройдёт спокойно`;
                 }
                 const metaParts = [
                     `(${z.x}, ${z.y})`,
@@ -3526,13 +3546,13 @@
                     metaParts.push(`1 ЧП раз в ~${fmtNum(z.calm_streak)} смен`);
                 }
                 if (z.safer_factor >= 2) {
-                    metaParts.push(`в ${z.safer_factor}× тише очага #1`);
+                    metaParts.push(`в ${fmtDec(z.safer_factor)}× тише очага #1`);
                 }
 
                 hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-safety ${active}" data-hotspot-idx="${idx}">
                     <div class="hm-hotspot-head">
                         <span class="text-truncate"><span class="hm-hotspot-rank">#${z.rank || idx + 1}</span> <b>${esc(z.area_name || `Сектор (${z.x}, ${z.y})`)}</b></span>
-                        <span class="hm-safety-pct">${mainPct}%</span>
+                        <span class="hm-safety-pct">${fmtPct(mainPct)}</span>
                     </div>
                     <div class="hm-safety-tagline">${esc(tagline)}</div>
                     <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
@@ -3576,7 +3596,7 @@
             if (h.area_name) metaParts.push(esc(h.area_name));
             metaParts.push(`Тайл (${h.x}, ${h.y})`, `пик ${fmtNum(h.peak_count)}`);
             if (h.top_role) metaParts.push(esc(h.top_role));
-            if (mode === "deaths" && h.antag_pct > 0) metaParts.push(`${h.antag_pct}% антаги`);
+            if (mode === "deaths" && h.antag_pct > 0) metaParts.push(`${fmtPct(h.antag_pct)} антаги`);
             if (mode === "explosions" && h.max_range > 0) metaParts.push(`радиус до ${h.max_range}`);
 
             const quoteHtml = h.sample_phrase
@@ -3586,7 +3606,7 @@
             hsHtml += `<div class="vote-hotspot"><button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}">
                 <div class="hm-hotspot-head">
                     <span><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span> <b>${fmtNum(h.zone_count)}</b> ${esc(unit)}</span>
-                    <span class="text-info">${h.share_pct}% сектора</span>
+                    <span class="text-info">${fmtPct(h.share_pct)} сектора</span>
                 </div>
                 <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
                 ${quoteHtml}
@@ -3682,7 +3702,7 @@
                     : (view.subFilter === "hazards"
                         ? (topSafe.hazard_free_pct ?? Math.min(topSafe.explosion_free_pct, topSafe.emp_free_pct))
                         : topSafe.survival_pct);
-                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${pct}% тихих смен`);
+                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${fmtPct(pct)} тихих смен`);
             } else {
                 $("#hm-deadliest-info").text("");
             }
@@ -3728,22 +3748,22 @@
         if (bestSpot) {
             recipeParts.push(
                 `<b>Рецепт выживания (${esc(layer.title)}):</b> ` +
-                `с вероятностью <b>${bestSpot.pct}%</b> в отсеке <b>«${esc(bestSpot.name)}»</b> смена пройдёт без смертей, взрывов и ЭМИ`
+                `с вероятностью <b>${fmtPct(bestSpot.pct)}</b> в отсеке <b>«${esc(bestSpot.name)}»</b> смена пройдёт без смертей, взрывов и ЭМИ`
             );
             if (deadRoom && deadRoom.death_rounds > 0 && bestSpot.pct > deadRoom.death_free_pct) {
-                recipeParts[0] += ` (против <b>${deadRoom.death_free_pct}%</b> в отсеке «${esc(deadRoom.name)}»).`;
+                recipeParts[0] += ` (против <b>${fmtPct(deadRoom.death_free_pct)}</b> в отсеке «${esc(deadRoom.name)}»).`;
             } else {
                 recipeParts[0] += `.`;
             }
         }
         if (bestJob) {
-            recipeParts.push(`Самая мирная роль — <b>${esc(bestJob.job)}</b> (выживаемость <b>${bestJob.survival_rate}%</b>).`);
+            recipeParts.push(`Самая мирная роль — <b>${esc(bestJob.job)}</b> (выживаемость <b>${fmtPct(bestJob.survival_rate)}</b>).`);
         }
         if (timeline.available && timeline.peak_window_label) {
             recipeParts.push(`Пик опасности: <b>${esc(timeline.peak_window_label)}</b> смены.`);
         }
         if (safety.nuked_rounds > 0) {
-            recipeParts.push(`<span class="sheet-note">Исключение: ядерный подрыв (${fmtNum(safety.nuked_rounds)} смен · ${safety.nuke_pct}%), где спасает только шаттл.</span>`);
+            recipeParts.push(`<span class="sheet-note">Исключение: ядерный подрыв (${fmtNum(safety.nuked_rounds)} смен · ${fmtPct(safety.nuke_pct)}), где спасает только шаттл.</span>`);
         }
         $("#srv-safety-recipe").html(recipeParts.join(" "));
 
@@ -3761,7 +3781,7 @@
                         <div class="safety-room-name text-truncate">${idx + 1}. ${esc(rm.name)}</div>
                         <div class="safety-room-meta">${meta.join(" · ")}</div>
                     </div>
-                    <span class="safety-pct-badge">${rm.survival_pct}%</span>
+                    <span class="safety-pct-badge">${fmtPct(rm.survival_pct)}</span>
                 </button>`;
             }).join(""));
         } else if ((safety.safe_zones || []).length > 0) {
@@ -3771,7 +3791,7 @@
                         <div class="safety-room-name text-truncate">${idx + 1}. ${esc(z.area_name)}</div>
                         <div class="safety-room-meta">(${z.x}, ${z.y}) · смертей: ${z.deaths} · взр.: ${z.explosions} · ЭМИ: ${z.emps}</div>
                     </div>
-                    <span class="safety-pct-badge">${z.survival_pct}%</span>
+                    <span class="safety-pct-badge">${fmtPct(z.survival_pct)}</span>
                 </button>`
             ).join(""));
         } else {
@@ -3780,7 +3800,7 @@
 
         if (deadRoom && deadRoom.death_rounds > 0) {
             $("#srv-safety-contrast").html(
-                `Для сравнения: в <b>«${esc(deadRoom.name)}»</b> гибнут в <b>${Math.round((100 - deadRoom.death_free_pct) * 10) / 10}%</b> смен (${fmtNum(deadRoom.total_deaths)} смертей).`
+                `Для сравнения: в <b>«${esc(deadRoom.name)}»</b> гибнут в <b>${fmtPct(Math.round((100 - deadRoom.death_free_pct) * 10) / 10)}</b> смен (${fmtNum(deadRoom.total_deaths)} смертей).`
             ).removeClass("d-none");
         } else {
             $("#srv-safety-contrast").addClass("d-none").empty();
@@ -3808,7 +3828,7 @@
                         <div class="safety-room-name text-truncate">${esc(s.z.area_name)} <span class="sheet-note fw-normal">(${s.z.x}, ${s.z.y})</span></div>
                         <div class="safety-room-meta">${esc(s.sub)}</div>
                     </div>
-                    <span class="safety-pct-badge">${s.pct}%</span>
+                    <span class="safety-pct-badge">${fmtPct(s.pct)}</span>
                 </button>`
             ).join(""));
         } else {
@@ -3818,8 +3838,8 @@
         const summaryFacts = [];
         if (safety.total_rounds > 0) {
             summaryFacts.push(dottedRow("Смен на карте", fmtNum(safety.total_rounds)));
-            summaryFacts.push(dottedRow("Тихих тайлов (0 ЧП)", `${safety.safe_tile_ratio_pct || 0}%`, "is-green"));
-            summaryFacts.push(dottedRow("Ядерных подрывов", `${fmtNum(safety.nuked_rounds || 0)} (${safety.nuke_pct || 0}%)`, safety.nuked_rounds > 0 ? "is-stamp" : ""));
+            summaryFacts.push(dottedRow("Тихих тайлов (0 ЧП)", fmtPct(safety.safe_tile_ratio_pct), "is-green"));
+            summaryFacts.push(dottedRow("Ядерных подрывов", `${fmtNum(safety.nuked_rounds || 0)} (${fmtPct(safety.nuke_pct)})`, safety.nuked_rounds > 0 ? "is-stamp" : ""));
         }
         $("#srv-safety-map-summary").html(summaryFacts.length ? `<div class="dotted-ledger">${summaryFacts.join("")}</div>` : '<div class="sheet-note">Нет данных</div>');
 
@@ -3840,7 +3860,7 @@
                 </div>
                 <div class="col-4">
                     <div class="wrapped-inset">
-                        <div class="inset-kpi-val is-green">${timeline.quiet_opening_pct || 0}%</div>
+                        <div class="inset-kpi-val is-green">${fmtPct(timeline.quiet_opening_pct)}</div>
                         <div class="inset-kpi-label">Тихие 0–15м</div>
                     </div>
                 </div>
@@ -3850,7 +3870,7 @@
             const peakLbl = (timeline.peak_window_label || "").replace(" мин.", "");
             $("#srv-safety-timeline-sub").html(
                 timeline.peak_window_label
-                    ? `Пик смертей: <b>${esc(timeline.peak_window_label)}</b> (${timeline.peak_window_share_pct}% всех смертей)`
+                    ? `Пик смертей: <b>${esc(timeline.peak_window_label)}</b> (${fmtPct(timeline.peak_window_share_pct)} всех смертей)`
                     : "Распределение смертей по минутам смены:"
             );
             $("#srv-safety-timeline-bars").html(buckets.map(b => {
@@ -3959,7 +3979,7 @@
                     if (totRounds > 0) {
                         const pctCls = estCalm >= 95 ? "text-success" : (estCalm >= 80 ? "text-warning" : "text-danger");
                         const lbl = isExactZone ? "Тихих смен в зоне" : "Оценка тихой смены";
-                        lines.push(`${lbl}: <b class="${pctCls}">${estCalm}%</b>`);
+                        lines.push(`${lbl}: <b class="${pctCls}">${fmtPct(estCalm)}</b>`);
                     }
                     lines.push(`В радиусе R=5: смертей <b>${fmtNum(dNear)}</b> · взрывов <b>${fmtNum(eNear)}</b> · ЭМИ <b>${fmtNum(mNear)}</b>`);
                 }
@@ -4170,7 +4190,7 @@
         $("#plr-character-names").text(names.slice(0, 4).join(" · ") + (names.length > 4 ? "…" : ""))
             .toggleClass("d-none", names.length === 0);
         $("#plr-archetype-title").text(arch.title);
-        $("#plr-archetype-sub").text(arch.subtitle);
+        $("#plr-archetype-sub").text(fmtRuDecimals(arch.subtitle));
         $("#plr-archetype-desc").text(arch.description);
         $("#plr-edition").text(d.year);
 
@@ -4413,7 +4433,7 @@
             const arRows = [
                 crtKvRow("Фрагов на арене", `${fmtNum(ar.kills)} ${rankBadge}`, " text-warning"),
                 crtKvRow(`Смертей${ar.self_kills > 0 ? ` (самоподр.: ${ar.self_kills})` : ""}`, fmtNum(ar.deaths)),
-                crtKvRow("Коэффициент K/D", Number(ar.kd_ratio || 0).toFixed(2), " text-warning"),
+                crtKvRow("Коэффициент K/D", fmtDec(ar.kd_ratio, 2), " text-warning"),
             ];
             $("#plr-arena-summary").html(`<div class="crt-kv-list">${arRows.join("")}</div>`);
             renderSimpleRankTable("#plr-arena-nemesis", ["Соперник (ckey)", "Раз"], ar.top_nemesis || [], "ckey");
@@ -4429,9 +4449,9 @@
             const sign = a.year_mmr_delta >= 0 ? "+" : "";
             const synRows = [
                 crtKvRow("Раундов", fmtNum(a.antag_rounds)),
-                crtKvRow(`Побед (WR ${a.winrate}%)`, fmtNum(a.wins), " text-warning"),
+                crtKvRow(`Побед (WR ${fmtPct(a.winrate)})`, fmtNum(a.wins), " text-warning"),
                 crtKvRow("Δ MMR за год", `${sign}${a.year_mmr_delta}`, a.year_mmr_delta >= 0 ? " text-success" : " text-danger"),
-                crtKvRow(`Целей (${a.objective_rate}%)`, `${a.completed_objectives} / ${a.total_objectives}`),
+                crtKvRow(`Целей (${fmtPct(a.objective_rate)})`, `${a.completed_objectives} / ${a.total_objectives}`),
                 crtKvRow("Траты в аплинке", `${fmtNum(a.total_tc_spent)} TC`, " text-danger"),
             ];
             if (a.ling_victims > 0) {
@@ -4443,7 +4463,7 @@
             let gearHtml = "";
             if (a.top_uplink_items && a.top_uplink_items.length > 0) {
                 gearHtml += `<div class="sheet-sublabel text-muted mt-0">Аплинк</div><div class="crt-kv-list mb-2">`;
-                gearHtml += a.top_uplink_items.map(u => crtKvRow(esc(u.name), `${u.count}× (${u.winrate}%)`)).join("");
+                gearHtml += a.top_uplink_items.map(u => crtKvRow(esc(u.name), `${u.count}× (${fmtPct(u.winrate)})`)).join("");
                 gearHtml += `</div>`;
             }
             if (a.top_ling_powers && a.top_ling_powers.length > 0) {
@@ -4472,10 +4492,11 @@
 
         const medalCls = rank <= 3 ? `rank-${rank}` : "rank-top";
         const tied = sharedWith > 0 ? fmtNum(sharedWith + 1) : "";
-        const title = `№ ${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%` +
+        const topPctLabel = fmtPct(topPct);
+        const title = `№ ${rank} из ${fmtNum(totalPeers)} · Топ-${topPctLabel}` +
             (tied ? ` · место делят ${tied}` : "");
         if (isInline) {
-            const text = rank <= 10 ? `#${rank}` : `Топ-${topPct}%`;
+            const text = rank <= 10 ? `#${rank}` : `Топ-${topPctLabel}`;
             return `<span class="inline-rank-badge rank-medal ${medalCls}" title="${esc(title)}">${esc(text)}${tied ? " · ещё " + fmtNum(sharedWith) : ""}</span>`;
         }
         return `<span class="rank-position" title="${esc(title)}">
@@ -4579,13 +4600,13 @@
                         <div class="rank-card-head">
                             <div class="rank-card-title">${esc(r.title)}</div>
                             ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false, r.shared_with)}
-                            <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(r.value_label)}</div>
+                            <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(fmtRuDecimals(r.value_label))}</div>
                         </div>
                         <div class="progress wrapped-progress wrapped-progress-sm my-1">
                             <div class="progress-bar ${barTone}" style="width:${fillPct}%"></div>
                         </div>
                         <div class="rank-card-foot">
-                            Обошёл ${r.beat_pct}% ${peerWord} · ${esc(r.leader_label)}
+                            Обошёл ${fmtPct(r.beat_pct)} ${peerWord} · ${esc(fmtRuDecimals(r.leader_label))}
                         </div>
                         ${r.citation && r.citation !== d.archetype?.description ? `<div class="rank-card-citation">${esc(r.citation)}</div>` : ""}
                     </div>
@@ -4607,15 +4628,15 @@
                 bHtml += `<div class="benchmark-row">
                     <div class="benchmark-head">
                         <span class="benchmark-label">${esc(b.label)}</span>
-                        <span><span class="benchmark-player-val">${esc(b.player_text)}</span><span class="delta-pill ${diffCls}">${esc(b.diff_from_avg)}</span></span>
+                        <span><span class="benchmark-player-val">${esc(fmtRuDecimals(b.player_text))}</span><span class="delta-pill ${diffCls}">${esc(fmtRuDecimals(b.diff_from_avg))}</span></span>
                     </div>
                     <div class="benchmark-track">
                         <div class="benchmark-fill ${fillCls}" style="width:${playerPct}%"></div>
-                        <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(b.avg_text)}"></div>
+                        <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(fmtRuDecimals(b.avg_text))}"></div>
                     </div>
                     <div class="benchmark-foot">
-                        <span><span class="benchmark-marker-key" aria-hidden="true"></span>Среднее по станции: <b>${esc(b.avg_text)}</b></span>
-                        <span>Рекорд #1: <b>${esc(b.leader_text)}</b></span>
+                        <span><span class="benchmark-marker-key" aria-hidden="true"></span>Среднее по станции: <b>${esc(fmtRuDecimals(b.avg_text))}</b></span>
+                        <span>Рекорд #1: <b>${esc(fmtRuDecimals(b.leader_text))}</b></span>
                     </div>
                 </div>`;
             }
@@ -5210,7 +5231,7 @@
                 <td>${nameHtml}${rankBadge}</td>
                 <td class="text-end">${fmtNum(r.count)}</td>
                 <td class="text-end">${fmtNum(r.wins)}</td>
-                <td class="text-end fw-bold ${cls}">${r.winrate}%</td>
+                <td class="text-end fw-bold ${cls}">${fmtPct(r.winrate)}</td>
             </tr>`;
         }
         html += "</tbody>";
@@ -5224,7 +5245,7 @@
         }
         let html = `<thead><tr><th>${esc(colName)}</th><th class="text-end">Раундов</th><th class="text-end">WR</th></tr></thead><tbody>`;
         for (const r of rows) {
-            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.count)}</td><td class="text-end text-warning">${r.winrate}%</td></tr>`;
+            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.count)}</td><td class="text-end text-warning">${fmtPct(r.winrate)}</td></tr>`;
         }
         html += "</tbody>";
         $(sel).html(html);
@@ -5238,7 +5259,7 @@
         let html = `<thead><tr><th>Цель</th><th class="text-end">Заказов</th><th class="text-end">Успех</th></tr></thead><tbody>`;
         for (const r of rows) {
             const cls = r.success_rate >= 45 ? "text-success" : (r.success_rate < 30 ? "text-danger" : "text-warning");
-            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.attempts)}</td><td class="text-end fw-bold ${cls}">${r.success_rate}%</td></tr>`;
+            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.attempts)}</td><td class="text-end fw-bold ${cls}">${fmtPct(r.success_rate)}</td></tr>`;
         }
         html += "</tbody>";
         $(sel).html(html);
@@ -5258,7 +5279,7 @@
             const tip = `${fmtNum(r.deaths)} смертей из ${fmtNum(r.shifts)} смен`;
             html += `<tr title="${esc(tip)}">
                 <td>${esc(r.job)} <span class="text-muted">(${fmtNum(r.shifts)})</span></td>
-                <td class="text-end fw-bold ${rateCls}">${rateVal}%</td>
+                <td class="text-end fw-bold ${rateCls}">${fmtPct(rateVal)}</td>
             </tr>`;
         }
         html += "</tbody>";

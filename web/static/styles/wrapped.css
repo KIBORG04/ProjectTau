@@ -55,7 +55,7 @@
 /* ==================== DESK SHELL ==================== */
 .wrapped-shell {
     color: var(--light-ink);
-    padding: 0 0 1.5rem 0;
+    padding: 0 0 3.5rem 0;
     margin: 0;
     min-width: 0;
     overflow-x: clip;
@@ -3797,10 +3797,26 @@
 }
 
 .dossier-scroll-top.is-visible {
-    opacity: 1;
+    opacity: 0.82;
     visibility: visible;
     pointer-events: auto;
     transform: translateY(0);
+}
+
+.dossier-scroll-top.is-visible:hover,
+.dossier-scroll-top.is-visible:focus-visible {
+    opacity: 1;
+}
+
+@media (max-width: 1520px) {
+    .dossier-scroll-top {
+        right: max(0.65rem, env(safe-area-inset-right));
+        bottom: max(0.65rem, env(safe-area-inset-bottom));
+        padding: 0.48rem 0.62rem;
+    }
+    .dossier-scroll-top span {
+        display: none;
+    }
 }
 
 .dossier-scroll-top:hover,
