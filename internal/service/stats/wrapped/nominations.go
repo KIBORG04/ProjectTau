@@ -254,7 +254,7 @@ func buildNominationLeaders(year int, dists *YearDistributions, chars *nominatio
 	}
 	add(buildFloatNomination(gCombat, "Богатейший чек смены", "fa-sack-dollar", "gold", dists.BestCash, fmtCash, fmtCash, nil, mainChar))
 	add(buildIntNomination(gCombat, "Губка для урона", "fa-burst", "medbay", dists.MostDamagedCount, fmtTimes, mainChar, false))
-	add(buildIntNomination(gCombat, "Награды и ачивки года", "fa-medal", "gold", dists.AwardsTotal, fmtAwards, mainChar, false))
+	add(buildIntNomination(gCombat, "Медали и ачивки года", "fa-medal", "gold", dists.AwardsTotal, fmtAwards, mainChar, false))
 
 	// 3. Лидеры отделов
 	const gDept = "Лидеры отделов"
