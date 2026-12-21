@@ -2,7 +2,7 @@
 <link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261220.4">
 <script defer src="/web/static/scripts/card-votes.js?v=20261220.4"></script>
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261220.10">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261222.2">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -201,11 +201,11 @@
                 <div class="sheet-grid sheet-grid-2-wide">
                     <div class="sheet-col">
                         <h6 class="sheet-col-title">Смены и средний экипаж по месяцам</h6>
-                        <div class="chart-box"><canvas id="chart-srv-monthly"></canvas></div>
+                        <div class="chart-box"><canvas id="chart-srv-monthly" role="img"></canvas></div>
                     </div>
                     <div class="sheet-col">
                         <h6 class="sheet-col-title">Средний экипаж на конец смены (МСК)</h6>
-                        <div class="chart-box"><canvas id="chart-srv-hourly"></canvas></div>
+                        <div class="chart-box"><canvas id="chart-srv-hourly" role="img"></canvas></div>
                     </div>
                 </div>
             </div>
@@ -836,7 +836,7 @@
                 <div class="sheet-grid sheet-grid-2-wide">
                     <div class="sheet-col">
                         <h6 class="sheet-col-title">Активность по месяцам (Экипаж / Рольки / Смерти)</h6>
-                        <div class="chart-box"><canvas id="chart-plr-monthly"></canvas></div>
+                        <div class="chart-box"><canvas id="chart-plr-monthly" role="img"></canvas></div>
                     </div>
                     <div class="sheet-col">
                         <h6 class="sheet-col-title">Отделы и должности</h6>
@@ -906,7 +906,7 @@
                         <div class="sheet-grid sheet-grid-2">
                             <div class="sheet-col">
                                 <h6 class="sheet-col-title" id="plr-damage-title">Полученный урон</h6>
-                                <div class="chart-box chart-box-sm"><canvas id="chart-plr-damage"></canvas></div>
+                                <div class="chart-box chart-box-sm"><canvas id="chart-plr-damage" role="img"></canvas></div>
                                 <hr class="sheet-divider">
                                 <div id="plr-death-timing"></div>
                                 <div id="plr-death-rooms" class="mt-2 pt-2 border-top d-none"></div>
@@ -1082,4 +1082,4 @@
 {{ template "footer.html" . }}
 
 <script src="/web/static/scripts/personnel.js?v=20261218.1" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261220.22" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261222.2" defer></script>

@@ -2,7 +2,18 @@
     "use strict";
 
     const MONTHS_RU = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
-    const PALETTE = ["#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#a78bfa", "#f97316", "#22d3ee", "#e879f9"];
+    const MONO_FONT = "ui-monospace, Consolas, 'Liberation Mono', monospace";
+    const ARCHIVAL_INK = {
+        blue: "#1c587f",
+        teal: "#246c68",
+        green: "#2f6949",
+        amber: "#9b6520",
+        stamp: "#943746",
+        crimson: "#b32d32",
+        violet: "#6d4a8a",
+        steel: "#5a6e7d",
+    };
+    const DAMAGE_INK = ["#b52b3b", "#c45d18", "#2b7a4b", "#1b6599", "#794299", "#1f7a75"];
 
     const state = {
         year: 2026,
@@ -155,11 +166,15 @@
         tile.height = 12;
         const pen = tile.getContext("2d");
         pen.fillStyle = pen.strokeStyle = tone;
-        pen.globalAlpha = .57;
+        pen.globalAlpha = 0.50;
         pen.fillRect(0, 0, 36, 12);
-        pen.globalAlpha = 1;
-        pen.lineWidth = 1.5;
+        pen.lineCap = "round";
+        pen.globalAlpha = 0.9;
+        pen.lineWidth = 1.35;
         pen.stroke(new Path2D("M-5 12q4-6 7-12M1 12q2-6 7-12M7 12q3-5 5-12M11 12q5-7 7-12M17 12q4-6 8-12M23 12q3-6 6-12M28 12q4-6 7-12M33 12q2-6 7-12"));
+        pen.globalAlpha = 0.55;
+        pen.lineWidth = 0.75;
+        pen.stroke(new Path2D("m3 11 4-6m7 6 4-6m3 5 5-8m3 9 5-8"));
         return ctx.createPattern(tile, "repeat");
     }
 
@@ -305,18 +320,43 @@
         if (id.startsWith("chart-plr-") && !config.data.datasets.some(series => series.data.some(n => n > 0))) {
             return null;
         }
+        const isHorizontal = config.options?.indexAxis === "y";
         // Chart.js draws higher orders first, so the lines stay above the bars.
-
         for (const series of config.data.datasets) {
-            if ((series.type || config.type) !== "bar") continue;
-            series.order = 2;
-            series.backgroundColor = Array.isArray(series.backgroundColor)
-                ? series.backgroundColor.map(ink => pencilPattern(ctx, ink))
-                : pencilPattern(ctx, series.backgroundColor || "#1c587f");
-            series.borderWidth = 0;
-            series.hoverBorderWidth = 0;
+            const kind = series.type || config.type;
+            if (kind === "bar") {
+                const raw = series.backgroundColor || ARCHIVAL_INK.blue;
+                series.order = 2;
+                series.backgroundColor = Array.isArray(raw)
+                    ? raw.map(ink => pencilPattern(ctx, ink))
+                    : pencilPattern(ctx, raw);
+                series.borderColor = raw;
+                series.borderWidth = 1;
+                series.hoverBorderWidth = 1.5;
+                series.borderRadius = isHorizontal ? { topRight: 2, bottomRight: 2 } : { topLeft: 2, topRight: 2 };
+                series.borderSkipped = isHorizontal ? "left" : "bottom";
+                series.maxBarThickness = series.maxBarThickness ?? (isHorizontal ? 22 : 34);
+            } else if (kind === "line") {
+                const lineColor = series.borderColor || ARCHIVAL_INK.stamp;
+                series.order = 1;
+                series.fill = false;
+                series.backgroundColor = "#fbf3e5";
+                series.borderWidth = series.borderWidth ?? 2.2;
+                series.tension = series.tension ?? 0.28;
+                series.pointRadius = series.pointRadius ?? 3;
+                series.pointHoverRadius = series.pointHoverRadius ?? 5;
+                series.pointBackgroundColor = "#fbf3e5";
+                series.pointBorderColor = lineColor;
+                series.pointBorderWidth = 2;
+                series.pointHoverBackgroundColor = lineColor;
+                series.pointHoverBorderColor = "#fbf3e5";
+            }
         }
-        state.charts[id] = new Chart(ctx, config);
+        const plugins = Array.isArray(config.plugins) ? config.plugins.slice() : [];
+        if (config.options?.plugins?.legend?.display !== false) {
+            plugins.push(legendSpacingPlugin);
+        }
+        state.charts[id] = new Chart(ctx, Object.assign({}, config, { plugins }));
         return state.charts[id];
     }
 
@@ -1282,43 +1322,60 @@
     }
 
     function renderActivity(d) {
+        const monthlyLabels = d.monthly_activity.map(m => MONTHS_RU[m.month - 1]);
+        $("#chart-srv-monthly").attr(
+            "aria-label",
+            d.monthly_activity.map((m, i) => `${monthlyLabels[i]}: раундов ${m.rounds}, средний экипаж ${m.avg_crew}`).join(", ")
+        );
         // Monthly chart
         makeChart("chart-srv-monthly", {
             type: "bar",
             data: {
-                labels: d.monthly_activity.map(m => MONTHS_RU[m.month - 1]),
+                labels: monthlyLabels,
                 datasets: [
                     {
                         label: "Раундов",
                         data: d.monthly_activity.map(m => m.rounds),
+                        backgroundColor: ARCHIVAL_INK.blue,
                         yAxisID: "y",
                     },
                     {
                         label: "Средний экипаж",
                         data: d.monthly_activity.map(m => m.avg_crew),
                         type: "line",
-                        borderColor: "#903e4c",
-                        backgroundColor: "rgba(144, 62, 76, 0.16)",
-                        tension: 0.25,
+                        borderColor: ARCHIVAL_INK.stamp,
                         yAxisID: "y1",
                     }
                 ]
             },
-            options: paperDualAxisChartOptions("Раунды", "Ср. экипаж"),
+            options: paperDualAxisChartOptions("Раунды", "Ср. экипаж", {
+                yColor: ARCHIVAL_INK.blue,
+                y1Color: ARCHIVAL_INK.stamp,
+                yInteger: true,
+            }),
         });
 
+        const hourlyLabels = d.hourly_activity.map(h => `${String(h.hour).padStart(2, "0")}:00`);
+        $("#chart-srv-hourly").attr(
+            "aria-label",
+            d.hourly_activity.map((h, i) => `${hourlyLabels[i]}: средний экипаж ${h.avg_crew}`).join(", ")
+        );
         // Hourly chart
         makeChart("chart-srv-hourly", {
             type: "bar",
             data: {
-                labels: d.hourly_activity.map(h => `${String(h.hour).padStart(2, "0")}:00`),
+                labels: hourlyLabels,
                 datasets: [{
-                    label: "Ср. экипаж за смену",
+                    label: "Ср. экипаж",
                     data: d.hourly_activity.map(h => h.avg_crew),
-                    backgroundColor: "#916023",
+                    backgroundColor: ARCHIVAL_INK.amber,
+                    maxBarThickness: 20,
                 }]
             },
-            options: paperSingleChartOptions(),
+            options: paperSingleChartOptions({
+                showLegend: false,
+                xTicks: { maxRotation: 0, autoSkipPadding: 10 },
+            }),
         });
     }
 
@@ -1640,7 +1697,7 @@
                 <span>#${place}</span>
                 <div>
                     <div class="brig-job-name">${esc(it.ru)}${meta}</div>
-                    <div class="brig-track"><div style="width:${(100 * it.count / maxHits).toFixed(1)}%"></div></div>
+                    <div class="brig-track"><div style="width:${barWidthPct(it.count, maxHits).toFixed(1)}%"></div></div>
                 </div>
                 <b>${fmtNum(it.count)} <small>${sharePct}%</small></b>
             </div>`;
@@ -1733,11 +1790,11 @@
             const avgTenure = totalActive > 0 ? `${(weightedTenure / totalActive).toFixed(1).replace(".", ",")} г.` : "—";
 
             const eraDefs = [
-                { key: "dino", name: "Динозавры Тау", color: "#1b5f7a", match: y => y <= 2017 },
-                { key: "vets", name: "Ветераны", color: "#227769", match: y => y >= 2018 && y <= 2020 },
-                { key: "core", name: "Основной костяк", color: "#366887", match: y => y >= 2021 && y <= 2023 && y < state.year },
-                { key: "wave", name: "Новая волна", color: "#8c6d2f", match: y => y >= 2024 && y < state.year },
-                { key: "rookies", name: hasRegular20d ? "Новички года" : "Новые аккаунты", color: "#aa6418", match: y => y === state.year },
+                { key: "dino", name: "Динозавры Тау", color: ARCHIVAL_INK.blue, match: y => y <= 2017 },
+                { key: "vets", name: "Ветераны", color: ARCHIVAL_INK.teal, match: y => y >= 2018 && y <= 2020 },
+                { key: "core", name: "Основной костяк", color: ARCHIVAL_INK.green, match: y => y >= 2021 && y <= 2023 && y < state.year },
+                { key: "wave", name: "Новая волна", color: ARCHIVAL_INK.amber, match: y => y >= 2024 && y < state.year },
+                { key: "rookies", name: hasRegular20d ? "Новички года" : "Новые аккаунты", color: ARCHIVAL_INK.stamp, match: y => y === state.year },
             ];
             const eras = eraDefs.map(def => {
                 const grp = cohorts.filter(c => def.match(c.joined));
@@ -1760,7 +1817,7 @@
                 const val = hasRegular20d ? e.regular20d : e.active;
                 const sharePct = pyramidTotal > 0 ? ((100 * val) / pyramidTotal).toFixed(1).replace(".", ",") : "0";
                 const loginPct = totalLogins > 0 ? ((100 * e.logins) / totalLogins).toFixed(1).replace(".", ",") : "0";
-                const barW = ((100 * val) / maxEraVal).toFixed(1);
+                const barW = barWidthPct(val, maxEraVal).toFixed(1);
                 const metaText = hasRegular20d ? `из ${fmtNum(e.active)}` : `${loginPct}% входов`;
                 return `<div class="community-pyramid-row">
                     <div class="community-pyramid-head">
@@ -1879,25 +1936,21 @@
             const newValues = monthly.map(m => m.new);
             const uniqueValues = monthly.map(m => m.unique);
             $("#chart-srv-newcomers").attr("aria-label", labels.map((l, i) => `${l}: новых аккаунтов ${newValues[i]}, активных ${uniqueValues[i]}`).join(", "));
-            const options = paperDualAxisChartOptions("Новые аккаунты", "Активных за месяц");
-            options.interaction = { mode: "index", intersect: false };
-            options.scales.y.ticks.precision = 0;
-            options.scales.y.grace = "16%";
-            options.scales.y1.ticks.precision = 0;
-            options.scales.y1.grace = "10%";
-            options.scales.y1.title.color = "#1f5f5b";
-            options.scales.y1.ticks.color = "#1f5f5b";
-            options.plugins.tooltip = {
-                callbacks: {
-                    afterBody(items) {
-                        const idx = items?.[0]?.dataIndex;
-                        if (idx === undefined || !monthly[idx]) return [];
-                        const m = monthly[idx];
-                        const nPct = m.logins > 0 ? ((100 * m.night) / m.logins).toFixed(1).replace(".", ",") : "0";
-                        return [`Входов: ${fmtNum(m.logins)} (ночных ${nPct}%)`];
-                    }
+            const options = paperDualAxisChartOptions("Новые аккаунты", "Активных за месяц", {
+                yColor: ARCHIVAL_INK.green,
+                y1Color: ARCHIVAL_INK.blue,
+                yInteger: true,
+                y1Integer: true,
+                yGrace: "16%",
+                y1Grace: "10%",
+                afterBody(items) {
+                    const idx = items?.[0]?.dataIndex;
+                    if (idx === undefined || !monthly[idx]) return [];
+                    const m = monthly[idx];
+                    const nPct = m.logins > 0 ? ((100 * m.night) / m.logins).toFixed(1).replace(".", ",") : "0";
+                    return [`Входов: ${fmtNum(m.logins)} (ночных ${nPct}%)`];
                 }
-            };
+            });
             makeChart("chart-srv-newcomers", {
                 data: {
                     labels,
@@ -1906,7 +1959,7 @@
                             type: "bar",
                             label: "Новые аккаунты",
                             data: newValues,
-                            backgroundColor: "#366149",
+                            backgroundColor: ARCHIVAL_INK.green,
                             yAxisID: "y",
                         },
                         {
@@ -1914,13 +1967,7 @@
                             label: "Активных за месяц",
                             data: uniqueValues,
                             yAxisID: "y1",
-                            borderColor: "#1f5f5b",
-                            backgroundColor: "rgba(31, 95, 91, 0.14)",
-                            pointBackgroundColor: "#1f5f5b",
-                            pointRadius: 3,
-                            borderWidth: 2,
-                            tension: 0.28,
-                            order: 1,
+                            borderColor: ARCHIVAL_INK.blue,
                         }
                     ]
                 },
@@ -2046,7 +2093,7 @@
             const barsHtml = grantedRoles.map(([k, v]) => {
                 const ru = translateWhitelistRole(k);
                 const pct = totalGranted > 0 ? ((100 * v.granted) / totalGranted).toFixed(1).replace(".", ",") : "0";
-                const w = ((100 * v.granted) / maxGranted).toFixed(1);
+                const w = barWidthPct(v.granted, maxGranted).toFixed(1);
                 const revBadge = v.revoked > 0 ? ` <span class="wl-revoked-pill" title="Отозвано за год">−${fmtNum(v.revoked)}</span>` : "";
                 return `<div class="wl-bar-row">
                     <div class="wl-bar-head">
@@ -2402,8 +2449,8 @@
             let rHtml = "";
             for (const r of dem.ratings) {
                 const pct = Math.min(100, Math.round((r.avg / 5) * 100));
-                rHtml += `<div class="mb-2">
-                    <div class="d-flex justify-content-between small"><span>${esc(r.name)}</span><span class="dotted-val">${r.avg.toFixed(2)} / 5</span></div>
+                rHtml += `<div class="bar-item">
+                    <div class="bar-item-head"><span class="bar-item-name">${esc(r.name)}</span><span class="bar-item-val"><b>${r.avg.toFixed(2)}</b> <span class="bar-item-sub">/ 5</span></span></div>
                     <div class="rating-bar-track"><div class="rating-bar-fill" style="width:${pct}%"></div></div>
                 </div>`;
             }
@@ -2438,13 +2485,13 @@
             const endPct = Math.round((dem.transfer_end || 0) * 100 / knownTransferTotal);
             const contPct = 100 - endPct;
             $("#srv-transfer-bar").html(`
-                <div class="d-flex flex-wrap justify-content-between gap-2 small mb-1">
-                    <span>Конец смены: <b>${fmtNum(dem.transfer_end)}</b> (${endPct}%)</span>
-                    <span>Играем дальше: <b>${fmtNum(dem.transfer_continue)}</b> (${contPct}%)</span>
+                <div class="transfer-bar-head">
+                    <span><span class="stacked-swatch seg-link" aria-hidden="true"></span>Конец смены: <b>${fmtNum(dem.transfer_end)}</b> (${endPct}%)</span>
+                    <span><span class="stacked-swatch seg-amber" aria-hidden="true"></span>Играем дальше: <b>${fmtNum(dem.transfer_continue)}</b> (${contPct}%)</span>
                 </div>
                 <div class="stacked-pencil-bar" role="img" aria-label="Конец смены ${endPct}%, играем дальше ${contPct}%">
-                    <div class="stacked-pencil-seg seg-link" style="width:${endPct}%"></div>
-                    <div class="stacked-pencil-seg seg-amber" style="width:${contPct}%"></div>
+                    ${endPct > 0 ? `<div class="stacked-pencil-seg seg-link" style="width:${endPct}%"></div>` : ""}
+                    ${contPct > 0 ? `<div class="stacked-pencil-seg seg-amber" style="width:${contPct}%"></div>` : ""}
                 </div>
             `);
         } else {
@@ -4159,17 +4206,25 @@
         renderPlayerNumbers(d);
 
         // Monthly chart
+        const plrMonthlyLabels = d.crew.monthly.map(m => MONTHS_RU[m.month - 1]);
+        const plrMonthlyDatasets = [
+            { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts), backgroundColor: ARCHIVAL_INK.blue },
+        ];
+        if (!d.disputed_name && d.crew.monthly.some(m => m.antag_rounds > 0)) {
+            plrMonthlyDatasets.push({ label: "Роли антагониста", data: d.crew.monthly.map(m => m.antag_rounds), backgroundColor: ARCHIVAL_INK.amber });
+        }
+        plrMonthlyDatasets.push({ label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: ARCHIVAL_INK.stamp });
+        $("#chart-plr-monthly").attr(
+            "aria-label",
+            d.crew.monthly.map((m, i) => `${plrMonthlyLabels[i]}: смен ${m.crew_shifts}${d.disputed_name ? "" : `, ролей ${m.antag_rounds}`}, смертей ${m.deaths}`).join(", ")
+        );
         makeChart("chart-plr-monthly", {
             type: "bar",
             data: {
-                labels: d.crew.monthly.map(m => MONTHS_RU[m.month - 1]),
-                datasets: [
-                    { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts) },
-                    { label: "Роли антагониста", data: d.crew.monthly.map(m => d.disputed_name ? null : m.antag_rounds), backgroundColor: "#916023" },
-                    { label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: "#435b42", backgroundColor: "rgba(67, 91, 66, 0.15)", tension: 0.25 },
-                ]
+                labels: plrMonthlyLabels,
+                datasets: plrMonthlyDatasets,
             },
-            options: paperSingleChartOptions(),
+            options: paperSingleChartOptions({ showLegend: true, integer: true }),
         });
 
         // Departments & Jobs
@@ -4289,17 +4344,23 @@
         // Damage Breakdown & Timing
         const dmg = d.deaths.damage;
         $("#plr-main-cause").text(`главная причина: ${d.deaths.main_cause}`);
+        const dmgLabels = ["Brute", "Fire", "Toxin", "Oxy", "Brain", "Clone"];
+        const dmgValues = [dmg.brute, dmg.fire, dmg.toxin, dmg.oxy, dmg.brain, dmg.clone];
+        $("#chart-plr-damage").attr(
+            "aria-label",
+            dmgLabels.map((lbl, i) => `${lbl}: ${fmtNum(dmgValues[i])}`).join(", ")
+        );
         makeChart("chart-plr-damage", {
             type: "bar",
             data: {
-                labels: ["Brute", "Fire", "Toxin", "Oxy", "Brain", "Clone"],
+                labels: dmgLabels,
                 datasets: [{
                     label: "Суммарный урон",
-                    data: [dmg.brute, dmg.fire, dmg.toxin, dmg.oxy, dmg.brain, dmg.clone],
-                    backgroundColor: ["#d32539", "#ee7300", "#19934a", "#0074ce", "#9336c5", "#008981"],
+                    data: dmgValues,
+                    backgroundColor: DAMAGE_INK,
                 }]
             },
-            options: Object.assign(paperSingleChartOptions(), { indexAxis: "y" }),
+            options: paperSingleChartOptions({ indexAxis: "y", showLegend: false, integer: true }),
         });
 
         const timingRows = [];
@@ -4520,7 +4581,7 @@
                             ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false, r.shared_with)}
                             <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(r.value_label)}</div>
                         </div>
-                        <div class="progress wrapped-progress my-1" style="height:6px;">
+                        <div class="progress wrapped-progress wrapped-progress-sm my-1">
                             <div class="progress-bar ${barTone}" style="width:${fillPct}%"></div>
                         </div>
                         <div class="rank-card-foot">
@@ -4539,21 +4600,21 @@
             let bHtml = "";
             for (const b of benchmarks) {
                 const maxScale = Math.max(b.leader_val || 0, b.player_val || 0, b.avg_val || 0, 1);
-                const playerPct = Math.max(0, Math.min(100, (b.player_val / maxScale) * 100));
+                const playerPct = b.player_val > 0 ? Math.max(1.5, Math.min(100, (b.player_val / maxScale) * 100)) : 0;
                 const avgPct = Math.max(0, Math.min(100, (b.avg_val / maxScale) * 100));
                 const diffCls = b.player_val === b.avg_val ? "delta-flat" : (b.is_above_avg ? "delta-up" : "delta-down");
-                const fillCls = b.is_above_avg ? "" : "below-avg";
+                const fillCls = b.player_val === b.avg_val ? "at-avg" : (b.is_above_avg ? "above-avg" : "below-avg");
                 bHtml += `<div class="benchmark-row">
                     <div class="benchmark-head">
                         <span class="benchmark-label">${esc(b.label)}</span>
-                        <span><span class="benchmark-player-val">${esc(b.player_text)}</span> <span class="delta-pill ${diffCls} ms-1">${esc(b.diff_from_avg)}</span></span>
+                        <span><span class="benchmark-player-val">${esc(b.player_text)}</span><span class="delta-pill ${diffCls}">${esc(b.diff_from_avg)}</span></span>
                     </div>
                     <div class="benchmark-track">
                         <div class="benchmark-fill ${fillCls}" style="width:${playerPct}%"></div>
                         <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(b.avg_text)}"></div>
                     </div>
                     <div class="benchmark-foot">
-                        <span>Среднее по станции: <b>${esc(b.avg_text)}</b></span>
+                        <span><span class="benchmark-marker-key" aria-hidden="true"></span>Среднее по станции: <b>${esc(b.avg_text)}</b></span>
                         <span>Рекорд #1: <b>${esc(b.leader_text)}</b></span>
                     </div>
                 </div>`;
@@ -5077,6 +5138,11 @@
         </div>`).join("") || '<span class="sheet-note">Нет смен</span>');
     }
 
+    function barWidthPct(value, max) {
+        const v = Number(value) || 0;
+        return v > 0 ? Math.max(1.5, (v * 100) / Math.max(Number(max) || 1, 1)) : 0;
+    }
+
     function renderProgressList(sel, rows, barColorClass, unitSuffix, denominator, limit = 6) {
         if (!rows || rows.length === 0) {
             $(sel).html('<div class="sheet-note">Нет данных</div>');
@@ -5089,14 +5155,14 @@
         let html = "";
         for (const r of top) {
             const sharePct = percentShare(r.count, total);
-            const barPct = (r.count * 100) / maxCnt;
+            const barPct = barWidthPct(r.count, maxCnt);
             const department = sel === "#plr-depts-bars" || sel === "#srv-depts-bars"
                 ? ` data-department="${esc(r.name)}"` : "";
             const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true, r.shared_with);
-            html += `<div class="mb-2">
-                <div class="d-flex justify-content-between small">
-                    <span class="me-2 text-break">${esc(r.name)}${rankBadge}</span>
-                    <span class="text-nowrap"><b>${sharePct}</b> <span class="sheet-meta">(${fmtNum(r.count)}${esc(unit)})</span></span>
+            html += `<div class="bar-item">
+                <div class="bar-item-head">
+                    <span class="bar-item-name">${esc(r.name)}${rankBadge}</span>
+                    <span class="bar-item-val"><b>${sharePct}</b> <span class="bar-item-sub">(${fmtNum(r.count)}${esc(unit)})</span></span>
                 </div>
                 <div class="progress wrapped-progress"${department}>
                     <div class="progress-bar ${barColorClass || ""}" style="width:${barPct}%"></div>
@@ -5199,41 +5265,167 @@
         $(sel).html(html);
     }
 
-    function paperSingleChartOptions() {
+    const chartFloatFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+    const legendSpacingPlugin = {
+        id: "legendSpacing",
+        beforeInit(chart) {
+            const fit = chart.legend?.fit;
+            if (!fit) return;
+            chart.legend.fit = function () {
+                fit.call(this);
+                if (this.options.display) {
+                    this.height += 10;
+                }
+            };
+        },
+    };
+
+    function formatChartTick(v) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return String(v);
+        return Number.isInteger(n) ? fmtNum(n) : chartFloatFmt.format(n);
+    }
+
+    function paperChartBase({ indexAxis = "x", showLegend = true, afterBody = null } = {}) {
         const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const tooltipCallbacks = {
+            label(ctx) {
+                const raw = indexAxis === "y" ? ctx.parsed.x : ctx.parsed.y;
+                if (raw === null || raw === undefined) return "";
+                const prefix = ctx.dataset.label ? `${ctx.dataset.label}: ` : "";
+                return `${prefix}${formatChartTick(raw)}`;
+            },
+        };
+        if (afterBody) tooltipCallbacks.afterBody = afterBody;
         return {
             responsive: true,
             maintainAspectRatio: false,
             animation: { duration: reduced ? 0 : 250 },
-            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
-            scales: {
-                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
-                y: { beginAtZero: true, ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
-            }
+            interaction: { mode: indexAxis === "y" ? "y" : "index", intersect: false },
+            plugins: {
+                legend: {
+                    display: showLegend,
+                    align: "start",
+                    labels: {
+                        color: "#1d2732",
+                        boxWidth: 14,
+                        boxHeight: 10,
+                        padding: 14,
+                        font: { family: MONO_FONT, size: 11, weight: "600" },
+                        sort: (a, b) => (a.datasetIndex ?? 0) - (b.datasetIndex ?? 0),
+                    },
+                },
+                tooltip: {
+                    backgroundColor: "#12243c",
+                    borderColor: "rgba(90, 110, 125, 0.75)",
+                    borderWidth: 1,
+                    titleColor: "#e5f1fc",
+                    bodyColor: "#dbeafe",
+                    titleFont: { family: MONO_FONT, size: 12, weight: "700" },
+                    bodyFont: { family: MONO_FONT, size: 11 },
+                    cornerRadius: 2,
+                    padding: 10,
+                    boxPadding: 5,
+                    callbacks: tooltipCallbacks,
+                },
+            },
         };
     }
 
-    function paperDualAxisChartOptions(yLabel, y1Label) {
-        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        return {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: { duration: reduced ? 0 : 250 },
-            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
+    function paperSingleChartOptions({ indexAxis = "x", showLegend = true, integer = false, xTicks = {}, yTicks = {} } = {}) {
+        const isHorizontal = indexAxis === "y";
+        const base = paperChartBase({ indexAxis, showLegend });
+        const catAxis = {
+            grid: { display: false },
+            border: { color: "rgba(79, 104, 126, 0.45)" },
+            ticks: Object.assign(
+                {
+                    color: isHorizontal ? "#1d2732" : "#4c5d6a",
+                    font: { family: MONO_FONT, size: 11, weight: isHorizontal ? "700" : "400" },
+                    maxRotation: 0,
+                },
+                isHorizontal ? yTicks : xTicks
+            ),
+        };
+        const valAxis = {
+            beginAtZero: true,
+            grace: "10%",
+            border: { display: false },
+            grid: { color: "rgba(57, 91, 116, 0.16)" },
+            ticks: Object.assign(
+                {
+                    color: "#4c5d6a",
+                    font: { family: MONO_FONT, size: 11 },
+                    maxTicksLimit: 7,
+                    precision: integer ? 0 : undefined,
+                    callback: formatChartTick,
+                },
+                isHorizontal ? xTicks : yTicks
+            ),
+        };
+        return Object.assign(base, {
+            indexAxis,
+            scales: isHorizontal ? { x: valAxis, y: catAxis } : { x: catAxis, y: valAxis },
+        });
+    }
+
+    function paperDualAxisChartOptions(yLabel, y1Label, {
+        yColor = ARCHIVAL_INK.blue,
+        y1Color = ARCHIVAL_INK.stamp,
+        yInteger = false,
+        y1Integer = false,
+        yGrace = "12%",
+        y1Grace = "10%",
+        afterBody = null,
+    } = {}) {
+        const base = paperChartBase({ showLegend: true, afterBody });
+        const showAxisTitles = !(window.matchMedia && window.matchMedia("(max-width: 575.98px)").matches);
+        return Object.assign(base, {
             scales: {
-                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
+                x: {
+                    grid: { display: false },
+                    border: { color: "rgba(79, 104, 126, 0.45)" },
+                    ticks: {
+                        color: "#4c5d6a",
+                        font: { family: MONO_FONT, size: 11 },
+                        maxRotation: 0,
+                        autoSkipPadding: 8,
+                    },
+                },
                 y: {
-                    type: "linear", position: "left", beginAtZero: true,
-                    title: { display: true, text: yLabel, color: "#104f7b" },
-                    ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" },
+                    type: "linear",
+                    position: "left",
+                    beginAtZero: true,
+                    grace: yGrace,
+                    border: { display: false },
+                    title: { display: showAxisTitles, text: yLabel, color: yColor, font: { family: MONO_FONT, size: 11, weight: "700" } },
+                    ticks: {
+                        color: yColor,
+                        font: { family: MONO_FONT, size: 11 },
+                        maxTicksLimit: 7,
+                        precision: yInteger ? 0 : undefined,
+                        callback: formatChartTick,
+                    },
+                    grid: { color: "rgba(57, 91, 116, 0.16)" },
                 },
                 y1: {
-                    type: "linear", position: "right", beginAtZero: true,
-                    title: { display: true, text: y1Label, color: "#903e4c" },
-                    ticks: { color: "#903e4c" }, grid: { drawOnChartArea: false },
-                }
-            }
-        };
+                    type: "linear",
+                    position: "right",
+                    beginAtZero: true,
+                    grace: y1Grace,
+                    border: { display: false },
+                    title: { display: showAxisTitles, text: y1Label, color: y1Color, font: { family: MONO_FONT, size: 11, weight: "700" } },
+                    ticks: {
+                        color: y1Color,
+                        font: { family: MONO_FONT, size: 11 },
+                        maxTicksLimit: 7,
+                        precision: y1Integer ? 0 : undefined,
+                        callback: formatChartTick,
+                    },
+                    grid: { drawOnChartArea: false },
+                },
+            },
+        });
     }
 
     $(document).ready(init);
