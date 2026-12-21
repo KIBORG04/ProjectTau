@@ -236,7 +236,7 @@
     }
 
     // Compare logged radii, not an estimate of the tiles actually destroyed.
-    function renderBlast(ce, example = false, preferCap = false, showStation = false) {
+    function renderBlast(ce, example = false, preferCap = false, showStation = true) {
         const panel = $("#srv-blast").empty();
         const record = ce.blast;
         const typical = ce.median_blast;
@@ -311,7 +311,7 @@
                 ${b.dev === b.heavy && b.heavy === b.light ? `<p class="blast-note">Все три радиуса в журнале совпадают. Источник взрыва неизвестен.</p>` : ""}
                 <div class="sheet-note">${capped
                     ? "Применён стандартный кап 2026 года — 3 / 7 / 14 тайлов. В этом раунде ограничения могли отличаться."
-                    : "В журнале указаны радиусы до применения капа. Взрывы с тремя равными радиусами вне зачёта."}</div>
+                    : "В журнале указаны радиусы до применения капа."}</div>
             </div>
         </div>`);
         panel.find("[data-blast]").on("click", function () {
