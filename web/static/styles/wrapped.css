@@ -2277,6 +2277,20 @@
     margin-top: 0.3rem;
     font-style: italic;
     color: var(--ink);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.bio-box .bio-quote.is-collapsible {
+    cursor: pointer;
+}
+
+.bio-box .bio-quote.is-collapsed {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
+    overflow: hidden;
 }
 
 /* ==================== DELTA PILLS & QUOTES / AWARDS ==================== */

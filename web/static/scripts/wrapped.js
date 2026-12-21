@@ -798,6 +798,27 @@
             await runPlayerLookup(ckey, []);
         });
 
+        const toggleBioFlavor = ($box) => {
+            const $quote = $box.find(".bio-quote.is-collapsible");
+            if (!$quote.length) return;
+            const $btn = $box.find(".bio-toggle-btn");
+            const expand = $quote.hasClass("is-collapsed");
+            $quote.toggleClass("is-collapsed", !expand)
+                .attr("title", expand ? "Нажмите, чтобы свернуть" : "Нажмите, чтобы развернуть");
+            $btn.text(expand ? "Свернуть" : "Показать полностью")
+                .attr("aria-expanded", String(expand));
+        };
+
+        $(document).on("click", "#plr-bio-box .bio-toggle-btn", function () {
+            toggleBioFlavor($(this).closest("#plr-bio-box"));
+        });
+
+        $(document).on("click", "#plr-bio-box .bio-quote.is-collapsible", function () {
+            const sel = window.getSelection ? window.getSelection().toString() : "";
+            if (sel) return;
+            toggleBioFlavor($(this).closest("#plr-bio-box"));
+        });
+
         $(document).on("click", ".announce-toggle-btn", function () {
             const $card = $(this).closest(".quote-card");
             const $preview = $card.find(".announce-preview");
@@ -4316,18 +4337,23 @@
 
         // Character Bio Card
         const bio = d.crew.favorite_bio;
-        if (bio && bio.name && (bio.flavor_preview || bio.species || bio.age > 0)) {
+        const flavor = bio?.flavor_preview || "";
+        if (bio && bio.name && (flavor || bio.species || bio.age > 0)) {
             const attrs = [];
             if (bio.species) attrs.push(bio.species);
             if (bio.gender) attrs.push(bio.gender);
             if (bio.age > 0) attrs.push(`${bio.age} лет`);
+            const isLongFlavor = flavor.length > 420 || flavor.split(/\r?\n/).length > 6;
+            const quoteClass = isLongFlavor ? "bio-quote is-collapsible is-collapsed" : "bio-quote";
+            const quoteTitle = isLongFlavor ? ` title="Нажмите, чтобы развернуть"` : "";
             $("#plr-bio-box").html(`
-                ${bio.flavor_preview ? voteFor("flavor", bio) : ""}
+                ${flavor ? voteFor("flavor", bio) : ""}
                 <div class="d-flex flex-wrap align-items-baseline gap-2 gap-md-3">
                     <span class="bio-hand-name">${esc(bio.name)}</span>
                     <span class="bio-attrs">${esc(attrs.join(" · ") || "сотрудник")}</span>
                 </div>
-                ${bio.flavor_preview ? `<div class="bio-quote">«${esc(bio.flavor_preview)}»</div>` : ""}
+                ${flavor ? `<div class="${quoteClass}"${quoteTitle}>«${esc(flavor)}»</div>` : ""}
+                ${isLongFlavor ? `<button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link bio-toggle-btn" aria-expanded="false">Показать полностью</button>` : ""}
             `).removeClass("d-none");
         } else {
             $("#plr-bio-box").addClass("d-none");
