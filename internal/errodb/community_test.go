@@ -132,3 +132,20 @@ func TestCommunityLibraryTextCleaning(t *testing.T) {
 		}
 	}
 }
+
+func TestCommunityPrefersCohortNewOverMonthlyNew(t *testing.T) {
+	dir := t.TempDir()
+	for table, data := range map[string]string{
+		"monthly_online": "active_year;active_month;unique_players;logins_count;new_players;night_logins\n2025;12;50;300;99;20\n2026;1;60;400;4;30",
+		"player_cohorts": "active_year;join_year;active_players;logins_count;active_5d_players;regular_20d_players\n2025;2021;100;500;60;25\n2025;2025;42;120;10;2\n2026;2026;4;30;2;1",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "erro_"+table+"_20261222.csv"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s := LoadCommunityCSV(dir, 2026)
+	if s.PrevYearNewPlayers != 42 {
+		t.Fatalf("expected PrevYearNewPlayers=42 from erro_player_cohorts, got %d", s.PrevYearNewPlayers)
+	}
+}

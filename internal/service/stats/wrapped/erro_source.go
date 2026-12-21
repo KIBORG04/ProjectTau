@@ -174,13 +174,14 @@ type arenaPlayerAgg struct {
 
 // ErroRoomAgg holds aggregated Z=2 room death counts, distinct rounds, and centroid per station map.
 type ErroRoomAgg struct {
-	RawName     string
-	MapName     string
-	TotalDeaths int
-	DeathRounds int
-	RoundIDs    []int32
-	CentroidX   int
-	CentroidY   int
+	RawName          string
+	MapName          string
+	TotalDeaths      int
+	DeathRounds      int
+	RoundIDs         []int32
+	RoundDeathCounts map[int32]int
+	CentroidX        int
+	CentroidY        int
 }
 
 // ErroCoordLabel maps an observed Z=2 tile coordinate to its dominant compartment name.
@@ -572,6 +573,10 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 	var lobbySumMin float64
 	var lobbyCount int
 	for _, r := range raw.Rounds {
+		es := strings.TrimSpace(r.EndState)
+		if !r.HasStart && es == "" && !r.HasEnd && !r.HasShutdown {
+			continue
+		}
 		tel.Reliability.TotalStarted++
 		if r.HasInit && r.HasStart && !r.StartAt.Before(r.InitAt) {
 			diffMin := r.StartAt.Sub(r.InitAt).Minutes()
@@ -581,7 +586,6 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 			}
 		}
 
-		es := strings.TrimSpace(r.EndState)
 		esLow := strings.ToLower(es)
 		switch {
 		case esLow == "proper completion":
@@ -640,20 +644,40 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		"mecha_honker_created":      "H.O.N.K.",
 	}
 
-	var endClientsSum, endClientsCnt int
-	var endGhostsSum, endGhostsCnt int
+	type roundMetric struct {
+		val int
+		t   time.Time
+	}
+	endClientsByRound := make(map[int]roundMetric)
+	endGhostsByRound := make(map[int]roundMetric)
+	var endClientsFallbackSum, endClientsFallbackCnt int
+	var endGhostsFallbackSum, endGhostsFallbackCnt int
 
 	for _, f := range raw.Feedback {
 		switch f.VarName {
 		case "round_end_clients":
 			if f.VarValue > 0 {
-				endClientsSum += f.VarValue
-				endClientsCnt++
+				if f.RoundID > 0 {
+					prev, exists := endClientsByRound[f.RoundID]
+					if !exists || !f.Time.Before(prev.t) {
+						endClientsByRound[f.RoundID] = roundMetric{val: f.VarValue, t: f.Time}
+					}
+				} else {
+					endClientsFallbackSum += f.VarValue
+					endClientsFallbackCnt++
+				}
 			}
 		case "round_end_ghosts":
 			if f.VarValue >= 0 {
-				endGhostsSum += f.VarValue
-				endGhostsCnt++
+				if f.RoundID > 0 {
+					prev, exists := endGhostsByRound[f.RoundID]
+					if !exists || !f.Time.Before(prev.t) {
+						endGhostsByRound[f.RoundID] = roundMetric{val: f.VarValue, t: f.Time}
+					}
+				} else {
+					endGhostsFallbackSum += f.VarValue
+					endGhostsFallbackCnt++
+				}
 			}
 		case "radio_usage":
 			for _, tok := range strings.Fields(f.Details) {
@@ -791,6 +815,30 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		}
 	}
 
+	endClientsSum, endClientsCnt := endClientsFallbackSum, endClientsFallbackCnt
+	endGhostsSum, endGhostsCnt := endGhostsFallbackSum, endGhostsFallbackCnt
+	if len(endClientsByRound) > 0 {
+		endClientsSum = 0
+		endClientsCnt = 0
+		endGhostsSum = 0
+		endGhostsCnt = 0
+		for rid, cm := range endClientsByRound {
+			endClientsSum += cm.val
+			endClientsCnt++
+			if gm, ok := endGhostsByRound[rid]; ok {
+				endGhostsSum += gm.val
+			}
+			endGhostsCnt++
+		}
+	} else if len(endGhostsByRound) > 0 {
+		endGhostsSum = 0
+		endGhostsCnt = 0
+		for _, gm := range endGhostsByRound {
+			endGhostsSum += gm.val
+			endGhostsCnt++
+		}
+	}
+
 	if endClientsCnt > 0 {
 		tel.Reliability.AvgEndClients = math.Round((float64(endClientsSum)/float64(endClientsCnt))*10) / 10
 	}
@@ -910,10 +958,11 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 	}
 
 	type roomStatAcc struct {
-		deaths int
-		rounds map[int]struct{}
-		sumX   int
-		sumY   int
+		deaths      int
+		rounds      map[int]struct{}
+		roundDeaths map[int32]int
+		sumX        int
+		sumY        int
 	}
 	mapRoomAcc := make(map[string]map[string]*roomStatAcc)
 	mapCoordVotes := make(map[string]map[int]map[string]int)
@@ -957,7 +1006,7 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		}
 		if strings.EqualFold(pod, "Deathmatch Arena") {
 			vKey := NormalizeCkey(d.Name)
-			if vKey == "" || vKey == "unknown" {
+			if vKey == "" || vKey == "unknown" || isStationMobOrJunk(d.Name) {
 				continue
 			}
 			tel.Arena.TotalDeaths++
@@ -987,19 +1036,19 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		}
 
 		// Per-map Z=2 room coordinate & round tracking for safety analysis
-		if x, y, z, ok := parseErroCoord(d.Coord); ok && z == 2 {
-			normRoom := NormalizeStationRoomKey(pod)
-			if normRoom != "" {
-				rndID, normMap := matchDeathRound(d.Tod)
-				if normMap == "" {
-					normMap = "Box Station"
-				}
+		normRoom := NormalizeStationRoomKey(pod)
+		if x, y, z, ok := parseErroCoord(d.Coord); ok && z == 2 && normRoom != "" {
+			rndID, normMap := matchDeathRound(d.Tod)
+			if normMap != "" {
 				if mapRoomAcc[normMap] == nil {
 					mapRoomAcc[normMap] = make(map[string]*roomStatAcc)
 				}
 				ra := mapRoomAcc[normMap][normRoom]
 				if ra == nil {
-					ra = &roomStatAcc{rounds: make(map[int]struct{})}
+					ra = &roomStatAcc{
+						rounds:      make(map[int]struct{}),
+						roundDeaths: make(map[int32]int),
+					}
 					mapRoomAcc[normMap][normRoom] = ra
 				}
 				ra.deaths++
@@ -1007,9 +1056,12 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 				ra.sumY += y
 				if rndID > 0 {
 					ra.rounds[rndID] = struct{}{}
+					ra.roundDeaths[int32(rndID)]++
 				} else {
 					// Synthetic 2-hour bucket key when round match is unavailable
-					ra.rounds[-int(d.Tod.Unix()/7200)-1] = struct{}{}
+					bucket := -int(d.Tod.Unix()/7200) - 1
+					ra.rounds[bucket] = struct{}{}
+					ra.roundDeaths[int32(bucket)]++
 				}
 
 				if mapCoordVotes[normMap] == nil {
@@ -1024,12 +1076,12 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 		}
 
 		cleanName := CleanText(d.Name)
-		if cleanName != "" && !isStationMobOrJunk(cleanName) {
+		if cleanName != "" && !isStationMobOrJunk(cleanName) && normRoom != "" {
 			ck := CanonicalKey(cleanName)
 			if b.CharDeathRooms[ck] == nil {
 				b.CharDeathRooms[ck] = make(map[string]int)
 			}
-			b.CharDeathRooms[ck][pod]++
+			b.CharDeathRooms[ck][normRoom]++
 		}
 	}
 
@@ -1044,13 +1096,14 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 				rids = append(rids, int32(rid))
 			}
 			aggList = append(aggList, ErroRoomAgg{
-				RawName:     rawName,
-				MapName:     normMap,
-				TotalDeaths: ra.deaths,
-				DeathRounds: len(ra.rounds),
-				RoundIDs:    rids,
-				CentroidX:   int(math.Round(float64(ra.sumX) / float64(ra.deaths))),
-				CentroidY:   int(math.Round(float64(ra.sumY) / float64(ra.deaths))),
+				RawName:          rawName,
+				MapName:          normMap,
+				TotalDeaths:      ra.deaths,
+				DeathRounds:      len(ra.rounds),
+				RoundIDs:         rids,
+				RoundDeathCounts: ra.roundDeaths,
+				CentroidX:        int(math.Round(float64(ra.sumX) / float64(ra.deaths))),
+				CentroidY:        int(math.Round(float64(ra.sumY) / float64(ra.deaths))),
 			})
 		}
 		sort.Slice(aggList, func(i, j int) bool {
@@ -1115,10 +1168,16 @@ func buildErroYearBundle(raw *errodb.YearRawData) *ErroYearBundle {
 	}
 
 	sort.Slice(kdList, func(i, j int) bool {
-		if kdList[i].KD == kdList[j].KD {
+		if kdList[i].KD != kdList[j].KD {
+			return kdList[i].KD > kdList[j].KD
+		}
+		if kdList[i].Kills != kdList[j].Kills {
 			return kdList[i].Kills > kdList[j].Kills
 		}
-		return kdList[i].KD > kdList[j].KD
+		if kdList[i].Deaths != kdList[j].Deaths {
+			return kdList[i].Deaths < kdList[j].Deaths
+		}
+		return kdList[i].Ckey < kdList[j].Ckey
 	})
 	if len(kdList) > 6 {
 		kdList = kdList[:6]

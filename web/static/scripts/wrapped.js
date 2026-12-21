@@ -1293,7 +1293,7 @@
     }
 
     // ==================== RENDER SERVER ====================
-    function setDeltaPill(sel, deltaPct, prevYear) {
+    function setDeltaPill(sel, deltaPct, prevYear, prefix = "") {
         const el = $(sel);
         if (!prevYear) {
             el.addClass("d-none");
@@ -1302,7 +1302,7 @@
         const sign = deltaPct > 0 ? "+" : "";
         const cls = deltaPct > 2 ? "delta-up" : (deltaPct < -2 ? "delta-down" : "delta-flat");
         el.attr("class", `delta-pill ${cls}`)
-            .text(`${sign}${fmtPct(deltaPct)} к ${prevYear}`)
+            .text(`${prefix}${sign}${fmtPct(deltaPct)} к ${prevYear}`)
             .removeClass("d-none");
     }
 
@@ -1314,7 +1314,15 @@
             .attr("title", `Суммарная длительность всех раундов года: ${fmtNum(ov.total_hours)} ч.`);
 
         $("#srv-total-crew").text(fmtNum(ov.total_crew_entries));
-        setDeltaPill("#srv-crew-delta", ov.avg_crew_delta_pct, ov.has_prev_year ? ov.prev_year : 0);
+        setDeltaPill("#srv-crew-delta", ov.avg_crew_delta_pct, ov.has_prev_year ? ov.prev_year : 0, "ср. ");
+        if (ov.has_prev_year && ov.prev_year) {
+            $("#srv-crew-delta").attr(
+                "title",
+                `Сравнение среднего числа сотрудников за смену: ${fmtDec(ov.avg_crew_per_round)} против ${fmtDec(ov.prev_year_avg_crew)} в ${ov.prev_year} г.`
+            );
+        } else {
+            $("#srv-crew-delta").removeAttr("title");
+        }
         const peakLink = ov.peak_crew_round.round_id
             ? `<a class="wrapped-link" href="/round/${ov.peak_crew_round.round_id}">#${ov.peak_crew_round.round_id}</a>`
             : "";
@@ -1441,7 +1449,11 @@
 
         // Chaos, Economy & Bureaucracy split by archival domain
         const ce = d.chaos_and_economy;
-        const faxRate = ce.faxes_sent > 0 ? Math.round(ce.faxes_answered * 100 / ce.faxes_sent) : 0;
+        const faxPart = ce.faxes_sent > 0 && ce.faxes_answered <= ce.faxes_sent
+            ? `факсов: ${fmtNum(ce.faxes_sent)} (отв. ${Math.round(ce.faxes_answered * 100 / ce.faxes_sent)}%)`
+            : (ce.faxes_answered > 0
+                ? `факсов: ${fmtNum(ce.faxes_sent)} (ответов ЦК: ${fmtNum(ce.faxes_answered)})`
+                : `факсов: ${fmtNum(ce.faxes_sent)}`);
         const avgEmp = ov.total_rounds > 0 ? fmtDec(ce.emps_count / ov.total_rounds, 1) : "0";
 
         // Case II: Economy, Supply & Station Daily Life ledger
@@ -1449,7 +1461,7 @@
 
         // Case IV: Chancellery header summary & Case VI: Awards summary
         $("#srv-centcom-kpis").text(
-            `факсов: ${fmtNum(ce.faxes_sent)} (отв. ${faxRate}%) · объявлений: ${fmtNum(ce.station_announces)} · без капитана: ${fmtPct(ce.captainless_pct)}`
+            `${faxPart} · объявлений: ${fmtNum(ce.station_announces)} · без капитана: ${fmtPct(ce.captainless_pct)}`
         );
         $("#srv-awards-totals").text(
             `медалей: ${fmtNum(ce.medals_awarded)} · ачивок: ${fmtNum(ce.achievements_got)}`
@@ -1810,8 +1822,8 @@
             const avgTenure = totalActive > 0 ? `${(weightedTenure / totalActive).toFixed(1).replace(".", ",")} г.` : "—";
 
             const eraDefs = [
-                { key: "dino", name: "Динозавры Тау", color: ARCHIVAL_INK.blue, match: y => y <= 2017 },
-                { key: "vets", name: "Ветераны", color: ARCHIVAL_INK.teal, match: y => y >= 2018 && y <= 2020 },
+                { key: "dino", name: "Динозавры Тау", color: ARCHIVAL_INK.blue, match: y => y <= 2017 && y < state.year },
+                { key: "vets", name: "Ветераны", color: ARCHIVAL_INK.teal, match: y => y >= 2018 && y <= 2020 && y < state.year },
                 { key: "core", name: "Основной костяк", color: ARCHIVAL_INK.green, match: y => y >= 2021 && y <= 2023 && y < state.year },
                 { key: "wave", name: "Новая волна", color: ARCHIVAL_INK.amber, match: y => y >= 2024 && y < state.year },
                 { key: "rookies", name: hasRegular20d ? "Новички года" : "Новые аккаунты", color: ARCHIVAL_INK.stamp, match: y => y === state.year },
@@ -4362,13 +4374,18 @@
             habitRows.push(dottedRow("Анонсы / факсы", `${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}`));
         }
 
+        const otherLeaves = Math.max(0, (lp.total_leaves || 0) - ((lp.cryopod || 0) + (lp.ghosted_in_cryo || 0) + (lp.ghosted || 0) + (lp.disconnected || 0)));
         const leaveItems = [
             { label: "До конца смены", count: lp.stayed_until_end || 0, tone: "leave-tone-end", order: 0 },
             { label: "Криокапсула", count: lp.cryopod || 0, tone: "leave-tone-cryo", order: 1 },
             { label: "Гост в крио", count: lp.ghosted_in_cryo || 0, tone: "leave-tone-ghost-cryo", order: 2 },
             { label: "Вышел в госта", count: lp.ghosted || 0, tone: "leave-tone-ghost", order: 3 },
             { label: "Дисконнект", count: lp.disconnected || 0, tone: "leave-tone-dc", order: 4 },
-        ].sort((a, b) => (b.count - a.count) || (a.order - b.order));
+        ];
+        if (otherLeaves > 0) {
+            leaveItems.push({ label: "Прочий выход", count: otherLeaves, tone: "seg-steel", order: 5 });
+        }
+        leaveItems.sort((a, b) => (b.count - a.count) || (a.order - b.order));
         const leaveTotal = leaveItems.reduce((acc, it) => acc + it.count, 0);
         const formatLeavePct = (count) => {
             if (count <= 0 || leaveTotal <= 0) return "0%";
@@ -4379,7 +4396,7 @@
             ? `<div class="leave-blocks-bar" role="img" aria-label="Структура завершения смен">${
                 leaveItems.filter(it => it.count > 0).map(it => {
                     const pctLabel = formatLeavePct(it.count);
-                    return `<div class="leave-block-seg ${it.tone}" style="flex:${it.count} 1 0%" title="${esc(it.label)}: ${fmtNum(it.count)} (${esc(pctLabel)})"></div>`;
+                    return `<div class="leave-block-seg stacked-pencil-seg ${it.tone}" style="flex:${it.count} 1 0%" title="${esc(it.label)}: ${fmtNum(it.count)} (${esc(pctLabel)})"></div>`;
                 }).join("")
             }</div>`
             : "";
@@ -4545,9 +4562,12 @@
         if (d.has_antag_data) {
             const a = d.antag;
             const sign = a.year_mmr_delta >= 0 ? "+" : "";
+            const winsText = a.scored_rounds > 0 && a.scored_rounds !== a.antag_rounds
+                ? `${fmtNum(a.wins)} / ${fmtNum(a.scored_rounds)}`
+                : fmtNum(a.wins);
             const synRows = [
                 crtKvRow("Раундов", fmtNum(a.antag_rounds)),
-                crtKvRow(`Побед (WR ${fmtPct(a.winrate)})`, fmtNum(a.wins), " text-warning"),
+                crtKvRow(`Побед (WR ${fmtPct(a.winrate)})`, winsText, " text-warning"),
                 crtKvRow("Δ MMR за год", `${sign}${a.year_mmr_delta}`, a.year_mmr_delta >= 0 ? " text-success" : " text-danger"),
                 crtKvRow(`Целей (${fmtPct(a.objective_rate)})`, `${a.completed_objectives} / ${a.total_objectives}`),
                 crtKvRow("Траты в аплинке", `${fmtNum(a.total_tc_spent)} TC`, " text-danger"),
