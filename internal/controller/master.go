@@ -250,6 +250,7 @@ func initializeRoutes() {
 		wrappedRoute.GET("/years", WrappedYearsAPIGET)
 		wrappedRoute.POST("/server", reportLimit, WrappedServerAPIPOST)
 		wrappedRoute.POST("/player/characters", reportLimit, WrappedPlayerCharactersAPIPOST)
+		wrappedRoute.POST("/player/announces", reportLimit, WrappedPlayerAnnouncesAPIPOST)
 		wrappedRoute.POST("/search_character", searchLimit, WrappedSearchCharacterAPIPOST)
 		wrappedRoute.POST("/omnibox", searchLimit, WrappedOmniboxAPIPOST)
 		wrappedRoute.POST("/player", reportLimit, WrappedPlayerAPIPOST)

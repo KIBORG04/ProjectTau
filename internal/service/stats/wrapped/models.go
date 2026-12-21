@@ -717,6 +717,21 @@ type PlayerCrewDossier struct {
 	FavoriteBio      CharacterBio        `json:"favorite_bio"`
 }
 
+// PlayerAnnouncesResponse holds a paginated list of player announcements and faxes.
+type PlayerAnnouncesResponse struct {
+	Year           int         `json:"year"`
+	Ckey           string      `json:"ckey,omitempty"`
+	Characters     []string    `json:"characters"`
+	Kind           string      `json:"kind"`
+	Total          int         `json:"total"`
+	AnnouncesCount int         `json:"announces_count"`
+	FaxesCount     int         `json:"faxes_count"`
+	Offset         int         `json:"offset"`
+	Limit          int         `json:"limit"`
+	HasMore        bool        `json:"has_more"`
+	Items          []QuoteItem `json:"items"`
+}
+
 // DamageBreakdown represents cumulative damage across 6 SS13 damage types.
 type DamageBreakdown struct {
 	Brute float64 `json:"brute"`
