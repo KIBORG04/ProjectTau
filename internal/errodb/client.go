@@ -69,8 +69,11 @@ func buildMySQLDSN(cfg *DBConfig, netName, addr string) string {
 	mc.DBName = cfg.DBName
 	mc.ParseTime = true
 	mc.Timeout = 10 * time.Second
-	mc.ReadTimeout = 90 * time.Second
-	mc.WriteTimeout = 30 * time.Second
+	// SSH channels reject SetReadDeadline and SetWriteDeadline. Keep context limits on ping and queries.
+	if !strings.HasPrefix(netName, "mysql+ssh+") {
+		mc.ReadTimeout = 90 * time.Second
+		mc.WriteTimeout = 30 * time.Second
+	}
 	if tlsCfg := strings.TrimSpace(cfg.TLS); tlsCfg != "" {
 		mc.TLSConfig = tlsCfg
 	}

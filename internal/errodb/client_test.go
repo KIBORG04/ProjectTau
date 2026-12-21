@@ -138,3 +138,14 @@ func TestBuildSSHHostKeyCallbackKnownHosts(t *testing.T) {
 		t.Fatal("expected unknown host key to be rejected")
 	}
 }
+
+func TestMySQLSSHTimeouts(t *testing.T) {
+	dsn := buildMySQLDSN(&DBConfig{}, "mysql+ssh+example.org:22+1", "127.0.0.1:3306")
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ReadTimeout != 0 || cfg.WriteTimeout != 0 || cfg.Timeout != 10*time.Second {
+		t.Fatalf("connect=%v read=%v write=%v", cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout)
+	}
+}
