@@ -1,1 +1,17 @@
+.git
+.gitignore
+.vscode/
+.idea/
+pg_data/
+*.exe
+*.exe~
+config.yaml
+config/config.yaml
+config/online_stats.yaml
+config/*.key
+config/*.pem
 config/erro_csv/
+config/erro_stats/
+depersonalization.yaml
+web/static/data/state.json
+web/static/data/online_stats.json

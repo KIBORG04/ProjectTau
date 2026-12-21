@@ -14,7 +14,9 @@ import (
 	"ssstatistics/internal/service/stats/last_phrase"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 func MmrGET(c *gin.Context) {
@@ -107,35 +109,82 @@ func MapsGET(c *gin.Context) {
 	c.JSON(200, mapStatistics)
 }
 
+type feedbackWindow struct {
+	count   int
+	resetAt time.Time
+}
+
+var feedbackLimiter = struct {
+	mu      sync.Mutex
+	entries map[string]feedbackWindow
+}{entries: make(map[string]feedbackWindow)}
+
+func allowFeedback(ip string) bool {
+	if ip == "" {
+		ip = "unknown"
+	}
+	now := time.Now()
+	feedbackLimiter.mu.Lock()
+	defer feedbackLimiter.mu.Unlock()
+	entry, ok := feedbackLimiter.entries[ip]
+	if !ok || !now.Before(entry.resetAt) {
+		if !ok && len(feedbackLimiter.entries) >= 4096 {
+			for k, v := range feedbackLimiter.entries {
+				if !now.Before(v.resetAt) {
+					delete(feedbackLimiter.entries, k)
+				}
+			}
+			if len(feedbackLimiter.entries) >= 4096 {
+				feedbackLimiter.entries = make(map[string]feedbackWindow)
+			}
+		}
+		feedbackLimiter.entries[ip] = feedbackWindow{count: 1, resetAt: now.Add(10 * time.Minute)}
+		return true
+	}
+	if entry.count >= 3 {
+		return false
+	}
+	entry.count++
+	feedbackLimiter.entries[ip] = entry
+	return true
+}
+
 func SendFeedback(c *gin.Context) {
+	if !allowFeedback(c.ClientIP()) {
+		c.JSON(http.StatusTooManyRequests, "Слишком много сообщений. Попробуйте позже.")
+		return
+	}
+
 	type FeedbackForm struct {
 		Username string `json:"username"`
 		Text     string `json:"text"`
 	}
 
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	var form FeedbackForm
-	if err := c.BindJSON(&form); err != nil {
+	if err := c.ShouldBindJSON(&form); err != nil {
 		c.JSON(http.StatusBadRequest, "Некорректный запрос.")
 		return
 	}
 
-	if len(form.Username) < 3 || len(form.Username) > 50 {
+	form.Username = strings.TrimSpace(form.Username)
+	form.Text = strings.TrimSpace(form.Text)
+	userLen := utf8.RuneCountInString(form.Username)
+	if userLen < 3 || userLen > 50 {
 		c.JSON(http.StatusBadRequest, "В имени должно быть от 3х до 50 символов.")
 		return
 	}
 
-	if len(form.Text) < 10 || len(form.Text) > 255 {
+	textLen := utf8.RuneCountInString(form.Text)
+	if textLen < 10 || textLen > 255 {
 		c.JSON(http.StatusBadRequest, "В сообщение должно быть от 10 до 255 символов..")
 		return
 	}
 
-	msg := fmt.Sprintf(`
-	*%s*
-	%s`, form.Username, form.Text)
+	msg := fmt.Sprintf("%s\n%s", form.Username, form.Text)
 
-	err := telegram.Bot.Send(msg)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, err)
+	if err := telegram.Bot.Send(msg); err != nil {
+		c.JSON(http.StatusInternalServerError, "Не удалось отправить сообщение.")
 		return
 	}
 	c.JSON(http.StatusOK, "Сообщение отправлено.")
