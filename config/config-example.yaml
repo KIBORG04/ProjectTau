@@ -11,6 +11,7 @@ admin:
   password: 1234
 
 telegram:
+  playerBotToken: ""
   token: fawfabaw123
   trustedChatIDs: [12314141, 1321313]
 

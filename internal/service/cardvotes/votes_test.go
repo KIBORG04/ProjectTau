@@ -59,11 +59,11 @@ func TestVotesIntegration(t *testing.T) {
 	}
 	t.Run("RankedPhraseContexts", func(t *testing.T) {
 		for _, sql := range []string{
-			"ALTER TABLE pg_temp.deaths ADD COLUMN mind_name text, ADD COLUMN assigned_role text, ADD COLUMN last_attacker_name text, ADD COLUMN time_of_death text",
-			"UPDATE pg_temp.deaths SET mind_name='Joy', assigned_role='Clown', last_attacker_name='Pat',time_of_death='12:33' WHERE id=1",
+			"ALTER TABLE pg_temp.deaths ADD COLUMN mind_name text, ADD COLUMN assigned_role text, ADD COLUMN last_attacker_name text, ADD COLUMN time_of_death text, ADD COLUMN death_x int, ADD COLUMN death_y int, ADD COLUMN death_z int",
+			"UPDATE pg_temp.deaths SET mind_name='Joy', assigned_role='Clown', last_attacker_name='Pat',time_of_death='12:33',death_x=120,death_y=131,death_z=2 WHERE id=1",
 			"UPDATE pg_temp.deaths SET assigned_role='MODE',last_attacker_name='Lee' WHERE id=2",
-			"CREATE TEMP TABLE roots (round_id int,date date) ON COMMIT DROP",
-			"INSERT INTO pg_temp.roots VALUES (42,'2026-04-02')",
+			"CREATE TEMP TABLE roots (round_id int,date date,map text) ON COMMIT DROP",
+			"INSERT INTO pg_temp.roots VALUES (42,'2026-04-02','Box Station')",
 			"CREATE TEMP TABLE damages (deaths_id int,brute int, fire int, toxin int, oxy int, brain int, clone int) ON COMMIT DROP",
 			"INSERT INTO pg_temp.damages VALUES (1,11,54,0,0,0,0)",
 			"CREATE TEMP TABLE manifest_entries (root_id int,id int,name text,flavor text,assigned_role text) ON COMMIT DROP",
@@ -77,13 +77,24 @@ func TestVotesIntegration(t *testing.T) {
 		if err != nil || len(details) != 2 {
 			t.Fatal(details, err)
 		}
-		if got := details[1]; got.Author != "Joy" || got.Role != "Клоун" || got.Date != "2026-04-02" || got.Time != "12:33" || got.DamageType != "Fire" || got.DamageValue != 54 || got.Attacker != "Pat" || got.AttackerRole != "Детектив" {
+		if got := details[1]; got.MapName != "Box Station" || got.X != 120 || got.Y != 131 || got.Z != 2 || got.Author != "Joy" || got.Role != "Клоун" || got.Date != "2026-04-02" || got.Time != "12:33" || got.DamageType != "Fire" || got.DamageValue != 54 || got.Attacker != "Pat" || got.AttackerRole != "Детектив" {
 			t.Fatal(got)
 		}
-		if got := details[2]; got.Role != "" || got.DamageType != "" || got.AttackerRole != "" || got.Attacker != "Lee" {
+		if got := details[2]; got.X != 0 || got.Y != 0 || got.Z != 0 || got.Role != "" || got.DamageType != "" || got.AttackerRole != "" || got.Attacker != "Lee" {
 			t.Fatal(got)
 		}
 	})
+	daily, err := PhraseDeck(tx, "2026-12-20", true)
+	repeat, e := PhraseDeck(tx, "2026-12-20", true)
+	feed, fe := PhraseDeck(tx, "shuffle", false)
+	if err != nil || e != nil || fe != nil || len(daily) != 10 || len(repeat) != 10 || len(feed) != 12 {
+		t.Fatal(err, e, fe)
+	}
+	for i, c := range daily {
+		if c.Card != repeat[i].Card || !c.Valid() || c.Body != "HONK" {
+			t.Fatal(c)
+		}
+	}
 	secret, err := LoadKey(tx)
 	again, e := LoadKey(tx)
 	if err != nil || e != nil || secret == "" || secret != again {

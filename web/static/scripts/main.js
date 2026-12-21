@@ -123,6 +123,24 @@ function createDispatchLoader(id, label, describe) {
             sourceLine.className = 'dispatch-source';
             sourceLine.textContent = source;
             details.replaceChildren(titleLine, bodyLine);
+            if (id === 'random_last_phrase' && data.context) {
+                const {damage_type, damage_value, attacker, attacker_role} = data.context;
+                const report = document.createElement('p');
+                report.className = 'dispatch-source d-flex flex-wrap justify-content-between gap-1';
+                if (damage_type && damage_value > 0) {
+                    const damage = document.createElement('strong');
+                    damage.className = 'text-danger';
+                    damage.title = 'Преобладающий урон к моменту смерти';
+                    damage.textContent = damage_type + ' · ' + damage_value.toLocaleString('ru-RU');
+                    report.append(damage);
+                }
+                if (attacker) {
+                    const attack = document.createElement('span');
+                    attack.textContent = 'Последняя атака · ' + attacker + (attacker_role ? ' (' + attacker_role + ')' : '');
+                    report.append(attack);
+                }
+                if (report.childElementCount) details.append(report);
+            }
             if (source) details.append(sourceLine);
             const kind = {random_last_phrase: 'phrase', random_announce: 'announcement',
                 random_flavor: 'flavor', random_achievement: 'achievement'}[id];

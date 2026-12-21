@@ -107,32 +107,40 @@ func Cast(db *gorm.DB, card Card, value int16, voter, network string) error {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 7213))", network).Error; err != nil {
 			return err
 		}
-		var usage struct{ OneMinute, TenMinutes, Same int }
-		if err := tx.Raw(`SELECT count(*) FILTER (WHERE created_at > now()-interval '1 minute') AS one_minute,
- count(*) FILTER (WHERE created_at > now()-interval '10 minutes') AS ten_minutes,
- count(*) FILTER (WHERE kind=? AND source_id=?) AS same
- FROM card_votes WHERE network=? AND created_at > now()-interval '24 hours'`, card.Kind, card.SourceID, network).Scan(&usage).Error; err != nil {
+		// Keep the lock in a separate statement: after waiting, READ COMMITTED
+		// must take a fresh snapshot before checking the rolling quotas.
+		var status string
+		err := tx.Raw(`WITH quota AS (
+          SELECT count(*) FILTER (WHERE created_at > now()-interval '1 minute') >= 40
+              OR count(*) FILTER (WHERE created_at > now()-interval '10 minutes') >= 300
+              OR count(*) FILTER (WHERE kind=? AND source_id=?) >= 3 AS limited
+          FROM card_votes WHERE network=? AND created_at > now()-interval '24 hours'
+        ), eligible AS (
+          SELECT limited, EXISTS(SELECT 1 FROM (`+sources[card.Kind]+`) src WHERE id=?) AS present FROM quota
+        ), inserted AS (
+          INSERT INTO card_votes (kind,source_id,voter,network,created_at,value,revoked)
+          SELECT ?,?,?,?,statement_timestamp(),?::smallint,false FROM eligible WHERE present AND NOT limited
+          ON CONFLICT (kind,source_id,voter) DO NOTHING RETURNING 1
+        )
+        SELECT CASE WHEN limited THEN 'limited' WHEN NOT present THEN 'missing'
+          WHEN EXISTS(SELECT 1 FROM inserted) THEN 'ok' ELSE 'duplicate' END FROM eligible`,
+			card.Kind, card.SourceID, network, card.SourceID, card.Kind, card.SourceID, voter, network, value).Scan(&status).Error
+		if err != nil {
 			return err
 		}
-		if usage.OneMinute >= 40 || usage.TenMinutes >= 300 || usage.Same >= 3 {
+		switch status {
+		case "limited":
 			return ErrLimited
-		}
-		var exists bool
-		if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM ("+sources[card.Kind]+") src WHERE id=?)", card.SourceID).Scan(&exists).Error; err != nil {
-			return err
-		}
-		if !exists {
+		case "missing":
 			return ErrMissing
-		}
-		vote := domain.CardVote{Kind: card.Kind, SourceID: card.SourceID, Value: value, Voter: voter, Network: network}
-		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&vote)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
+		case "duplicate":
 			return ErrDuplicate
+		case "ok":
+			return nil
+		default:
+			return errors.New("unknown vote result")
 		}
-		return nil
+
 	})
 }
 
@@ -150,6 +158,21 @@ func Scores(db *gorm.DB, cards []Card, voter string) ([]Score, error) {
  bool_or(voter=? AND revoked) AS revoked
  FROM card_votes WHERE (kind,source_id) IN ? GROUP BY kind,source_id`, voter, voter, pairs).Scan(&out).Error
 	return out, err
+}
+
+// PhraseDeck returns a repeatable selection for a given seed. The daily seed
+// changes at midnight Moscow time. Random seeds are used for continuous browsing.
+func PhraseDeck(db *gorm.DB, seed string, daily bool) ([]Entry, error) {
+	limit := 40
+	if daily {
+		limit = 10
+	}
+	var rows []Entry
+	err := db.Raw(`SELECT 'phrase' AS kind,id AS source_id,root_id AS round_id,
+        real_name AS title,last_phrase AS body
+        FROM deaths WHERE btrim(last_phrase)<>''
+        ORDER BY md5(id::text || ?),id LIMIT ?`, seed, limit).Scan(&rows).Error
+	return rows, err
 }
 
 func Leaders(db *gorm.DB, kind string, lowest bool) ([]Entry, error) {

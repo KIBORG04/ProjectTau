@@ -3,6 +3,8 @@ package last_phrase
 import (
 	"sync"
 
+	"ssstatistics/internal/service/stats/wrapped"
+
 	r "ssstatistics/internal/repository"
 )
 
@@ -16,6 +18,7 @@ type lastPhrase struct {
 	RoundID     int32
 	Phrase      string
 	TimeOfDeath string
+	Context     *wrapped.RankedPhraseContext `gorm:"-" json:"context,omitempty"`
 }
 
 var (
@@ -35,7 +38,22 @@ func fetchPhrases() []lastPhrase {
 						LIMIT ?
 		`, lastPhrasesLimit).
 		Scan(&phrases)
+	ids := make([]int32, len(phrases))
+	for i, p := range phrases {
+		ids[i] = p.SourceID
+	}
+	if details, err := wrapped.RankedPhraseContexts(r.Database, ids); err == nil {
+		attachContexts(phrases, details)
+	}
 	return phrases
+}
+
+func attachContexts(phrases []lastPhrase, details map[int32]wrapped.RankedPhraseContext) {
+	for i := range phrases {
+		if detail, ok := details[phrases[i].SourceID]; ok {
+			phrases[i].Context = &detail
+		}
+	}
 }
 
 func GetRandomLastPhrase() lastPhrase {

@@ -1921,6 +1921,10 @@ const lastWordContextSQL = `
 
 // RankedPhraseContext supplements the existing card title, text and round.
 type RankedPhraseContext struct {
+	MapName      string  `json:"-"`
+	X            int     `json:"-"`
+	Y            int     `json:"-"`
+	Z            int     `json:"-"`
 	Date         string  `json:"date,omitempty"`
 	Time         string  `json:"time,omitempty"`
 	Author       string  `json:"author,omitempty"`
@@ -1941,6 +1945,7 @@ func RankedPhraseContexts(db *gorm.DB, ids []int32) (map[int32]RankedPhraseConte
 	var rows []lastWordRow
 	err := db.Raw(`WITH sample AS (
         SELECT d.id,d.root_id AS round_id,r.date::text AS date,d.time_of_death,
+            r.map AS map_name,d.death_x AS x,d.death_y AS y,d.death_z AS z,
             d.mind_name AS author,d.assigned_role,d.last_attacker_name AS attacker
         FROM deaths d LEFT JOIN roots r ON r.round_id=d.root_id
         WHERE d.id IN ?
@@ -1961,6 +1966,7 @@ func RankedPhraseContexts(db *gorm.DB, ids []int32) (map[int32]RankedPhraseConte
 			damage = strings.TrimSuffix(suffix, ")")
 		}
 		result[row.ID] = RankedPhraseContext{
+			MapName: row.MapName, X: row.X, Y: row.Y, Z: row.Z,
 			Date: q.Date, Time: CleanText(row.TimeOfDeath), Author: q.Author, Role: role,
 			DamageType: damage, DamageValue: q.DamageValue, Attacker: q.Attacker, AttackerRole: attackerRole,
 		}
@@ -2010,6 +2016,8 @@ func lastWords(from, to string, bounds roundBounds, variants []string) ([]QuoteI
 }
 
 type lastWordRow struct {
+	MapName                                                        string
+	X, Y, Z                                                        int
 	TimeOfDeath                                                    string
 	ID                                                             int32
 	RoundID                                                        int32
