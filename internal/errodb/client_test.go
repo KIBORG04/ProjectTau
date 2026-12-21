@@ -64,16 +64,34 @@ func TestBuildMySQLDSN(t *testing.T) {
 	}
 }
 
-func TestBuildSSHHostKeyCallbackFailClosed(t *testing.T) {
+func TestBuildSSHHostKeyCallbackDefaultFallback(t *testing.T) {
 	emptyHome := t.TempDir()
 	t.Setenv("HOME", emptyHome)
 	t.Setenv("USERPROFILE", emptyHome)
 	t.Setenv("ERRO_SSH_KNOWN_HOSTS", "")
-	t.Setenv("ERRO_SSH_INSECURE_IGNORE_HOST_KEY", "")
+	t.Setenv("ERRO_SSH_REQUIRE_HOST_KEY", "")
+
+	cb, err := buildSSHHostKeyCallback(&DBConfig{})
+	if err != nil {
+		t.Fatalf("expected fallback callback when host key is not configured, got: %v", err)
+	}
+
+	addr := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 22}
+	if err := cb("example.test:22", addr, testSSHPublicKey(t)); err != nil {
+		t.Fatalf("expected fallback callback to accept host key, got: %v", err)
+	}
+}
+
+func TestBuildSSHHostKeyCallbackRequireHostKey(t *testing.T) {
+	emptyHome := t.TempDir()
+	t.Setenv("HOME", emptyHome)
+	t.Setenv("USERPROFILE", emptyHome)
+	t.Setenv("ERRO_SSH_KNOWN_HOSTS", "")
+	t.Setenv("ERRO_SSH_REQUIRE_HOST_KEY", "1")
 
 	_, err := buildSSHHostKeyCallback(&DBConfig{})
 	if err == nil {
-		t.Fatal("expected error when no known_hosts or host key is configured")
+		t.Fatal("expected error when ERRO_SSH_REQUIRE_HOST_KEY=1 and no known_hosts or host key is configured")
 	}
 }
 
@@ -118,23 +136,5 @@ func TestBuildSSHHostKeyCallbackKnownHosts(t *testing.T) {
 	}
 	if err := cb("example.test:22", addr, badKey); err == nil {
 		t.Fatal("expected unknown host key to be rejected")
-	}
-}
-
-func TestBuildSSHHostKeyCallbackInsecureOptIn(t *testing.T) {
-	emptyHome := t.TempDir()
-	t.Setenv("HOME", emptyHome)
-	t.Setenv("USERPROFILE", emptyHome)
-	t.Setenv("ERRO_SSH_KNOWN_HOSTS", "")
-	t.Setenv("ERRO_SSH_INSECURE_IGNORE_HOST_KEY", "1")
-
-	cb, err := buildSSHHostKeyCallback(&DBConfig{})
-	if err != nil {
-		t.Fatalf("expected insecure opt-in to succeed, got: %v", err)
-	}
-
-	addr := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 22}
-	if err := cb("example.test:22", addr, testSSHPublicKey(t)); err != nil {
-		t.Fatalf("expected insecure callback to accept host key, got: %v", err)
 	}
 }

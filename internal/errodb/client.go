@@ -52,12 +52,12 @@ func buildSSHHostKeyCallback(cfg *DBConfig) (ssh.HostKeyCallback, error) {
 		}
 	}
 
-	if os.Getenv("ERRO_SSH_INSECURE_IGNORE_HOST_KEY") == "1" {
-		log.Printf("[errodb] WARNING: SSH host key verification disabled via ERRO_SSH_INSECURE_IGNORE_HOST_KEY=1\n")
-		return ssh.InsecureIgnoreHostKey(), nil
+	if os.Getenv("ERRO_SSH_REQUIRE_HOST_KEY") == "1" {
+		return nil, fmt.Errorf("SSH host key verification is required: configure ssh_known_hosts, ssh_host_key, or ERRO_SSH_KNOWN_HOSTS")
 	}
 
-	return nil, fmt.Errorf("SSH host key verification is required: configure ssh_known_hosts, ssh_host_key, or ERRO_SSH_KNOWN_HOSTS")
+	log.Printf("[errodb] WARNING: ssh_known_hosts/ssh_host_key not configured; falling back to insecure SSH host key check\n")
+	return ssh.InsecureIgnoreHostKey(), nil
 }
 
 func buildMySQLDSN(cfg *DBConfig, netName, addr string) string {
