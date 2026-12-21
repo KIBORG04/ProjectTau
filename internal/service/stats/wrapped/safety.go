@@ -684,10 +684,17 @@ func BuildMapSafetyProfile(
 	}
 	prof.SafeTileRatioPct = roundPct(calmTiles, mask.HullCount)
 
-	// Deadliest hotspot incident-round rate for dramatic contrast
+	const (
+		safeZoneRadius = 5
+		minSepSq       = 18 * 18
+		poolSepSq      = 6 * 6
+		maxExactPool   = 400
+	)
+
+	// Deadliest hotspot incident-round rate evaluated at the same radius as safe zones
 	deadliestRate := 0.0
 	if deadliestHotspot != nil && deadliestHotspot.X > 0 && deadliestHotspot.Y > 0 {
-		_, _, _, _, _, _, _, hotAny := evalZoneExactRounds(deadliestHotspot.X, deadliestHotspot.Y, 6, totalRounds, deaths, exps, emps)
+		_, _, _, _, _, _, _, hotAny := evalZoneExactRounds(deadliestHotspot.X, deadliestHotspot.Y, safeZoneRadius, totalRounds, deaths, exps, emps)
 		if hotAny > 0 {
 			deadliestRate = float64(hotAny) / float64(totalRounds)
 			prof.DeadliestHotspotPct = roundPct(hotAny, totalRounds)
@@ -748,11 +755,6 @@ func BuildMapSafetyProfile(
 		return p[x1][y1] - p[x0-1][y1] - p[x1][y0-1] + p[x0-1][y0-1]
 	}
 
-	const (
-		safeZoneRadius = 5
-		minSepSq       = 18 * 18
-	)
-
 	pickTopSafeZones := func(mode string, limit int) []SafeZone {
 		type scoredCand struct {
 			x, y       int
@@ -809,15 +811,91 @@ func BuildMapSafetyProfile(
 			return scored[i].y < scored[j].y
 		})
 
-		chosen := make([]SafeZone, 0, limit)
+		type exactCand struct {
+			sc                                    scoredCand
+			dCnt, eCnt, mCnt                      int
+			dRnds, eRnds, mRnds, hazRnds, anyRnds int
+			primaryRounds, primaryEvents          int
+		}
+		pool := make([]exactCand, 0, min(len(scored), maxExactPool))
 		for _, sc := range scored {
+			if len(pool) >= maxExactPool {
+				break
+			}
+			tooClose := false
+			for _, prev := range pool {
+				dx := sc.x - prev.sc.x
+				dy := sc.y - prev.sc.y
+				if dx*dx+dy*dy < poolSepSq {
+					tooClose = true
+					break
+				}
+			}
+			if tooClose {
+				continue
+			}
+			dCnt, eCnt, mCnt, dRnds, eRnds, mRnds, hazRnds, anyRnds := evalZoneExactRounds(
+				sc.x, sc.y, safeZoneRadius, totalRounds, deaths, exps, emps,
+			)
+			var pRnds, pEvts int
+			switch mode {
+			case "deaths":
+				pRnds, pEvts = dRnds, dCnt
+			case "hazards":
+				pRnds, pEvts = hazRnds, eCnt+mCnt
+			case "bombs":
+				pRnds, pEvts = eRnds, eCnt
+			case "emps":
+				pRnds, pEvts = mRnds, mCnt
+			default:
+				pRnds, pEvts = anyRnds, dCnt+eCnt+mCnt
+			}
+			pool = append(pool, exactCand{
+				sc:            sc,
+				dCnt:          dCnt,
+				eCnt:          eCnt,
+				mCnt:          mCnt,
+				dRnds:         dRnds,
+				eRnds:         eRnds,
+				mRnds:         mRnds,
+				hazRnds:       hazRnds,
+				anyRnds:       anyRnds,
+				primaryRounds: pRnds,
+				primaryEvents: pEvts,
+			})
+		}
+
+		sort.Slice(pool, func(i, j int) bool {
+			if pool[i].primaryRounds != pool[j].primaryRounds {
+				return pool[i].primaryRounds < pool[j].primaryRounds
+			}
+			if pool[i].primaryEvents != pool[j].primaryEvents {
+				return pool[i].primaryEvents < pool[j].primaryEvents
+			}
+			if pool[i].anyRnds != pool[j].anyRnds {
+				return pool[i].anyRnds < pool[j].anyRnds
+			}
+			if pool[i].sc.outerScore != pool[j].sc.outerScore {
+				return pool[i].sc.outerScore < pool[j].sc.outerScore
+			}
+			if pool[i].sc.density != pool[j].sc.density {
+				return pool[i].sc.density > pool[j].sc.density
+			}
+			if pool[i].sc.x != pool[j].sc.x {
+				return pool[i].sc.x < pool[j].sc.x
+			}
+			return pool[i].sc.y < pool[j].sc.y
+		})
+
+		chosen := make([]SafeZone, 0, limit)
+		for _, ec := range pool {
 			if len(chosen) >= limit {
 				break
 			}
 			tooClose := false
 			for _, prev := range chosen {
-				dx := sc.x - prev.X
-				dy := sc.y - prev.Y
+				dx := ec.sc.x - prev.X
+				dy := ec.sc.y - prev.Y
 				if dx*dx+dy*dy < minSepSq {
 					tooClose = true
 					break
@@ -827,18 +905,15 @@ func BuildMapSafetyProfile(
 				continue
 			}
 
-			dCnt, eCnt, mCnt, dRnds, eRnds, mRnds, hazRnds, anyRnds := evalZoneExactRounds(
-				sc.x, sc.y, safeZoneRadius, totalRounds, deaths, exps, emps,
-			)
 			saferFactor := 0.0
 			calmStreak := 0
-			if anyRnds > 0 {
-				calmStreak = totalRounds / anyRnds
+			if ec.anyRnds > 0 {
+				calmStreak = int(math.Round(float64(totalRounds) / float64(ec.anyRnds)))
 				if calmStreak < 1 {
 					calmStreak = 1
 				}
 				if deadliestRate > 0 {
-					zoneRate := float64(anyRnds) / float64(totalRounds)
+					zoneRate := float64(ec.anyRnds) / float64(totalRounds)
 					if zoneRate > 0 {
 						saferFactor = math.Round((deadliestRate/zoneRate)*10.0) / 10.0
 					}
@@ -846,21 +921,21 @@ func BuildMapSafetyProfile(
 			}
 			chosen = append(chosen, SafeZone{
 				Rank:             len(chosen) + 1,
-				X:                sc.x,
-				Y:                sc.y,
-				AreaName:         ResolveZoneLabel(mapKey, sc.x, sc.y, erroCoords, mask),
-				SurvivalPct:      safePct(anyRnds, totalRounds),
-				DeathFreePct:     safePct(dRnds, totalRounds),
-				ExplosionFreePct: safePct(eRnds, totalRounds),
-				EMPFreePct:       safePct(mRnds, totalRounds),
-				HazardFreePct:    safePct(hazRnds, totalRounds),
-				Deaths:           dCnt,
-				Explosions:       eCnt,
-				EMPs:             mCnt,
-				IncidentRounds:   anyRnds,
-				DeathRounds:      dRnds,
-				ExplosionRounds:  eRnds,
-				EMPRounds:        mRnds,
+				X:                ec.sc.x,
+				Y:                ec.sc.y,
+				AreaName:         ResolveZoneLabel(mapKey, ec.sc.x, ec.sc.y, erroCoords, mask),
+				SurvivalPct:      safePct(ec.anyRnds, totalRounds),
+				DeathFreePct:     safePct(ec.dRnds, totalRounds),
+				ExplosionFreePct: safePct(ec.eRnds, totalRounds),
+				EMPFreePct:       safePct(ec.mRnds, totalRounds),
+				HazardFreePct:    safePct(ec.hazRnds, totalRounds),
+				Deaths:           ec.dCnt,
+				Explosions:       ec.eCnt,
+				EMPs:             ec.mCnt,
+				IncidentRounds:   ec.anyRnds,
+				DeathRounds:      ec.dRnds,
+				ExplosionRounds:  ec.eRnds,
+				EMPRounds:        ec.mRnds,
 				SaferFactor:      saferFactor,
 				CalmStreak:       calmStreak,
 			})
@@ -934,12 +1009,25 @@ func BuildMapSafetyProfile(
 				incRnds = totalRounds
 			}
 			ruName := TranslateAreaName(rm.RawName)
+			totalDeaths := rm.TotalDeaths
+			if len(rm.RoundDeathCounts) > 0 {
+				filtered := 0
+				for rid, cnt := range rm.RoundDeathCounts {
+					if len(validRounds) > 0 && rid > 0 {
+						if _, ok := validRounds[rid]; !ok {
+							continue
+						}
+					}
+					filtered += cnt
+				}
+				totalDeaths = filtered
+			}
 			stat := SafeRoomStat{
 				Name:             ruName,
 				RawName:          rm.RawName,
 				X:                rm.CentroidX,
 				Y:                rm.CentroidY,
-				TotalDeaths:      rm.TotalDeaths,
+				TotalDeaths:      totalDeaths,
 				DeathRounds:      deathRnds,
 				NearbyExplosions: eCnt,
 				NearbyEMPs:       mCnt,

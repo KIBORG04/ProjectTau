@@ -268,7 +268,7 @@ func (s *CommunityStats) add(table string, cols map[string]int, row []string) {
 func (s *CommunityStats) finalize() {
 	sort.Slice(s.Monthly, func(i, j int) bool { return s.Monthly[i].Month < s.Monthly[j].Month })
 	sort.Slice(s.Cohorts, func(i, j int) bool { return s.Cohorts[i].Joined < s.Cohorts[j].Joined })
-	if s.PrevYearNewPlayers == 0 && s.prevYearCohortNew > 0 {
+	if s.prevYearCohortNew > 0 {
 		s.PrevYearNewPlayers = s.prevYearCohortNew
 	}
 	if s.Bans != nil && len(s.Bans.ByJobDetail) > 0 {
