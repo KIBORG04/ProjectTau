@@ -155,7 +155,7 @@ func TestFillPlayerRankingsLeaderScope(t *testing.T) {
 		"Работяга года (смены)":  "(alphastrike9)",
 		"Богатейший чек смены":   "(richckey)",
 		"Губка для урона":        "(tankckey)",
-		"Награды и ачивки года":  "(medalckey)",
+		"Медали и ачивки года":   "(medalckey)",
 		"Активность на рольках":  "(traitorckey)",
 		"Гладиатор Арены (EORG)": "(на первом месте 2)",
 	} {
@@ -177,7 +177,7 @@ func TestFillPlayerRankingsLeaderScope(t *testing.T) {
 		"Работяга года (смены)": "(Wally Tudor)",
 		"Богатейший чек смены":  "(Richie Rich)",
 		"Губка для урона":       "(Damage Sponge)",
-		"Награды и ачивки года": "(Hero Name)",
+		"Медали и ачивки года":  "(Hero Name)",
 	} {
 		item := find(charResp.Rankings, title)
 		if item == nil || !strings.Contains(item.LeaderLabel, want) {

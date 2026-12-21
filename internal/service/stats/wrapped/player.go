@@ -3067,7 +3067,7 @@ func fillPlayerRankingsAndBenchmarksScoped(year int, resp *PlayerWrappedResponse
 		items = append(items, *item)
 	}
 	awardsTotal := len(resp.Targeted.Medals) + len(resp.Targeted.Achievements)
-	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, awardsTotalDist, "", true); item != nil {
+	if item := addIntRank("social", "Медали и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, awardsTotalDist, "", true); item != nil {
 		items = append(items, *item)
 	}
 
