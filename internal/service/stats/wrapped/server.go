@@ -584,6 +584,7 @@ func computeAndStoreServerWrapped(year int, progress Progress, preview Preview) 
 		fillServerDemocracy(resp, dateFrom, dateTo, bounds)
 		progress.start(6, serverPhases, "hall")
 		fillServerHallOfFame(resp, year, dateFrom, dateTo, bounds)
+		enrichLastPhraseAreas(resp.HallOfFame.LastPhrases, erroBundle)
 	}, func(progress Progress) {
 		progress.start(7, serverPhases, "manifest")
 		rankingErr = fillPercentileDistributions(year, dateFrom, dateTo, bounds, dists, &jobs, &nomChars, progress)

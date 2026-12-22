@@ -131,3 +131,16 @@ test("chooseTileZoomLevel and visibleTileRange handle boundaries", () => {
     assert.deepStrictEqual({ ...api.visibleTileRange(-10, -10, 64, 3) }, { grid: 32, span: 32, tx0: 0, ty0: 0, tx1: 1, ty1: 1 });
     assert.deepStrictEqual({ ...api.visibleTileRange(990, 990, 100, 3) }, { grid: 32, span: 32, tx0: 30, ty0: 30, tx1: 31, ty1: 31 });
 });
+
+test("visibleTileRangeRect handles rectangular viewports and edge clamping", () => {
+    assert.deepStrictEqual({ ...api.visibleTileRangeRect(128, 256, 256, 256, 1) }, { grid: 8, span: 128, tx0: 1, ty0: 2, tx1: 2, ty1: 3 });
+    assert.deepStrictEqual({ ...api.visibleTileRangeRect(64, 256, 320, 64, 1) }, { grid: 8, span: 128, tx0: 0, ty0: 2, tx1: 2, ty1: 2 });
+    assert.deepStrictEqual({ ...api.visibleTileRangeRect(-20, 1000, 120, 100, 2) }, { grid: 16, span: 64, tx0: 0, ty0: 15, tx1: 1, ty1: 15 });
+});
+
+test("computeCenteredViewport centers and clamps inside 1024x1024 bounds", () => {
+    assert.deepStrictEqual({ ...api.computeCenteredViewport(512, 512, 160, 80) }, { viewX: 432, viewY: 472, viewW: 160, viewH: 80 });
+    assert.deepStrictEqual({ ...api.computeCenteredViewport(10, 15, 120, 80) }, { viewX: 0, viewY: 0, viewW: 120, viewH: 80 });
+    assert.deepStrictEqual({ ...api.computeCenteredViewport(1020, 1010, 120, 80) }, { viewX: 904, viewY: 944, viewW: 120, viewH: 80 });
+    assert.deepStrictEqual({ ...api.computeCenteredViewport(500, 500, 2000, 1500) }, { viewX: 0, viewY: 0, viewW: 1024, viewH: 1024 });
+});

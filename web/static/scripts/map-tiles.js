@@ -162,13 +162,25 @@
     }
 
     function visibleTileRange(viewX, viewY, viewSize, z) {
+        return visibleTileRangeRect(viewX, viewY, viewSize, viewSize, z);
+    }
+
+    function visibleTileRangeRect(viewX, viewY, viewW, viewH, z) {
         const grid = 1 << (z + 2);
         const span = 1024 / grid;
         const tx0 = Math.max(0, Math.floor(viewX / span));
         const ty0 = Math.max(0, Math.floor(viewY / span));
-        const tx1 = Math.min(grid - 1, Math.ceil((viewX + viewSize) / span) - 1);
-        const ty1 = Math.min(grid - 1, Math.ceil((viewY + viewSize) / span) - 1);
+        const tx1 = Math.min(grid - 1, Math.ceil((viewX + viewW) / span) - 1);
+        const ty1 = Math.min(grid - 1, Math.ceil((viewY + viewH) / span) - 1);
         return { grid, span, tx0, ty0, tx1, ty1 };
+    }
+
+    function computeCenteredViewport(cx, cy, viewW, viewH) {
+        const w = Math.max(1, Math.min(1024, Number(viewW) || 1));
+        const h = Math.max(1, Math.min(1024, Number(viewH) || 1));
+        const viewX = Math.max(0, Math.min(1024 - w, cx - w / 2));
+        const viewY = Math.max(0, Math.min(1024 - h, cy - h / 2));
+        return { viewX, viewY, viewW: w, viewH: h };
     }
 
     function createTileImageCache(maxEntries = 96) {
@@ -238,5 +250,7 @@
     root.resolveTileMapFromManifest = resolveTileMapFromManifest;
     root.chooseTileZoomLevel = chooseTileZoomLevel;
     root.visibleTileRange = visibleTileRange;
+    root.visibleTileRangeRect = visibleTileRangeRect;
+    root.computeCenteredViewport = computeCenteredViewport;
     root.createTileImageCache = createTileImageCache;
 })(typeof globalThis !== "undefined" ? globalThis : this);

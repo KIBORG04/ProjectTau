@@ -36,6 +36,7 @@
         nanomapCache: {},
         mapTilesManifest: null,
         phraseDeck: [],
+        renderedQuoteBatches: { srv: [], plr: [] },
         srvAwardsFilter: "all",
         srvAwardsQuery: "",
         banJobsMode: "single",
@@ -64,11 +65,23 @@
         prometheus: { x: 145, y: 155, size: 700 },
     };
 
+    const STATION_FALLBACK_MAP_URLS = {
+        box: "/web/static/images/nanomap_exodus_1.png",
+        gamma: "/web/static/images/nanomap_gamma_1.png",
+        falcon: "/web/static/images/nanomap_falcon_1.png",
+        prometheus: "/web/static/images/nanomap_prometheus_1.png",
+    };
+
     const srvCam = createHeatmapCam("srv");
     const plrCam = createHeatmapCam("plr");
-    const mapTileCache = typeof createTileImageCache === "function" ? createTileImageCache(96) : null;
+    const qmdCam = createHeatmapCam("qmd");
+    const mapTileCache = typeof createTileImageCache === "function" ? createTileImageCache(160) : null;
     let srvRedrawRaf = 0;
     let plrRedrawRaf = 0;
+    let quoteMapRedrawRaf = 0;
+    let qmdRedrawRaf = 0;
+    let quoteMapResizeTimer = 0;
+    const qmdState = { scope: "", quote: null, year: 0 };
 
     function activeTileMap(mapKey, year) {
         if (typeof resolveTileMapFromManifest !== "function" || !state.mapTilesManifest) return null;
@@ -552,6 +565,17 @@
                         renderPlayerDeathMap(pm.points, pm.image_url, pm.title, pm.map_key, getPlayerDeathMapHotspots(pm));
                     }
                 }
+                redrawVisibleQuoteMaps();
+                if (qmdState.quote) {
+                    const dlg = document.getElementById("quote-map-dialog");
+                    if (dlg && dlg.open) {
+                        const qTileMap = activeTileMap(qmdState.quote.map_key, qmdState.year);
+                        if (qTileMap) {
+                            qmdCam.setMap(qmdState.quote.map_key, false, qTileMap);
+                        }
+                        drawQuoteMapDialogFrame();
+                    }
+                }
             }
         } catch (e) {
             // Silent fallback to static nanomap PNGs.
@@ -836,6 +860,7 @@
         });
 
         $("#btn-mode-server").on("click", async function () {
+            closeQuoteMapDialog();
             state.mode = "server";
             syncModeButtons();
             if (state.serverData && state.serverData.year === state.year) {
@@ -843,12 +868,14 @@
                 $("#server-dashboard").removeClass("d-none");
                 syncActionButtons(false);
                 syncDossierToc();
+                redrawVisibleQuoteMaps();
             } else {
                 await loadServerWrapped(state.year);
             }
         });
 
         $("#btn-mode-player").on("click", function () {
+            closeQuoteMapDialog();
             state.mode = "player";
             syncModeButtons();
             if (state.playerData && state.playerData.year === state.year) {
@@ -858,6 +885,7 @@
                 syncActionButtons(true);
                 syncDossierToc();
                 drawPoster();
+                redrawVisibleQuoteMaps();
             } else {
                 syncActionButtons(false);
                 syncDossierToc();
@@ -1246,6 +1274,7 @@
         });
 
         initScrollTopButton();
+        bindQuoteMapDialog();
     }
 
     function initScrollTopButton() {
@@ -1491,6 +1520,7 @@
     }
 
     async function loadServerWrapped(year) {
+        closeQuoteMapDialog();
         setLoading(true);
         const id = reportId;
         $("#server-dashboard").addClass("d-none");
@@ -1506,6 +1536,7 @@
             renderServerDashboard(data);
             setLoading(false);
             $("#server-dashboard").removeClass("d-none");
+            redrawVisibleQuoteMaps();
             syncActionButtons(false);
             syncDossierToc();
         } catch (xhr) {
@@ -1515,6 +1546,7 @@
     }
 
     async function loadPlayerWrapped(ckey, chars) {
+        closeQuoteMapDialog();
         const year = state.year;
         setLoading(true);
         const id = reportId;
@@ -1536,6 +1568,7 @@
             setLoading(false);
             $("#player-dashboard").removeClass("d-none");
             syncBioFlavorOverflow();
+            redrawVisibleQuoteMaps();
             syncActionButtons(true);
             syncDossierToc();
             drawPoster();
@@ -2826,16 +2859,472 @@
         return id > 0 ? `<card-vote kind="${kind}" source-id="${id}"></card-vote>` : "";
     }
 
+    function quoteHasValidMap(q) {
+        return !!(
+            q &&
+            q.map_key &&
+            STATION_FALLBACK_MAP_URLS[q.map_key] &&
+            q.death_x >= 1 && q.death_x <= 255 &&
+            q.death_y >= 1 && q.death_y <= 255
+        );
+    }
+
+    function quoteAreaLabel(q) {
+        if (q.area_name) return q.area_name;
+        if (q.map_name) return q.map_name.replace(/ Station$/, "");
+        return q.map_key || "";
+    }
+
+    function drawRectBaseMapLayer(ctx, cw, ch, viewX, viewY, viewW, viewH, img, tileMap, maxZCap, onTileLoaded) {
+        ctx.fillStyle = "#050a10";
+        ctx.fillRect(0, 0, cw, ch);
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = !!tileMap && Math.min(viewW, viewH) > 512;
+        ctx.drawImage(img, viewX, viewY, viewW, viewH, 0, 0, cw, ch);
+        ctx.restore();
+
+        if (!tileMap || !mapTileCache || typeof chooseTileZoomLevel !== "function" || typeof visibleTileRangeRect !== "function") {
+            return;
+        }
+        const cap = Number.isFinite(maxZCap) ? Math.min(tileMap.maxZoom, maxZCap) : tileMap.maxZoom;
+        const targetZ = chooseTileZoomLevel(Math.min(viewW, viewH), cap);
+        if (targetZ < 1) return;
+
+        const scaleX = cw / viewW;
+        const scaleY = ch / viewH;
+        const drawZoomLevel = (z, requestMissing) => {
+            const range = visibleTileRangeRect(viewX, viewY, viewW, viewH, z);
+            for (let ty = range.ty0; ty <= range.ty1; ty++) {
+                for (let tx = range.tx0; tx <= range.tx1; tx++) {
+                    if (!tileMap.hasTile(z, tx, ty)) continue;
+                    const url = tileMap.tileUrl(z, tx, ty);
+                    const ready = mapTileCache.getReady(url);
+                    if (ready) {
+                        const x0 = Math.round((tx * range.span - viewX) * scaleX);
+                        const y0 = Math.round((ty * range.span - viewY) * scaleY);
+                        const x1 = Math.round(((tx + 1) * range.span - viewX) * scaleX);
+                        const y1 = Math.round(((ty + 1) * range.span - viewY) * scaleY);
+                        const dw = x1 - x0;
+                        const dh = y1 - y0;
+                        if (dw <= 0 || dh <= 0) continue;
+                        ctx.save();
+                        ctx.imageSmoothingEnabled = Math.min(dw, dh) < tileMap.tileSize;
+                        ctx.drawImage(ready, x0, y0, dw, dh);
+                        ctx.restore();
+                    } else if (requestMissing) {
+                        mapTileCache.request(url, onTileLoaded);
+                    }
+                }
+            }
+        };
+
+        if (targetZ > 1) {
+            drawZoomLevel(targetZ - 1, false);
+        }
+        drawZoomLevel(targetZ, true);
+    }
+
+    function drawDeathReticle(ctx, sx, sy, scaleFactor = 1) {
+        const s = scaleFactor || 1;
+        ctx.save();
+        const halo = ctx.createRadialGradient(sx, sy, 2 * s, sx, sy, 26 * s);
+        halo.addColorStop(0, "rgba(248, 113, 113, 0.34)");
+        halo.addColorStop(0.6, "rgba(239, 68, 68, 0.14)");
+        halo.addColorStop(1, "rgba(239, 68, 68, 0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 26 * s, 0, Math.PI * 2);
+        ctx.fill();
+
+        const r = 11 * s;
+        const inner = 5.5 * s;
+        const outer = 16.5 * s;
+
+        const drawStroke = (color, width) => {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.beginPath();
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+            ctx.moveTo(sx - outer, sy); ctx.lineTo(sx - inner, sy);
+            ctx.moveTo(sx + inner, sy); ctx.lineTo(sx + outer, sy);
+            ctx.moveTo(sx, sy - outer); ctx.lineTo(sx, sy - inner);
+            ctx.moveTo(sx, sy + inner); ctx.lineTo(sx, sy + outer);
+            ctx.stroke();
+        };
+
+        drawStroke("rgba(6, 12, 20, 0.9)", 4.6 * s);
+        drawStroke("#f87171", 2.2 * s);
+
+        ctx.fillStyle = "rgba(6, 12, 20, 0.9)";
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.6 * s, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#fff5f5";
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2.0 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    function scheduleQuoteMapsRedraw() {
+        if (quoteMapRedrawRaf) return;
+        quoteMapRedrawRaf = requestAnimationFrame(() => {
+            quoteMapRedrawRaf = 0;
+            redrawVisibleQuoteMaps();
+        });
+    }
+
+    function renderQuoteMapCanvas(canvas, q, year, scope) {
+        if (!canvas || !quoteHasValidMap(q)) return;
+        const rect = canvas.getBoundingClientRect();
+        const fallbackW = scope === "plr" ? 320 : 126;
+        const fallbackH = scope === "plr" ? 108 : 126;
+        const cssW = rect.width > 10 ? rect.width : fallbackW;
+        const cssH = rect.height > 10 ? rect.height : fallbackH;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const targetW = Math.max(64, Math.round(cssW * dpr));
+        const targetH = Math.max(64, Math.round(cssH * dpr));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+        }
+
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const tileMap = activeTileMap(q.map_key, year);
+        const fallbackUrl = STATION_FALLBACK_MAP_URLS[q.map_key];
+        const targetUrl = tileMap ? tileMap.overviewUrl : fallbackUrl;
+
+        loadNanomap(targetUrl, img => {
+            if (!canvas.isConnected) return;
+            const usedTileMap = tileMap && img.src.includes(tileMap.overviewUrl) ? tileMap : null;
+            const proj = activeProjection(usedTileMap);
+            const cw = canvas.width;
+            const ch = canvas.height;
+            const aspect = cw / Math.max(1, ch);
+
+            let viewW, viewH;
+            if (aspect <= 1.25) {
+                viewW = 60;
+                viewH = 60 / Math.max(0.5, aspect);
+            } else {
+                viewH = 52;
+                viewW = Math.min(132, 52 * aspect);
+            }
+
+            const cx = proj.tileCenterX(q.death_x);
+            const cy = proj.tileCenterY(q.death_y);
+            const vp = typeof computeCenteredViewport === "function"
+                ? computeCenteredViewport(cx, cy, viewW, viewH)
+                : {
+                    viewX: Math.max(0, Math.min(1024 - viewW, cx - viewW / 2)),
+                    viewY: Math.max(0, Math.min(1024 - viewH, cy - viewH / 2)),
+                    viewW,
+                    viewH,
+                };
+
+            drawRectBaseMapLayer(ctx, cw, ch, vp.viewX, vp.viewY, vp.viewW, vp.viewH, img, usedTileMap, 2, scheduleQuoteMapsRedraw);
+
+            // Subtle CRT atmosphere wash + edge vignette
+            ctx.fillStyle = "rgba(4, 9, 16, 0.14)";
+            ctx.fillRect(0, 0, cw, ch);
+
+            const vig = ctx.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.28, cw / 2, ch / 2, Math.max(cw, ch) * 0.72);
+            vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+            vig.addColorStop(1, "rgba(4, 9, 16, 0.42)");
+            ctx.fillStyle = vig;
+            ctx.fillRect(0, 0, cw, ch);
+
+            // Minimal corner brackets matching NANOMAP radar console
+            const pad = Math.round(7 * dpr);
+            const len = Math.round(10 * dpr);
+            ctx.strokeStyle = "rgba(119, 205, 255, 0.45)";
+            ctx.lineWidth = Math.max(1, 1.3 * dpr);
+            ctx.beginPath();
+            ctx.moveTo(pad, pad + len); ctx.lineTo(pad, pad); ctx.lineTo(pad + len, pad);
+            ctx.moveTo(cw - pad - len, pad); ctx.lineTo(cw - pad, pad); ctx.lineTo(cw - pad, pad + len);
+            ctx.moveTo(pad, ch - pad - len); ctx.lineTo(pad, ch - pad); ctx.lineTo(pad + len, ch - pad);
+            ctx.moveTo(cw - pad - len, ch - pad); ctx.lineTo(cw - pad, ch - pad); ctx.lineTo(cw - pad, ch - pad - len);
+            ctx.stroke();
+
+            const sx = (cx - vp.viewX) * (cw / vp.viewW);
+            const sy = (cy - vp.viewY) * (ch / vp.viewH);
+            const reticleScale = dpr * (aspect <= 1.25 ? 0.92 : 0.88);
+            drawDeathReticle(ctx, sx, sy, reticleScale);
+        }, fallbackUrl);
+    }
+
+    function renderQuoteMapCanvases(scope) {
+        const container = document.getElementById(`${scope}-last-phrases`);
+        if (!container) return;
+        const batch = state.renderedQuoteBatches[scope] || [];
+        const year = scope === "srv"
+            ? (state.serverData?.year || state.year)
+            : (state.playerData?.year || state.year);
+        container.querySelectorAll(".quote-map-shot").forEach(btn => {
+            const idx = parseInt(btn.dataset.quoteIdx, 10);
+            const canvas = btn.querySelector(".quote-map-canvas");
+            const q = batch[idx];
+            if (canvas && q && quoteHasValidMap(q)) {
+                renderQuoteMapCanvas(canvas, q, year, scope);
+            }
+        });
+    }
+
+    function redrawVisibleQuoteMaps() {
+        const srvDash = document.getElementById("server-dashboard");
+        if (srvDash && !srvDash.classList.contains("d-none")) {
+            renderQuoteMapCanvases("srv");
+        }
+        const plrDash = document.getElementById("player-dashboard");
+        if (plrDash && !plrDash.classList.contains("d-none")) {
+            renderQuoteMapCanvases("plr");
+        }
+    }
+
+    function scheduleQmdRedraw() {
+        if (qmdRedrawRaf) return;
+        qmdRedrawRaf = requestAnimationFrame(() => {
+            qmdRedrawRaf = 0;
+            drawQuoteMapDialogFrame();
+        });
+    }
+
+    function drawQuoteMapDialogFrame() {
+        const q = qmdState.quote;
+        const canvas = document.getElementById("qmd-canvas");
+        if (!canvas || !q || !quoteHasValidMap(q)) return;
+        const ctx = canvas.getContext("2d");
+        const tileMap = activeTileMap(q.map_key, qmdState.year);
+        const fallbackUrl = STATION_FALLBACK_MAP_URLS[q.map_key];
+        const targetUrl = tileMap ? tileMap.overviewUrl : fallbackUrl;
+
+        loadNanomap(targetUrl, img => {
+            if (!qmdState.quote || qmdState.quote !== q) return;
+            const usedTileMap = tileMap && img.src.includes(tileMap.overviewUrl) ? tileMap : null;
+            const usedProj = activeProjection(usedTileMap);
+            drawBaseMapLayer(ctx, qmdCam, img, usedTileMap, scheduleQmdRedraw);
+
+            ctx.fillStyle = usedTileMap && qmdCam.viewSize <= 384 ? "rgba(4, 9, 16, 0.12)" : "rgba(4, 9, 16, 0.22)";
+            ctx.fillRect(0, 0, 1024, 1024);
+
+            drawTacticalGrid(ctx, qmdCam, usedProj);
+
+            const scale = 1024 / qmdCam.viewSize;
+            const sx = (usedProj.tileCenterX(q.death_x) - qmdCam.viewX) * scale;
+            const sy = (usedProj.tileCenterY(q.death_y) - qmdCam.viewY) * scale;
+            drawDeathReticle(ctx, sx, sy, 1.85);
+            const zoom = qmdCam.baseSize / Math.max(1, qmdCam.viewSize);
+            $("#qmd-zoom-label").text(`${fmtDec(zoom, 1)}×`);
+            $("#btn-qmd-full").toggleClass("active", qmdCam.viewSize >= qmdCam.baseSize - 1);
+            $("#btn-qmd-center").toggleClass("active", qmdCam.viewSize < qmdCam.baseSize - 1);
+        }, fallbackUrl);
+    }
+
+    function closeQuoteMapDialog() {
+        const dlg = document.getElementById("quote-map-dialog");
+        if (dlg && dlg.open) {
+            dlg.close();
+        }
+        qmdState.quote = null;
+        qmdState.scope = "";
+    }
+
+    function openQuoteMapDialog(scope, q) {
+        const dlg = document.getElementById("quote-map-dialog");
+        if (!dlg || !quoteHasValidMap(q)) return;
+
+        const year = scope === "srv"
+            ? (state.serverData?.year || state.year)
+            : (state.playerData?.year || state.year);
+        qmdState.scope = scope;
+        qmdState.quote = q;
+        qmdState.year = year;
+
+        const area = quoteAreaLabel(q);
+        const mapTitle = q.map_name || q.map_key;
+        $("#qmd-title").text(area ? `${mapTitle} · ${area}` : `${mapTitle} (Z=2)`);
+        $("#qmd-coords").text(`X ${q.death_x} · Y ${q.death_y} · Z 2`);
+        $("#qmd-quote").text(`«${q.text}»`);
+
+        const metaParts = [];
+        if (q.author) metaParts.push(`<b>${esc(q.author)}</b>`);
+        if (q.role) metaParts.push(esc(translateBanJob(q.role)));
+        if (q.damage_type) {
+            metaParts.push(`<span class="quote-damage">${esc(damageNames.get(q.damage_type) || q.damage_type)} · ${fmtNum(q.damage_value)}</span>`);
+        }
+        if (q.attacker) {
+            metaParts.push(`атака: <b>${esc(q.attacker)}</b>${q.attacker_role ? ` (${esc(translateBanJob(q.attacker_role))})` : ""}`);
+        }
+        if (q.round_id) {
+            metaParts.push(`<a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a>`);
+        }
+        if (q.date) metaParts.push(esc(q.date));
+        $("#qmd-meta").html(metaParts.join(" · "));
+
+        const canLocate = scope === "srv"
+            ? !!(state.serverData?.heatmap?.maps || []).some(m => m.map_key === q.map_key)
+            : !!(state.playerData?.deaths?.death_maps || []).some(m => m.map_key === q.map_key && m.points?.length);
+        $("#btn-qmd-locate").toggleClass("d-none", !canLocate);
+
+        const tileMap = activeTileMap(q.map_key, year);
+        qmdCam.frameMode = "station";
+        qmdCam.setMap(q.map_key, false, tileMap);
+        qmdCam.zoomToTile(q.death_x, q.death_y, tileMap ? 72 : 128, tileMap);
+
+        if (typeof dlg.showModal === "function") {
+            if (!dlg.open) dlg.showModal();
+        } else {
+            dlg.setAttribute("open", "");
+        }
+        drawQuoteMapDialogFrame();
+    }
+
+    function bindQuoteMapDialog() {
+        const dlg = document.getElementById("quote-map-dialog");
+        const canvas = document.getElementById("qmd-canvas");
+        if (!dlg || !canvas) return;
+
+        $(document).on("click", ".quote-map-shot", function () {
+            const scope = $(this).data("quote-scope");
+            const idx = parseInt($(this).data("quote-idx"), 10);
+            const q = (state.renderedQuoteBatches[scope] || [])[idx];
+            if (q && quoteHasValidMap(q)) {
+                openQuoteMapDialog(scope, q);
+            }
+        });
+
+        $("#btn-qmd-close").on("click", closeQuoteMapDialog);
+        dlg.addEventListener("close", () => {
+            qmdState.quote = null;
+            qmdState.scope = "";
+        });
+        dlg.addEventListener("click", e => {
+            if (e.target === dlg) closeQuoteMapDialog();
+        });
+
+        $("#btn-qmd-zoom-in").on("click", () => {
+            qmdCam.zoomAt(0.5, 0.5, 0.72);
+            drawQuoteMapDialogFrame();
+        });
+        $("#btn-qmd-zoom-out").on("click", () => {
+            qmdCam.zoomAt(0.5, 0.5, 1.38);
+            drawQuoteMapDialogFrame();
+        });
+        $("#btn-qmd-center").on("click", () => {
+            const q = qmdState.quote;
+            if (!q) return;
+            const tileMap = activeTileMap(q.map_key, qmdState.year);
+            qmdCam.frameMode = "station";
+            qmdCam.zoomToTile(q.death_x, q.death_y, tileMap ? 72 : 128, tileMap);
+            drawQuoteMapDialogFrame();
+        });
+        $("#btn-qmd-full").on("click", () => {
+            const q = qmdState.quote;
+            if (!q) return;
+            const tileMap = activeTileMap(q.map_key, qmdState.year);
+            qmdCam.frameMode = "station";
+            qmdCam.setMap(q.map_key, true, tileMap);
+            drawQuoteMapDialogFrame();
+        });
+
+        $("#btn-qmd-locate").on("click", () => {
+            const q = qmdState.quote;
+            const scope = qmdState.scope;
+            if (!q) return;
+            closeQuoteMapDialog();
+            if (scope === "srv" && state.serverData?.heatmap) {
+                const tileMap = activeTileMap(q.map_key, state.serverData.year || state.year);
+                state.heatmapMapKey = q.map_key;
+                state.heatmapMode = "deaths";
+                state.heatmapSubFilter = "all";
+                state.heatmapActiveHotspot = -1;
+                syncHeatmapLayerButtons("deaths");
+                srvCam.frameMode = "station";
+                srvCam.setMap(q.map_key, false, tileMap);
+                srvCam.zoomToTile(q.death_x, q.death_y, tileMap ? 128 : 200, tileMap);
+                srvCam.hoverTile = { x: q.death_x, y: q.death_y };
+                renderServerHeatmap(state.serverData.heatmap);
+                const el = document.querySelector(".heatmap-console");
+                if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+            } else if (scope === "plr" && state.playerData?.deaths) {
+                const tileMap = activeTileMap(q.map_key, state.playerData.year || state.year);
+                state.playerHeatmapMapKey = q.map_key;
+                state.playerHeatmapActiveHotspot = -1;
+                const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                const hotspots = getPlayerDeathMapHotspots(pm);
+                plrCam.frameMode = "station";
+                plrCam.setMap(q.map_key, false, tileMap);
+                plrCam.zoomToTile(q.death_x, q.death_y, tileMap ? 128 : 200, tileMap);
+                plrCam.hoverTile = { x: q.death_x, y: q.death_y };
+                renderPlayerDeathMapControls(state.playerData.deaths, pm);
+                drawPlayerDeathMapFrame(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
+                const el = document.getElementById("plr-hm-wrap");
+                if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+        });
+
+        // Pointer drag pan & wheel zoom on dialog canvas
+        let activePtrId = null;
+        let lastX = 0;
+        let lastY = 0;
+        canvas.addEventListener("pointerdown", e => {
+            if (e.button !== 0 && e.pointerType === "mouse") return;
+            activePtrId = e.pointerId;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            canvas.setPointerCapture(e.pointerId);
+            canvas.classList.add("is-dragging");
+        });
+        canvas.addEventListener("pointermove", e => {
+            if (activePtrId !== e.pointerId) return;
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const dxNorm = (e.clientX - lastX) / rect.width;
+            const dyNorm = (e.clientY - lastY) / rect.height;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            qmdCam.panBy(dxNorm, dyNorm);
+            drawQuoteMapDialogFrame();
+        });
+        const endDrag = e => {
+            if (activePtrId !== e.pointerId) return;
+            activePtrId = null;
+            canvas.classList.remove("is-dragging");
+        };
+        canvas.addEventListener("pointerup", endDrag);
+        canvas.addEventListener("pointercancel", endDrag);
+        canvas.addEventListener("wheel", e => {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+            qmdCam.zoomAt(normX, normY, e.deltaY < 0 ? 0.82 : 1.22);
+            drawQuoteMapDialogFrame();
+        }, { passive: false });
+
+        window.addEventListener("resize", () => {
+            clearTimeout(quoteMapResizeTimer);
+            quoteMapResizeTimer = setTimeout(redrawVisibleQuoteMaps, 140);
+        }, { passive: true });
+    }
+
     function renderQuoteBatch(scope, list, deck, animate, total = list.length) {
         const size = 4;
         const notes = $(`#${scope}-last-phrases`);
         $(`#btn-shuffle-${scope}-phrases`).toggleClass("d-none", list.length <= size);
         $(`#${scope}-phrases-counter`).text(list.length ? `В журнале · ${fmtNum(total)}` : "");
         if (!list.length) {
+            state.renderedQuoteBatches[scope] = [];
             notes.text("Предсмертных фраз не найдено.");
             return;
         }
-        notes.html(nextQuotes(list, deck, size).map(q => {
+        const batch = nextQuotes(list, deck, size);
+        state.renderedQuoteBatches[scope] = batch;
+        notes.html(batch.map((q, idx) => {
             const author = scope === "srv"
                 ? `<button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</button>`
                 : `<b>${esc(q.author)}</b>`;
@@ -2843,8 +3332,25 @@
             const attacker = q.attacker
                 ? `<span>Последняя атака · <b>${esc(q.attacker)}</b>${q.attacker_role ? ` (${esc(translateBanJob(q.attacker_role))})` : ""}</span>`
                 : "";
-            return `<figure class="quote-slip${animate ? " quote-slip-new" : ""}">
+            const hasMap = quoteHasValidMap(q);
+            const mapShot = hasMap ? (() => {
+                const areaLabel = quoteAreaLabel(q);
+                const mapName = q.map_name || q.map_key;
+                const tooltip = `${mapName} · ${areaLabel} (${q.death_x}, ${q.death_y}) — открыть фрагмент карты`;
+                return `<button type="button" class="quote-map-shot" data-quote-scope="${scope}" data-quote-idx="${idx}" aria-label="${esc(tooltip)}" title="${esc(tooltip)}">
+                    <span class="quote-map-screen">
+                        <canvas class="quote-map-canvas" width="256" height="256" aria-hidden="true"></canvas>
+                        <span class="quote-map-expand" aria-hidden="true"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></span>
+                        <span class="quote-map-tag">
+                            <span class="quote-map-area">${esc(areaLabel)}</span>
+                            <span class="quote-map-xy">${q.death_x},${q.death_y}</span>
+                        </span>
+                    </span>
+                </button>`;
+            })() : "";
+            return `<figure class="quote-slip${animate ? " quote-slip-new" : ""}${hasMap ? " has-map-shot" : ""}">
                 <blockquote>${voteFor("phrase", q)}«${esc(q.text)}»</blockquote>
+                ${mapShot}
                 <figcaption>
                     <div class="quote-byline">${author}${q.role ? `<span>${esc(translateBanJob(q.role))}</span>` : ""}
                         <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a><time>${esc(q.date)}</time>
@@ -2853,6 +3359,7 @@
                 </figcaption>
             </figure>`;
         }).join(""));
+        renderQuoteMapCanvases(scope);
     }
 
     function renderServerQuotes(animate = false) {

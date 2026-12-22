@@ -194,6 +194,11 @@ type QuoteItem struct {
 	DamageValue  float64 `json:"damage_value,omitempty"`
 	Attacker     string  `json:"attacker,omitempty"`
 	AttackerRole string  `json:"attacker_role,omitempty"`
+	MapKey       string  `json:"map_key,omitempty"`
+	MapName      string  `json:"map_name,omitempty"`
+	DeathX       int     `json:"death_x,omitempty"`
+	DeathY       int     `json:"death_y,omitempty"`
+	AreaName     string  `json:"area_name,omitempty"`
 	RoundID      int32   `json:"round_id"`
 	Date         string  `json:"date"`
 	Author       string  `json:"author"`

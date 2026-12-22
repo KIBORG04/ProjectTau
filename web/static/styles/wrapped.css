@@ -4104,6 +4104,371 @@
     margin: .1rem 0 .52rem;
 }
 
+/* ==================== LAST WORDS MINI-RADAR SNAPSHOTS ==================== */
+#srv-last-phrases .quote-slip.has-map-shot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 126px;
+    grid-template-rows: 1fr auto;
+    grid-template-areas:
+        "quote map"
+        "cap map";
+    column-gap: 0.9rem;
+    align-items: start;
+}
+
+#srv-last-phrases .quote-slip.has-map-shot > blockquote {
+    grid-area: quote;
+    min-width: 0;
+}
+
+#srv-last-phrases .quote-slip.has-map-shot > figcaption {
+    grid-area: cap;
+    min-width: 0;
+    align-self: end;
+}
+
+#srv-last-phrases .quote-slip.has-map-shot > .quote-map-shot {
+    grid-area: map;
+    width: 126px;
+    height: 126px;
+    align-self: center;
+}
+
+#srv-last-phrases .quote-slip.has-map-shot .quote-map-xy {
+    display: none;
+}
+
+#plr-last-phrases .quote-slip.has-map-shot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto;
+    grid-template-areas:
+        "quote"
+        "map"
+        "cap";
+    row-gap: 0.55rem;
+}
+
+#plr-last-phrases .quote-slip.has-map-shot > blockquote {
+    grid-area: quote;
+    min-width: 0;
+}
+
+#plr-last-phrases .quote-slip.has-map-shot > .quote-map-shot {
+    grid-area: map;
+    width: 100%;
+    height: 108px;
+}
+
+#plr-last-phrases .quote-slip.has-map-shot > figcaption {
+    grid-area: cap;
+    min-width: 0;
+}
+
+/* Override generic `.quote-slip button` reset */
+.quote-slip .quote-map-shot {
+    display: block;
+    padding: 3px;
+    margin: 0;
+    background: #fbf6e9;
+    border: 1px solid #b9a47e;
+    border-radius: 2px;
+    box-shadow: 0 1px 3px rgba(16, 32, 52, 0.22);
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.quote-slip .quote-map-shot:hover {
+    border-color: #3a6484;
+    box-shadow: 0 3px 9px rgba(16, 32, 52, 0.30);
+    transform: translateY(-1px);
+}
+
+.quote-slip .quote-map-shot:focus-visible {
+    outline: 2px solid #2baaff;
+    outline-offset: 2px;
+    border-color: #2baaff;
+}
+
+.quote-map-screen {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #050a10;
+    border: 1px solid #2e4a62;
+}
+
+.quote-map-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.quote-map-expand {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 18px;
+    height: 18px;
+    display: grid;
+    place-items: center;
+    font-size: 0.58rem;
+    color: #dbeafe;
+    background: rgba(6, 14, 24, 0.72);
+    border: 1px solid rgba(119, 205, 255, 0.35);
+    border-radius: 2px;
+    opacity: 0.65;
+    pointer-events: none;
+    transition: opacity 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.quote-slip .quote-map-shot:hover .quote-map-expand,
+.quote-slip .quote-map-shot:focus-visible .quote-map-expand {
+    opacity: 1;
+    color: #77cdff;
+    border-color: rgba(119, 205, 255, 0.8);
+}
+
+.quote-map-tag {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem;
+    padding: 0.85rem 0.38rem 0.24rem;
+    background: linear-gradient(transparent, rgba(5, 10, 16, 0.90) 60%);
+    font-family: var(--archive-mono);
+    font-size: 0.66rem;
+    line-height: 1.15;
+    color: #e2e8f0;
+    pointer-events: none;
+}
+
+.quote-map-area {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.quote-map-xy {
+    flex-shrink: 0;
+    color: #93c5fd;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 576px) {
+    #srv-last-phrases .quote-slip.has-map-shot {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto auto;
+        grid-template-areas:
+            "quote"
+            "map"
+            "cap";
+        row-gap: 0.6rem;
+    }
+
+    #srv-last-phrases .quote-slip.has-map-shot > .quote-map-shot {
+        width: 100%;
+        height: 110px;
+    }
+
+    #srv-last-phrases .quote-slip.has-map-shot .quote-map-xy {
+        display: inline;
+    }
+}
+
+/* ==================== QUOTE MAP LIGHTBOX DIALOG ==================== */
+.quote-map-dialog {
+    width: min(94vw, 620px);
+    max-width: none;
+    max-height: 92vh;
+    padding: 0;
+    margin: auto;
+    border: 1px solid #466682;
+    border-radius: 3px;
+    background: linear-gradient(180deg, #102030 0%, #09131f 100%);
+    color: #dbeafe;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+}
+
+.quote-map-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.quote-map-dialog::backdrop {
+    background: rgba(5, 10, 16, 0.72);
+    backdrop-filter: blur(2px);
+}
+
+.qmd-header {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.62rem 0.85rem;
+    border-bottom: 1px solid rgba(79, 104, 126, 0.5);
+    font-family: var(--archive-mono);
+    font-size: 0.8rem;
+}
+
+.qmd-title-wrap {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 700;
+    color: #77cdff;
+    letter-spacing: 0.04em;
+}
+
+.qmd-coords {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 0.14rem 0.42rem;
+    font-size: 0.72rem;
+    color: #fecaca;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(248, 113, 113, 0.45);
+    border-radius: 2px;
+    font-variant-numeric: tabular-nums;
+}
+
+.qmd-close {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(70, 102, 130, 0.75);
+    border-radius: 2px;
+    background: rgba(12, 25, 41, 0.85);
+    color: #bfd6ea;
+    cursor: pointer;
+}
+
+.qmd-close:hover,
+.qmd-close:focus-visible {
+    color: #ffffff;
+    border-color: var(--phosphor);
+    background: rgba(43, 170, 255, 0.22);
+}
+
+.qmd-canvas-wrap {
+    position: relative;
+    width: min(100%, 62vh, 520px);
+    aspect-ratio: 1;
+    margin: 0.65rem auto;
+    background: #050a10;
+    border: 1px solid #2e4a62;
+    overflow: hidden;
+}
+
+#qmd-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+}
+
+#qmd-canvas.is-dragging {
+    cursor: grabbing;
+}
+
+.qmd-footer {
+    padding: 0.65rem 0.85rem 0.8rem;
+    border-top: 1px solid rgba(79, 104, 126, 0.45);
+    background: rgba(6, 13, 22, 0.7);
+}
+
+.qmd-quote {
+    margin: 0 0 0.42rem;
+    font: italic 600 clamp(0.95rem, 1.35vw, 1.08rem)/1.32 Georgia, serif;
+    color: #f8fafc;
+    overflow-wrap: anywhere;
+}
+
+.qmd-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.8rem;
+}
+
+.qmd-meta {
+    font-size: 0.78rem;
+    color: #bfd6ea;
+    overflow-wrap: anywhere;
+}
+
+.qmd-meta .quote-damage {
+    color: #fca5a5;
+}
+
+.qmd-meta .wrapped-link {
+    color: #77cdff;
+}
+
+.qmd-locate-btn {
+    flex-shrink: 0;
+    font-family: var(--archive-mono);
+    font-size: 0.74rem;
+    color: #dbeafe;
+    border: 1px solid #466682;
+    background: rgba(12, 25, 41, 0.85);
+    border-radius: 2px;
+}
+
+.qmd-locate-btn:hover,
+.qmd-locate-btn:focus-visible {
+    color: #ffffff;
+    border-color: var(--phosphor);
+    background: rgba(43, 170, 255, 0.22);
+}
+
+@media (max-width: 520px) {
+    .qmd-header {
+        flex-wrap: wrap;
+        gap: 0.4rem 0.5rem;
+    }
+
+    .qmd-coords {
+        margin-left: 0;
+        order: 3;
+    }
+
+    .qmd-close {
+        margin-left: auto;
+    }
+
+    .qmd-canvas-wrap {
+        width: calc(100% - 1rem);
+        margin: 0.5rem auto;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .quote-slip .quote-map-shot,
+    .quote-map-expand {
+        transition: none;
+    }
+    .quote-slip .quote-map-shot:hover {
+        transform: none;
+    }
+}
+
 /* ==================== POSTER PREVIEW ==================== */
 .share-card {
     display: grid;
