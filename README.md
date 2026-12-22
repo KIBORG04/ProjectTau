@@ -23,7 +23,23 @@ git clone https://github.com/KIBORG04/ProjectTau.git
 
 Свои настройки конфигурации вы можете указать в `./config/config.yaml` и `docker-compose.yml` (переменные окружения `POSTGRES_*` перекрывают секцию `db` из `config.yaml`). Для воркера `online_stats_worker` и подключения к MySQL ERRO используйте `./config/online_stats.yaml` (ориентир — `./config/online_stats-example.yaml`).
 
-В продакшене задайте надёжный `POSTGRES_PASSWORD` в окружении, а в `config/online_stats.yaml` при возможности укажите `ssh_known_hosts` или `ssh_host_key` (либо переменную `ERRO_SSH_KNOWN_HOSTS`) для проверки ключа SSH-хоста и при необходимости `tls`. Если они не заданы (и нет `~/.ssh/known_hosts`), подключение работает в совместимом режиме с предупреждением в логах; строгий режим без fallback включается через `ERRO_SSH_REQUIRE_HOST_KEY=1`. В `docker-compose.yml` порт PostgreSQL привязан к `127.0.0.1:5432`, сервисы запускаются в режиме `GIN_MODE=release` (multi-stage `Dockerfile`, секреты и локальные выгрузки исключены через `.dockerignore`). Состояние `online_stats_worker` хранится в отдельном томе `online_stats_state` (`data/online_stats_state.json`), а `./config` примонтирован только для чтения (`:ro`). Путь `/web/static/data/state.json` и файлы `*.yaml`/`*.yml` под `/web/static/` закрыты сервером (HTTP 404).
+В продакшене задайте надёжный `POSTGRES_PASSWORD` в окружении, а в `config/online_stats.yaml` при возможности укажите `ssh_known_hosts` или `ssh_host_key` (либо переменную `ERRO_SSH_KNOWN_HOSTS`) для проверки ключа SSH-хоста и при необходимости `tls`. Если они не заданы (и нет `~/.ssh/known_hosts`), подключение работает в совместимом режиме с предупреждением в логах; строгий режим без fallback включается через `ERRO_SSH_REQUIRE_HOST_KEY=1`. В `docker-compose.yml` порт PostgreSQL привязан к `127.0.0.1:5432`, сервисы запускаются в режиме `GIN_MODE=release` (multi-stage `Dockerfile`, секреты и локальные выгрузки исключены через `.dockerignore`). Состояние `online_stats_worker` хранится в отдельном томе `online_stats_state` (`data/online_stats_state.json`), тайлы карт — в именованном томе `map_tiles_data` (в `projecttau` примонтирован как `:ro`), а `./config` примонтирован только для чтения (`:ro`). Путь `/web/static/data/state.json` и файлы `*.yaml`/`*.yml` под `/web/static/` закрыты сервером (HTTP 404).
+
+### Тайловые карты для итогов года
+
+При запуске через Docker Compose копировать `data/map_tiles/` вручную не нужно: при первом `docker compose up -d` отдельный сервис `map_tiles_generator` (`nice -n 19`, `--jobs 1`) автоматически клонирует `TauCetiStation/TauCetiClassic`, рендерит карты через статический `dmm-tools` (`suite-1.12`) в WebP-пирамиды внутри тома `map_tiles_data`, атомарно записывает `manifest.json`, удаляет временный клон (~1.5 ГБ) и завершается (`restart: "no"`). Пока генерация идёт, сайт остаётся доступен и отдаёт статичные `nanomap_*.png`; после появления `manifest.json` тайлы начинают отдаваться без перезапуска `projecttau`. При повторных запусках сервис проверяет `manifest.json` (`--skip-if-ready`) и завершается меньше чем за секунду. Для принудительной пересборки используйте:
+
+```shell
+docker compose run --rm map_tiles_generator --force
+```
+
+Для запуска без Docker (локально или на сервере, нужны Python 3.12 + `Pillow` с поддержкой WebP и `git`):
+
+```shell
+python scripts/generate_map_tiles.py
+```
+
+Скрипт скачивает `dmm-tools` (`suite-1.12`) и клонирует `TauCetiClassic` во временный каталог вне репозитория, генерирует годовые ревизии для `Box Station` (2022–текущий год с дедупликацией одинаковых сборок) и по одной текущей ревизии для `Gamma`, `Falcon` и `Prometheus`, затем складывает тайлы и `manifest.json` в `data/map_tiles/` (исключено из Git и Docker-образа). Путь на сервере можно переопределить через переменную `WRAPPED_MAP_TILES_DIR`. Если каталог отсутствует или пуст, `/wrapped` автоматически использует статичные `web/static/images/nanomap_*.png`.
 
 > [!IMPORTANT]
 > Для работы конфигов, вам необходимо убрать из названия файла `./config/config-example.yaml` 
