@@ -387,3 +387,76 @@ func TestWrappedPlayerAnnouncesValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateWrappedPlayerIdentityCharLimits(t *testing.T) {
+	makeChars := func(n int) []string {
+		chars := make([]string, n)
+		for i := range chars {
+			chars[i] = "Char " + strings.Repeat("a", i/26) + string(rune('A'+i%26))
+		}
+		return chars
+	}
+
+	cases := []struct {
+		name      string
+		ckey      string
+		chars     []string
+		wantErr   string
+		wantCount int
+	}{
+		{
+			name:      "ckey with empty chars",
+			ckey:      "testplayer",
+			chars:     nil,
+			wantCount: 0,
+		},
+		{
+			name:      "ckey with more than maxWrappedChars",
+			ckey:      "testplayer",
+			chars:     makeChars(maxWrappedChars + 1),
+			wantCount: maxWrappedChars + 1,
+		},
+		{
+			name:      "ckey at maxWrappedCkeyChars",
+			ckey:      "testplayer",
+			chars:     makeChars(maxWrappedCkeyChars),
+			wantCount: maxWrappedCkeyChars,
+		},
+		{
+			name:    "ckey over maxWrappedCkeyChars",
+			ckey:    "testplayer",
+			chars:   makeChars(maxWrappedCkeyChars + 1),
+			wantErr: "слишком много персонажей в запросе",
+		},
+		{
+			name:      "char only at maxWrappedChars",
+			ckey:      "",
+			chars:     makeChars(maxWrappedChars),
+			wantCount: maxWrappedChars,
+		},
+		{
+			name:    "char only over maxWrappedChars",
+			ckey:    "",
+			chars:   makeChars(maxWrappedChars + 1),
+			wantErr: "слишком много персонажей в запросе",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ckey, gotChars, errMsg := validateWrappedPlayerIdentity(tc.ckey, tc.chars)
+			if errMsg != tc.wantErr {
+				t.Fatalf("errMsg = %q, want %q", errMsg, tc.wantErr)
+			}
+			if tc.wantErr != "" {
+				return
+			}
+			if ckey != tc.ckey {
+				t.Errorf("ckey = %q, want %q", ckey, tc.ckey)
+			}
+			if len(gotChars) != tc.wantCount {
+				t.Errorf("len(gotChars) = %d, want %d", len(gotChars), tc.wantCount)
+			}
+		})
+	}
+}
