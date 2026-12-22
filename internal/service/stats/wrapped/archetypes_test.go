@@ -306,3 +306,84 @@ func TestFillPlayerRankingsSetsAllowCrownAndAntagCitation(t *testing.T) {
 		t.Fatalf("unexpected single-char archetype: %+v", arch)
 	}
 }
+
+func TestUpdatedLegacyArchetypesAndCitations(t *testing.T) {
+	robust := computeArchetype(&PlayerWrappedResponse{
+		HasCrewData: true,
+		Deaths:      PlayerDeathDossier{KillsTotal: 30, TotalDeaths: 5},
+	})
+	if robust.Title != "Машина Робаста" || !strings.Contains(robust.Description, "ячейки в морге") {
+		t.Fatalf("unexpected robust archetype: %+v", robust)
+	}
+
+	cryo := computeArchetype(&PlayerWrappedResponse{
+		HasCrewData: true,
+		Crew: PlayerCrewDossier{
+			TotalShifts:  10,
+			LeaveProfile: LeaveProfile{Cryopod: 5},
+		},
+	})
+	if cryo.Title != "Хранитель Криопода" || !strings.Contains(cryo.Description, "SSD") {
+		t.Fatalf("unexpected cryo archetype: %+v", cryo)
+	}
+
+	sec := computeArchetype(&PlayerWrappedResponse{
+		HasCrewData: true,
+		Crew: PlayerCrewDossier{
+			TotalShifts: 10,
+			Departments: []NameCount{{Name: "СБ", Count: 8}},
+		},
+	})
+	if sec.Title != "Щит Брига" || !strings.Contains(sec.Description, "наручники") {
+		t.Fatalf("unexpected security archetype: %+v", sec)
+	}
+
+	eng := computeArchetype(&PlayerWrappedResponse{
+		HasCrewData: true,
+		Crew: PlayerCrewDossier{
+			TotalShifts: 10,
+			Departments: []NameCount{{Name: "Инженерия", Count: 8}},
+		},
+	})
+	if eng.Title != "Укротитель Синги и Разгермы" || !strings.Contains(eng.Description, "СМЕСы") {
+		t.Fatalf("unexpected engineering archetype: %+v", eng)
+	}
+
+	cmd := computeArchetype(&PlayerWrappedResponse{
+		HasCrewData: true,
+		Crew: PlayerCrewDossier{
+			TotalShifts: 10,
+			Departments: []NameCount{{Name: "Командование", Count: 8}},
+		},
+	})
+	if cmd.Title != "Голос Мостика" {
+		t.Fatalf("unexpected command archetype: %+v", cmd)
+	}
+
+	antag := computeArchetype(&PlayerWrappedResponse{
+		HasAntagData: true,
+		Crew:         PlayerCrewDossier{TotalShifts: 2},
+		Antag:        PlayerAntagDossier{AntagRounds: 5},
+	})
+	if antag.Title != "Ветеран Ролек" || !strings.Contains(antag.Description, "синдикатовский комбез") {
+		t.Fatalf("unexpected antag fallback archetype: %+v", antag)
+	}
+
+	def := computeArchetype(&PlayerWrappedResponse{
+		HasCrewData: true,
+		Crew:        PlayerCrewDossier{TotalShifts: 3},
+	})
+	if def.Title != "Ветеран «Исхода»" || !strings.Contains(def.Description, "жизнь на станции вдоль и поперёк") || strings.Contains(def.Description, "NanoTrasen") {
+		t.Fatalf("unexpected default archetype: %+v", def)
+	}
+
+	if !strings.Contains(jobCitations["AI"], "«ИИ, открой!»") {
+		t.Fatalf("unexpected AI citation: %q", jobCitations["AI"])
+	}
+	if !strings.Contains(jobCitations["Bartender"], "жукбоксе") {
+		t.Fatalf("unexpected Bartender citation: %q", jobCitations["Bartender"])
+	}
+	if !strings.Contains(jobCitations["Research Director"], "уровни РнД вкачаны") {
+		t.Fatalf("unexpected RD citation: %q", jobCitations["Research Director"])
+	}
+}

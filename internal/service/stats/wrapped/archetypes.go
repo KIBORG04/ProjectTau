@@ -192,7 +192,7 @@ var majorNominationSpecs = []nominationArchetypeSpec{
 	},
 	{
 		Title:         "До конца смены (без ливов)",
-		CrownTitle:    "Последний на Эвак-Шаттле (#1 без ливов)",
+		CrownTitle:    "Последний на Шаттле (#1 без ливов)",
 		PodiumTitle:   "Стойкий Вахтовик (#%d без ливов)",
 		Theme:         "nt",
 		Icon:          "fa-door-open",
@@ -233,7 +233,7 @@ var majorNominationSpecs = []nominationArchetypeSpec{
 		Theme:         "gold",
 		Icon:          "fa-sack-dollar",
 		SolePrefix:    "Абсолютный лидер года",
-		Description:   "На счёт вашей ID-карты упало столько кредитов за одну смену, что Каргония предложила выкупить эвак-шаттл вместе с пилотом.",
+		Description:   "На счёт вашей ID-карты упало столько кредитов за одну смену, что Каргония предложила выкупить шаттл вместе с пилотом.",
 		MinCrownPeers: 8,
 		MinPodiumPeer: 10,
 		MinRawVal:     5000,
@@ -622,9 +622,9 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 	}
 	if resp.Deaths.KillsTotal >= 25 && resp.Deaths.KillsTotal > resp.Deaths.TotalDeaths*2 {
 		return PlayerArchetype{
-			Title:       "Ангел Смерти Станции",
+			Title:       "Машина Робаста",
 			Subtitle:    fmt.Sprintf("%d фрагов против %d собственных смертей", resp.Deaths.KillsTotal, resp.Deaths.TotalDeaths),
-			Description: "Когда вы в раунде, парамедики не успевают складывать каталки, а свободные лотки в морге заканчиваются к середине смены.",
+			Description: "Когда вы в раунде, парамедики не успевают развозить каталки, а свободные ячейки в морге заканчиваются к середине смены.",
 			Theme:       "syndicate",
 			Icon:        "fa-skull",
 		}
@@ -660,7 +660,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 		return PlayerArchetype{
 			Title:       "Хранитель Криопода",
 			Subtitle:    fmt.Sprintf("%d смен завершено в криосне", resp.Crew.LeaveProfile.Cryopod+resp.Crew.LeaveProfile.GhostedInCryo),
-			Description: "Заступили на смену, оценили обстановку в общем канале, всё поняли без слов — и спокойно легли в криопод до лучших времён.",
+			Description: "Заступили на смену, оценили обстановку в общем канале, списали всё на SSD — и спокойно ушли в криопод в дормах до лучших времён.",
 			Theme:       "nt",
 			Icon:        "fa-snowflake",
 		}
@@ -672,7 +672,7 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			return PlayerArchetype{
 				Title:       "Щит Брига",
 				Subtitle:    fmt.Sprintf("%d выходов в Службе Безопасности", resp.Crew.Departments[0].Count),
-				Description: "Тазер, станбатон, стяжки на поясе и вечная охота за нарушителями по техам в красном коде.",
+				Description: "Тазер, станбатон, наручники на поясе и вечная охота за нарушителями по техам в красном коде.",
 				Theme:       "nt",
 				Icon:        "fa-handcuffs",
 			}
@@ -686,9 +686,9 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			}
 		case "Инженерия":
 			return PlayerArchetype{
-				Title:       "Укротитель Теслы и Разгермы",
+				Title:       "Укротитель Синги и Разгермы",
 				Subtitle:    fmt.Sprintf("%d смен в Инженерии", resp.Crew.Departments[0].Count),
-				Description: "Синга не сбежала, свет есть, воздух в коридорах на месте — значит, ваша смена прошла не зря.",
+				Description: "Синга в поле, СМЕСы заряжены, а воздух в коридорах на месте — значит, ваша смена прошла не зря.",
 				Theme:       "gold",
 				Icon:        "fa-wrench",
 			}
@@ -702,9 +702,9 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 			}
 		case "Командование":
 			return PlayerArchetype{
-				Title:       "Голос Капитанского Мостика",
+				Title:       "Голос Мостика",
 				Subtitle:    fmt.Sprintf("%d смен в Командовании", resp.Crew.Departments[0].Count),
-				Description: "Печати, директивы, красный код и ответственность за весь экипаж.",
+				Description: "Печати, факсы на ЦК, переключение кодов тревоги и вечные споры в командном канале, пока экипаж ждёт шаттл.",
 				Theme:       "gold",
 				Icon:        "fa-crown",
 			}
@@ -736,17 +736,17 @@ func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
 	}
 	if resp.Antag.AntagRounds > resp.Crew.TotalShifts {
 		return PlayerArchetype{
-			Title:       "Агент Под Прикрытием",
+			Title:       "Ветеран Ролек",
 			Subtitle:    fmt.Sprintf("%d раундов на рольках в этом году", resp.Antag.AntagRounds),
-			Description: "Мирная форма на вас сидит хуже, чем красный скафандр.",
+			Description: "Мирная форма на вас сидит хуже, чем синдикатовский комбез, а в лобби вы явно заходите ради красной плашки в начале смены.",
 			Theme:       "syndicate",
 			Icon:        "fa-mask",
 		}
 	}
 	return PlayerArchetype{
-		Title:       "Закалённый Космонавт Tau Ceti",
+		Title:       "Ветеран «Исхода»",
 		Subtitle:    fmt.Sprintf("%d смен и %d раундов антагонистом", resp.Crew.TotalShifts, resp.Antag.AntagRounds),
-		Description: "Смены на «Исходе», посиделки в баре, забеги до эвак-шаттла через разгерму — вы знаете жизнь в секторе Tau Ceti вдоль и поперёк.",
+		Description: "Смены на «Исходе», посиделки в баре, забеги до шаттла через разгерму — вы знаете жизнь на станции вдоль и поперёк.",
 		Theme:       "nt",
 		Icon:        "fa-rocket",
 	}
