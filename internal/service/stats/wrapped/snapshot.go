@@ -25,8 +25,8 @@ const (
 	snapshotKindServer = "server"
 	snapshotKindErro   = "erro"
 
-	serverSnapshotSchemaVersion = 10
-	erroSnapshotSchemaVersion   = 5
+	serverSnapshotSchemaVersion = 11
+	erroSnapshotSchemaVersion   = 6
 
 	erroMySQLRefreshTTL = 30 * 24 * time.Hour
 	closedYearCacheTTL  = 24 * time.Hour

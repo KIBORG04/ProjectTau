@@ -266,6 +266,70 @@ func TestWrappedHelpers(t *testing.T) {
 	}
 }
 
+func TestBuildEMPHotspotZonesExcludesSingularityAnomaly(t *testing.T) {
+	// 1. Singularity exclusion + fringe suppression + backfill to 5 real hotspots + share recalculation + descending sort
+	pts := []wrapped.HeatPoint{
+		{X: 120, Y: 74, Count: 75}, // singularity core (75% of 100)
+		{X: 127, Y: 74, Count: 5},  // fringe 7 tiles away (< 16 NMS radius, within R=9 excluded area)
+		{X: 200, Y: 100, Count: 2},
+		{X: 100, Y: 150, Count: 4},
+		{X: 50, Y: 50, Count: 6},
+		{X: 150, Y: 150, Count: 3},
+		{X: 50, Y: 100, Count: 5},
+	}
+	zones := wrapped.BuildEMPHotspotZones(pts, 100)
+	if len(zones) != 5 {
+		t.Fatalf("expected 5 non-singularity EMP hotspots, got %d: %+v", len(zones), zones)
+	}
+	wantCounts := []int{6, 5, 4, 3, 2}
+	wantShares := []float64{30.0, 25.0, 20.0, 15.0, 10.0}
+	for i, z := range zones {
+		if z.Rank != i+1 {
+			t.Errorf("zone[%d]: expected Rank=%d, got %d", i, i+1, z.Rank)
+		}
+		if z.X == 120 && z.Y == 74 {
+			t.Errorf("singularity core should be excluded: %+v", z)
+		}
+		if z.X == 127 && z.Y == 74 {
+			t.Errorf("singularity fringe should be suppressed: %+v", z)
+		}
+		if z.ZoneCount != wantCounts[i] {
+			t.Errorf("zone[%d]: expected ZoneCount=%d, got %d", i, wantCounts[i], z.ZoneCount)
+		}
+		if z.SharePct != wantShares[i] {
+			t.Errorf("zone[%d]: expected recalculated SharePct=%.1f relative to effectiveTotal=20, got %.1f", i, wantShares[i], z.SharePct)
+		}
+	}
+
+	// 2. Exact boundary: 70.0% kept, 71.0% excluded
+	kept := wrapped.BuildEMPHotspotZones([]wrapped.HeatPoint{{X: 100, Y: 100, Count: 70}}, 100)
+	if len(kept) != 1 || kept[0].SharePct != 70.0 {
+		t.Fatalf("expected 70.0%% EMP hotspot to be kept, got %+v", kept)
+	}
+	dropped := wrapped.BuildEMPHotspotZones([]wrapped.HeatPoint{{X: 100, Y: 100, Count: 71}}, 100)
+	if len(dropped) != 0 {
+		t.Fatalf("expected 71.0%% EMP hotspot to be excluded, got %+v", dropped)
+	}
+
+	// 3. Small sample guard (< 5 EMPs): 100% of 3 EMPs is kept
+	small := wrapped.BuildEMPHotspotZones([]wrapped.HeatPoint{{X: 100, Y: 100, Count: 3}}, 3)
+	if len(small) != 1 || small[0].ZoneCount != 3 {
+		t.Fatalf("expected small EMP sample (<5) to be kept, got %+v", small)
+	}
+
+	// 4. All-singularity map returns empty non-nil slice
+	allSing := wrapped.BuildEMPHotspotZones([]wrapped.HeatPoint{{X: 120, Y: 74, Count: 50}}, 50)
+	if allSing == nil || len(allSing) != 0 {
+		t.Fatalf("expected empty non-nil slice for all-singularity map, got nil=%v len=%d", allSing == nil, len(allSing))
+	}
+
+	// 5. Empty input returns empty non-nil slice
+	empty := wrapped.BuildEMPHotspotZones(nil, 0)
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("expected empty non-nil slice for empty input, got nil=%v len=%d", empty == nil, len(empty))
+	}
+}
+
 func TestStationMaskAndSafetyAnalysis(t *testing.T) {
 	// 1. Station hull masks for all 4 nanomaps
 	for _, mk := range []string{"box", "gamma", "falcon", "prometheus"} {
@@ -1293,4 +1357,39 @@ func TestCharacterDiscoveryResolution(t *testing.T) {
 			t.Fatalf("expected steklianniiork to own Lim Al-Kuds in 2023, got %+v", s2023)
 		}
 	})
+}
+
+func TestCharacterBioFullFlavor(t *testing.T) {
+	raw := "  " + strings.Repeat("Длинное описание персонажа с кавычками &#34;ЦК&#34; &amp; переносами.\n", 8) + "  "
+	cleaned := wrapped.CleanText(raw)
+	if len([]rune(cleaned)) <= 220 {
+		t.Fatalf("expected test fixture to exceed 220 runes, got %d", len([]rune(cleaned)))
+	}
+	if strings.Contains(cleaned, "&#34;") || strings.Contains(cleaned, "&amp;") {
+		t.Fatalf("expected HTML entities to be unescaped, got %q", cleaned)
+	}
+	if !strings.Contains(cleaned, "\n") {
+		t.Fatalf("expected line breaks to be preserved, got %q", cleaned)
+	}
+
+	bio := wrapped.CharacterBio{
+		SourceID:      42,
+		Name:          "Test Crew",
+		Species:       "Human",
+		Gender:        "male",
+		Age:           30,
+		FlavorPreview: cleaned,
+	}
+	data, err := json.Marshal(bio)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	got, ok := payload["flavor_preview"].(string)
+	if !ok || got != cleaned {
+		t.Fatalf("expected full flavor_preview in JSON (%d runes), got ok=%v len=%d", len([]rune(cleaned)), ok, len([]rune(got)))
+	}
 }

@@ -155,7 +155,7 @@ func TestFillPlayerRankingsLeaderScope(t *testing.T) {
 		"Работяга года (смены)":  "(alphastrike9)",
 		"Богатейший чек смены":   "(richckey)",
 		"Губка для урона":        "(tankckey)",
-		"Награды и ачивки года":  "(medalckey)",
+		"Медали и ачивки года":   "(medalckey)",
 		"Активность на рольках":  "(traitorckey)",
 		"Гладиатор Арены (EORG)": "(на первом месте 2)",
 	} {
@@ -177,7 +177,7 @@ func TestFillPlayerRankingsLeaderScope(t *testing.T) {
 		"Работяга года (смены)": "(Wally Tudor)",
 		"Богатейший чек смены":  "(Richie Rich)",
 		"Губка для урона":       "(Damage Sponge)",
-		"Награды и ачивки года": "(Hero Name)",
+		"Медали и ачивки года":  "(Hero Name)",
 	} {
 		item := find(charResp.Rankings, title)
 		if item == nil || !strings.Contains(item.LeaderLabel, want) {
@@ -235,5 +235,98 @@ func TestLastWordContext(t *testing.T) {
 	}
 	if q := (lastWordRow{Attacker: "unknown", AssignedRole: "MODE"}).quote(); q.DamageType != "" || q.Attacker != "" || q.Role != "" {
 		t.Fatalf("missing context: %+v", q)
+	}
+}
+
+func TestPlayerDeathHotspotsAndErroRelabeling(t *testing.T) {
+	// Empty slice stays non-nil and marshals as []
+	emptyZones := buildPlayerDeathHotspots("box", nil, 0, nil)
+	if emptyZones == nil || len(emptyZones) != 0 {
+		t.Fatalf("expected non-nil empty hotspots, got %#v", emptyZones)
+	}
+	rawEmpty, err := json.Marshal(PlayerDeathMapLayer{MapKey: "box", Hotspots: emptyZones})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rawEmpty), `"hotspots":[]`) {
+		t.Fatalf("expected empty hotspots JSON array, got %s", rawEmpty)
+	}
+
+	// Adjacent tiles cluster within R=6 and separate across R>=16
+	pts := []HeatPoint{
+		{X: 121, Y: 74, Count: 5, TopRole: "Chief Engineer", LastKiller: "Bad Guy", RoundID: 68001, LastPhrase: "oops"},
+		{X: 123, Y: 75, Count: 2, TopRole: "Chief Engineer"},
+		{X: 154, Y: 146, Count: 3, TopRole: "Research Director"},
+		{X: 155, Y: 146, Count: 1, TopRole: "Scientist"},
+	}
+	zones := buildPlayerDeathHotspots("box", pts, 11, nil)
+	if len(zones) != 2 {
+		t.Fatalf("expected 2 separated hotspots, got %d: %+v", len(zones), zones)
+	}
+	z0, z1 := zones[0], zones[1]
+	if z0.Rank != 1 || z0.X != 121 || z0.Y != 74 || z0.ZoneCount != 7 || z0.PeakCount != 5 || z0.TopRole != "Chief Engineer" {
+		t.Fatalf("unexpected hotspot[0]: %+v", z0)
+	}
+	if z0.SharePct != roundPct(7, 11) {
+		t.Fatalf("unexpected hotspot[0] share_pct: got %v, want %v", z0.SharePct, roundPct(7, 11))
+	}
+	if z0.AreaName == "" || z0.SamplePhrase != "" || z0.SampleRound != 0 {
+		t.Fatalf("unexpected hotspot[0] label/noise fields: %+v", z0)
+	}
+	if z1.Rank != 2 || z1.X != 154 || z1.Y != 146 || z1.ZoneCount != 4 || z1.PeakCount != 3 || z1.TopRole != "Research Director" {
+		t.Fatalf("unexpected hotspot[1]: %+v", z1)
+	}
+	if z1.AreaName == "" || z1.SamplePhrase != "" || z1.SampleRound != 0 {
+		t.Fatalf("unexpected hotspot[1] label/noise fields: %+v", z1)
+	}
+	dx, dy := z0.X-z1.X, z0.Y-z1.Y
+	if dx*dx+dy*dy < 16*16 {
+		t.Fatalf("expected >= 16 tile separation, got dx=%d dy=%d", dx, dy)
+	}
+
+	// fillPlayerErroStats upgrades labels on both Box and non-Box maps and safely no-ops otherwise
+	gammaZones := buildPlayerDeathHotspots("gamma", []HeatPoint{{X: 110, Y: 120, Count: 4, TopRole: "Medical Doctor"}}, 4, nil)
+	resp := &PlayerWrappedResponse{
+		Year: 2026,
+		Ckey: "tester",
+		Deaths: PlayerDeathDossier{
+			DeathMaps: []PlayerDeathMapLayer{
+				{MapKey: "box", Title: "Box Station", TotalDeaths: 11, Points: pts, Hotspots: zones},
+				{MapKey: "gamma", Title: "Gamma Station", TotalDeaths: 4, Points: []HeatPoint{{X: 110, Y: 120, Count: 4}}, Hotspots: gammaZones},
+			},
+		},
+	}
+	fillPlayerErroStats(nil, resp)
+	fillPlayerErroStats(&ErroYearBundle{}, &PlayerWrappedResponse{})
+
+	eb := &ErroYearBundle{
+		MapRoomCoords: map[string][]ErroCoordLabel{
+			"Box Station":   {{Room: "Bridge", X: 121, Y: 74}},
+			"Gamma Station": {{Room: "Medbay", X: 110, Y: 120}},
+		},
+	}
+	fillPlayerErroStats(eb, resp)
+	if resp.Deaths.DeathMaps[0].Hotspots[0].AreaName != TranslateAreaName("Bridge") {
+		t.Fatalf("expected Box hotspot relabeled to %q, got %q", TranslateAreaName("Bridge"), resp.Deaths.DeathMaps[0].Hotspots[0].AreaName)
+	}
+	if resp.Deaths.DeathMaps[1].Hotspots[0].AreaName != TranslateAreaName("Medbay") {
+		t.Fatalf("expected Gamma hotspot relabeled to %q, got %q", TranslateAreaName("Medbay"), resp.Deaths.DeathMaps[1].Hotspots[0].AreaName)
+	}
+
+	// Dossier archive round-trips Hotspots cleanly
+	saved, err := packPair(preparedPair{
+		&PlayerCharactersResponse{ResolvedCkey: "tester"},
+		resp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := dossierIndex{Year: 2026, Items: map[string][]byte{"tester": saved}}
+	_, got := idx.lookup(2026, "tester", nil)
+	if got == nil || len(got.Deaths.DeathMaps) != 2 || len(got.Deaths.DeathMaps[0].Hotspots) != 2 {
+		t.Fatalf("prepared dossier did not preserve personal hotspots: %+v", got)
+	}
+	if got.Deaths.DeathMaps[0].Hotspots[0].AreaName != TranslateAreaName("Bridge") {
+		t.Fatalf("prepared dossier hotspot label mismatch: %+v", got.Deaths.DeathMaps[0].Hotspots[0])
 	}
 }

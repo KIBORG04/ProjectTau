@@ -648,6 +648,7 @@ type PlayerRankingItem struct {
 	RawValue     int     `json:"-"`            // numeric value for threshold checks
 	SubKey       string  `json:"-"`            // raw job/role key if applicable
 	IsSoleLeader bool    `json:"-"`            // true iff uniquely #1 in the underlying distribution
+	AllowCrown   bool    `json:"-"`            // true iff standing is eligible for #1/#2/#3 archetypes
 	SharedWith   int     `json:"shared_with,omitempty"`
 }
 
@@ -717,6 +718,21 @@ type PlayerCrewDossier struct {
 	FavoriteBio      CharacterBio        `json:"favorite_bio"`
 }
 
+// PlayerAnnouncesResponse holds a paginated list of player announcements and faxes.
+type PlayerAnnouncesResponse struct {
+	Year           int         `json:"year"`
+	Ckey           string      `json:"ckey,omitempty"`
+	Characters     []string    `json:"characters"`
+	Kind           string      `json:"kind"`
+	Total          int         `json:"total"`
+	AnnouncesCount int         `json:"announces_count"`
+	FaxesCount     int         `json:"faxes_count"`
+	Offset         int         `json:"offset"`
+	Limit          int         `json:"limit"`
+	HasMore        bool        `json:"has_more"`
+	Items          []QuoteItem `json:"items"`
+}
+
 // DamageBreakdown represents cumulative damage across 6 SS13 damage types.
 type DamageBreakdown struct {
 	Brute float64 `json:"brute"`
@@ -729,11 +745,12 @@ type DamageBreakdown struct {
 
 // PlayerDeathMapLayer holds Z=2 personal death points for a single station map.
 type PlayerDeathMapLayer struct {
-	MapKey      string      `json:"map_key"`
-	Title       string      `json:"title"`
-	ImageURL    string      `json:"image_url"`
-	TotalDeaths int         `json:"total_deaths"`
-	Points      []HeatPoint `json:"points"`
+	MapKey      string        `json:"map_key"`
+	Title       string        `json:"title"`
+	ImageURL    string        `json:"image_url"`
+	TotalDeaths int           `json:"total_deaths"`
+	Points      []HeatPoint   `json:"points"`
+	Hotspots    []HotspotZone `json:"hotspots"`
 }
 
 // PlayerDeathDossier holds personal death & Nemesis stats.

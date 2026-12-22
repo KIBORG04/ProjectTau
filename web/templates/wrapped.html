@@ -1,8 +1,8 @@
 {{ template "header.html" . }}
-<link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261220.4">
+<link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261222.5">
 <script defer src="/web/static/scripts/card-votes.js?v=20261220.4"></script>
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261220.10">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261222.11">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -21,11 +21,11 @@
                 <div class="dossier-stamp" id="dossier-cover-stamp">УТВЕРЖДЕНО ЦК</div>
                 <div class="dossier-kicker">
                     <span class="dossier-kicker-rule" aria-hidden="true"></span>
-                    CENTCOM EMPLOYEE BUREAU // NSS EXODUS // TAU CETI CLASSIC
+                    CENTCOM BUREAU // NSS EXODUS // TAU CETI
                 </div>
-                <h2 class="wrapped-title">
+                <h1 class="wrapped-title">
                     ДОСЬЕ ЦЕНТКОМА: ИТОГИ <span id="header-year-badge">{{ .initialYear }}</span>
-                </h2>
+                </h1>
                 <div class="wrapped-subtitle">
                     Смены, быт, происшествия и операции Синдиката.
                 </div>
@@ -122,7 +122,7 @@
         <!-- Card-Catalog Personal Dossier Request -->
         <div id="srv-personal-cta" class="card-catalog-cta">
             <div class="card-catalog-copy">
-                <div class="card-catalog-kicker">КАРТОТЕКА ПЕРСОНАЛА ЦК // ЗАПРОС ЛИЧНОГО ДЕЛА</div>
+                <div class="card-catalog-kicker">КАРТОТЕКА ПЕРСОНАЛА</div>
                 <div class="card-catalog-title">Личное досье за <span id="cta-year-span">{{ .initialYear }}</span> год</div>
                 <div class="card-catalog-sub">Напарники, выживание, медкарта и аплинк.</div>
             </div>
@@ -138,11 +138,11 @@
 
         <!-- CASE I: LOGBOOK & STATION PULSE -->
         <section class="dossier-case" id="srv-case-pulse" data-toc-title="Вахтенный журнал">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ДЕЛО I</span>
-                Вахтенный журнал и пульс станции
+                Вахтенный журнал
                 <span class="section-meta-note" id="srv-unique-entities"></span>
-            </h3>
+            </h2>
 
             <!-- 4 Pinned KPI Slips -->
             <div class="row g-3 mb-3" id="station-summary">
@@ -175,14 +175,14 @@
                 </div>
                 <div class="col-6 col-md-4 col-xl">
                     <div class="kpi-slip is-gold">
-                        <div class="kpi-label">Самая долгая смена · 5+</div>
+                        <div class="kpi-label" title="Среди смен от 5 игроков">Долгая смена</div>
                         <div class="kpi-value" id="srv-longest-val">00:00</div>
                         <div class="kpi-sub" id="srv-longest-sub">—</div>
                     </div>
                 </div>
                 <div class="col-12 col-md-4 col-xl">
                     <div class="kpi-slip is-alert">
-                        <div class="kpi-label">Кровавая баня года</div>
+                        <div class="kpi-label">Кровавая смена</div>
                         <div class="kpi-value is-stamp" id="srv-blood-val">—</div>
                         <div class="kpi-sub" id="srv-blood-sub"></div>
                     </div>
@@ -194,18 +194,18 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЦК-01</span>
-                        <h4 class="sheet-title">Хронография смен</h4>
+                        <h3 class="sheet-title">Динамика смен</h3>
                     </div>
-                    <span class="sheet-meta">помесячная и почасовая сводка (МСК)</span>
+                    <span class="sheet-meta">по месяцам и часам (МСК)</span>
                 </div>
                 <div class="sheet-grid sheet-grid-2-wide">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Смены и средний экипаж по месяцам</h6>
-                        <div class="chart-box"><canvas id="chart-srv-monthly"></canvas></div>
+                        <h4 class="sheet-col-title">По месяцам</h4>
+                        <div class="chart-box"><canvas id="chart-srv-monthly" role="img"></canvas></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Средний экипаж на конец смены (МСК)</h6>
-                        <div class="chart-box"><canvas id="chart-srv-hourly"></canvas></div>
+                        <h4 class="sheet-col-title">Экипаж по часам (МСК)</h4>
+                        <div class="chart-box"><canvas id="chart-srv-hourly" role="img"></canvas></div>
                     </div>
                 </div>
             </div>
@@ -218,23 +218,23 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЦК-02</span>
-                        <h4 class="sheet-title">Секторы, режимы и хроника</h4>
+                        <h3 class="sheet-title">Карты, режимы и хроника</h3>
                     </div>
                 </div>
                 <div class="sheet-grid sheet-grid-3" id="srv-meta-grid">
                     <div class="sheet-col" id="srv-col-maps">
-                        <h6 class="sheet-col-title" id="srv-maps-card-title">Серверы и карты</h6>
+                        <h4 class="sheet-col-title" id="srv-maps-card-title">Серверы и карты</h4>
                         <div id="srv-servers-block" class="mb-3">
                             <div id="srv-servers-list"></div>
                         </div>
                         <div id="srv-maps-table"></div>
                     </div>
                     <div class="sheet-col" id="srv-col-modes">
-                        <h6 class="sheet-col-title">Топ режимов</h6>
+                        <h4 class="sheet-col-title">Топ режимов</h4>
                         <div id="srv-modes-table"></div>
                     </div>
                     <div class="sheet-col" id="srv-col-chronicles">
-                        <h6 class="sheet-col-title">Хроника года</h6>
+                        <h4 class="sheet-col-title">Хроника года</h4>
                         <div id="srv-chronicles-list" tabindex="0" role="region" aria-label="Хроника года"></div>
                     </div>
                 </div>
@@ -243,30 +243,30 @@
 
         <!-- CASE II: CREW, SUPPLY & STATION LIFE -->
         <section class="dossier-case" id="srv-case-life" data-toc-title="Штат и быт">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ДЕЛО II</span>
                 Штат, снабжение и быт
-            </h3>
+            </h2>
 
             <!-- Sheet 1: Departments, Species & Lobby Demand -->
             <div class="archive-sheet mb-3">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ОК-14</span>
-                        <h4 class="sheet-title">Состав экипажа и лобби</h4>
+                        <h3 class="sheet-title">Экипаж и лобби</h3>
                     </div>
                 </div>
                 <div class="sheet-grid sheet-grid-3" id="srv-staff-grid">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Популярность отделов</h6>
+                        <h4 class="sheet-col-title">Отделы</h4>
                         <div id="srv-depts-bars"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Топ рас экипажа</h6>
+                        <h4 class="sheet-col-title">Расы экипажа</h4>
                         <div id="srv-species-bars"></div>
                     </div>
                     <div class="sheet-col d-none" id="srv-lobby-group">
-                        <h6 class="sheet-col-title">Спрос в лобби</h6>
+                        <h4 class="sheet-col-title">Спрос в лобби</h4>
                         <div id="srv-tel-lobby-demand" tabindex="0" role="region" aria-label="Спрос в лобби"></div>
                     </div>
                 </div>
@@ -277,16 +277,16 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА СН-08</span>
-                        <h4 class="sheet-title">Вещественные доказательства</h4>
+                        <h3 class="sheet-title">Снабжение и химия</h3>
                     </div>
                 </div>
                 <div class="sheet-grid sheet-grid-2" id="srv-economy-grid">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Опись за год</h6>
+                        <h4 class="sheet-col-title">Расход за год</h4>
                         <div id="srv-economy-ledger"></div>
                     </div>
                     <div class="sheet-col d-none" id="srv-chem-group">
-                        <h6 class="sheet-col-title">Реагенты по объёму</h6>
+                        <h4 class="sheet-col-title">Топ реагентов</h4>
                         <div id="srv-tel-chem-callout" class="mb-2"></div>
                         <div id="srv-tel-chem-bars" tabindex="0" role="region" aria-label="Реагенты по объёму"></div>
                     </div>
@@ -298,22 +298,22 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ТЛ-22</span>
-                        <h4 class="sheet-title">Эфир, роботы и культура</h4>
+                        <h3 class="sheet-title">Эфир, роботы и культура</h3>
                     </div>
-                    <span class="sheet-meta">сводка чёрного ящика</span>
+                    <span class="sheet-meta">чёрный ящик</span>
                 </div>
                 <div class="sheet-grid sheet-grid-3">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Радиоэфир и ПДА</h6>
+                        <h4 class="sheet-col-title">Радиоэфир и ПДА</h4>
                         <div id="srv-tel-radio-summary" class="mb-2"></div>
                         <div id="srv-tel-radio-bars"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Робототехника и мехи</h6>
+                        <h4 class="sheet-col-title">Роботы и мехи</h4>
                         <div id="srv-tel-robotics"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Религии, аркада и пресса</h6>
+                        <h4 class="sheet-col-title">Культура и пресса</h4>
                         <div id="srv-tel-culture"></div>
                     </div>
                 </div>
@@ -324,11 +324,11 @@
         </section>
 
         <!-- CASE III: INCIDENTS, NANOMAP RADAR & SURVIVAL PROTOCOLS -->
-        <section class="dossier-case" id="srv-case-hazards" data-toc-title="Сводка ЧП и радар">
-            <h3 class="section-heading">
+        <section class="dossier-case" id="srv-case-hazards" data-toc-title="ЧП и радар">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ДЕЛО III</span>
                 ЧП, угрозы и выживание
-            </h3>
+            </h2>
 
             <!-- 6 Pinned Hazard Slips -->
             <div class="row gx-2 gy-3 mb-3" id="srv-chaos-grid"></div>
@@ -338,17 +338,17 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЧЯ-05</span>
-                        <h4 class="sheet-title">Сбои, тревоги и ядерные угрозы</h4>
+                        <h3 class="sheet-title">Стабильность и тревоги</h3>
                     </div>
-                    <span class="sheet-meta">телеметрия аптайма и кодов угрозы</span>
+                    <span class="sheet-meta">аптайм и коды угрозы</span>
                 </div>
                 <div class="sheet-grid sheet-grid-2">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Аптайм и завершение раундов</h6>
+                        <h4 class="sheet-col-title">Аптайм и финалы</h4>
                         <div id="srv-tel-reliability"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Коды тревоги, ОБР и ядерные войны</h6>
+                        <h4 class="sheet-col-title">Тревоги и ОБР</h4>
                         <div id="srv-tel-alerts" class="mb-2"></div>
                         <div id="srv-tel-nukewars"></div>
                     </div>
@@ -359,43 +359,45 @@
             <div class="archive-sheet mb-3 d-none" id="srv-blast"></div>
 
             <!-- Tactical NanoMap CRT Console -->
-            <div class="heatmap-console dossier-crt">
+            <div class="heatmap-console dossier-crt" id="srv-heatmap-console" data-mode="deaths">
                 <span class="crt-indicators" aria-hidden="true"></span>
                 <div class="heatmap-console-bar">
                     <span><span class="heatmap-led"></span>NANOMAP RADAR // <span id="hm-map-title">Box Station (Z=2)</span> · <b id="srv-map-year"></b></span>
                     <div class="heatmap-peak-readout" id="hm-deadliest-info"></div>
                 </div>
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                    <div class="d-flex flex-wrap gap-2 align-items-center">
-                        <div class="btn-group btn-group-sm" role="group" id="hm-map-pills"></div>
+                <div class="hm-toolbar mb-2">
+                    <div class="hm-toolbar-primary">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Карта станции" id="hm-map-pills"></div>
                         <div class="btn-group btn-group-sm" role="group" aria-label="Слой радара">
                             <button type="button" class="btn crt-layer-btn active" data-layer="deaths" id="btn-hm-deaths">
-                                <span class="crt-btn-led" aria-hidden="true"></span>Смерти (<span id="hm-deaths-cnt">0</span>)
+                                <span class="crt-btn-led" aria-hidden="true"></span>Смерти<span class="crt-layer-cnt" id="hm-deaths-cnt">0</span>
                             </button>
                             <button type="button" class="btn crt-layer-btn" data-layer="explosions" id="btn-hm-explosions">
-                                <span class="crt-btn-led" aria-hidden="true"></span>Взрывы (<span id="hm-exp-cnt">0</span>)
+                                <span class="crt-btn-led" aria-hidden="true"></span>Взрывы<span class="crt-layer-cnt" id="hm-exp-cnt">0</span>
                             </button>
                             <button type="button" class="btn crt-layer-btn" data-layer="emps" id="btn-hm-emps">
-                                <span class="crt-btn-led" aria-hidden="true"></span>ЭМИ (<span id="hm-emp-cnt">0</span>)
+                                <span class="crt-btn-led" aria-hidden="true"></span>ЭМИ<span class="crt-layer-cnt" id="hm-emp-cnt">0</span>
                             </button>
                             <button type="button" class="btn crt-layer-btn" data-layer="safety" id="btn-hm-safety">
                                 <span class="crt-btn-led" aria-hidden="true"></span>Безопасность
                             </button>
                         </div>
                     </div>
-                    <div class="d-flex flex-wrap gap-2 align-items-center">
-                        <div class="btn-group btn-group-sm" role="group" id="hm-subfilter-pills"></div>
-                        <div class="btn-group btn-group-sm" role="group" aria-label="Режим отрисовки">
-                            <button type="button" class="btn hm-ctrl-btn active" id="btn-hm-style-heat" title="Плавная плотность событий">
-                                Тепловая
-                            </button>
-                            <button type="button" class="btn hm-ctrl-btn" id="btn-hm-style-tiles" title="Точная сетка тайлов 1:1">
-                                Тайлы 1:1
+                    <div class="hm-toolbar-secondary">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Подфильтр слоя" id="hm-subfilter-pills"></div>
+                        <div class="hm-view-controls">
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Режим отрисовки">
+                                <button type="button" class="btn hm-ctrl-btn active" id="btn-hm-style-heat" title="Плавная плотность событий">
+                                    Тепловая
+                                </button>
+                                <button type="button" class="btn hm-ctrl-btn" id="btn-hm-style-tiles" title="Точная сетка тайлов 1:1">
+                                    Тайлы 1:1
+                                </button>
+                            </div>
+                            <button type="button" class="btn btn-sm hm-ctrl-btn active" id="btn-hm-pins" title="Показать/скрыть маркеры топ-5 очагов">
+                                Очаги #1–5
                             </button>
                         </div>
-                        <button type="button" class="btn btn-sm hm-ctrl-btn active" id="btn-hm-pins" title="Показать/скрыть маркеры топ-5 очагов">
-                            Очаги #1–5
-                        </button>
                     </div>
                 </div>
 
@@ -421,14 +423,14 @@
                             </div>
                             <div class="hm-legend-gradient" id="srv-hm-legend-grad"></div>
                             <div class="hm-legend-note" id="srv-hm-legend-note">
-                                Колёсико — зум · Перетаскивание — панорама · Клик по очагу справа — приблизить к точке
+                                Колёсико — зум · Перетаскивание — панорама · Клик по карточке — приблизить
                             </div>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="hm-sidebar">
                             <div class="hm-kpi-grid" id="srv-hm-kpis"></div>
-                            <div class="hm-sidebar-title" id="srv-hm-sidebar-title">Главные очаги сектора</div>
+                            <div class="hm-sidebar-title" id="srv-hm-sidebar-title">Главные очаги</div>
                             <div class="hm-hotspots-list" id="srv-hm-hotspots"></div>
                         </div>
                     </div>
@@ -440,39 +442,29 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА МБ-09</span>
-                        <h4 class="sheet-title">Выживание по отсекам и профессиям</h4>
+                        <h3 class="sheet-title">Протокол выживания</h3>
                     </div>
-                    <span class="sheet-meta">сверка по координатам сектора и ролям экипажа</span>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="sheet-meta" id="srv-survival-map-label">по отсекам и профессиям</span>
+                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2 d-none" id="btn-jump-safety-layer" title="Показать тихие гавани на радаре">
+                            <i class="fa-solid fa-shield-halved me-1" aria-hidden="true"></i>На радар
+                        </button>
+                    </div>
                 </div>
 
                 <div id="srv-survival-briefing" class="d-none">
-                    <div class="safety-recipe-banner">
-                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-                            <div class="safety-recipe-text" id="srv-safety-recipe"></div>
-                            <button type="button" class="btn btn-sm btn-outline-primary fw-semibold text-nowrap" id="btn-jump-safety-layer">
-                                <i class="fa-solid fa-crosshairs me-1" aria-hidden="true"></i>Бункеры на радаре
-                            </button>
-                        </div>
-                    </div>
-
-                    <div class="sheet-grid sheet-grid-3 mb-3">
-                        <div class="sheet-col">
-                            <h6 class="sheet-col-title">Самые безопасные отсеки</h6>
+                    <div class="sheet-grid sheet-grid-2" id="srv-survival-briefing-grid">
+                        <div class="sheet-col" id="srv-safety-rooms-col">
+                            <h4 class="sheet-col-title">Безопасные отсеки</h4>
                             <div class="sheet-note mb-2" id="srv-safety-rooms-sub">
-                                Вероятность смены без ЧП · клик — на радар
+                                Жилые отсеки без техов и коридоров · клик — на радар
                             </div>
                             <div id="srv-safety-rooms" class="safety-rooms-list"></div>
-                            <div id="srv-safety-contrast" class="sheet-note mt-2 pt-2 border-top d-none"></div>
                         </div>
-                        <div class="sheet-col">
-                            <h6 class="sheet-col-title">Спец-бункеры сектора</h6>
-                            <div id="srv-safety-specialists" class="safety-spec-list mb-2"></div>
-                            <div id="srv-safety-map-summary" class="mt-2 pt-2 border-top"></div>
-                        </div>
-                        <div class="sheet-col">
-                            <h6 class="sheet-col-title">Таймер опасности смены</h6>
+                        <div class="sheet-col" id="srv-safety-timeline-col">
+                            <h4 class="sheet-col-title">Таймер опасности</h4>
                             <div id="srv-safety-timeline-kpis" class="row g-2 mb-2 text-center"></div>
-                            <div class="sheet-note mb-1" id="srv-safety-timeline-sub">
+                            <div class="sheet-note mb-2" id="srv-safety-timeline-sub">
                                 Распределение смертей по минутам смены:
                             </div>
                             <div id="srv-safety-timeline-bars" class="safety-timeline-bars"></div>
@@ -483,18 +475,18 @@
 
                 <div class="sheet-grid sheet-grid-3">
                     <div class="sheet-col d-none" id="srv-deadliest-rooms-group">
-                        <h6 class="sheet-col-title">Самые смертоносные отсеки</h6>
-                        <div class="sheet-note mb-2">По журналу смертей станции (без арены).</div>
+                        <h4 class="sheet-col-title">Опасные отсеки</h4>
+                        <div class="sheet-note mb-2">По журналу смертей</div>
                         <div id="srv-tel-deadliest-rooms"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Высокий риск (смертность)</h6>
-                        <div class="sheet-note mb-2">В скобках указано число смен за год.</div>
+                        <h4 class="sheet-col-title">Опасные профессии</h4>
+                        <div class="sheet-note mb-2">В скобках — смен за год</div>
                         <table class="wrapped-table" id="srv-hof-deadliest-jobs"></table>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Безопасные профессии</h6>
-                        <div class="sheet-note mb-2">Доля смен с выживанием до финала.</div>
+                        <h4 class="sheet-col-title">Безопасные профессии</h4>
+                        <div class="sheet-note mb-2">Доля смен без гибели</div>
                         <table class="wrapped-table" id="srv-hof-safest-jobs"></table>
                     </div>
                 </div>
@@ -503,44 +495,44 @@
 
         <!-- CASE IV: CENTCOM CHANCELLERY, RATINGS & VOTES -->
         <section class="dossier-case" id="srv-case-centcom" data-toc-title="Канцелярия ЦК">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ДЕЛО IV</span>
-                ЦК, оценки и голосования
-            </h3>
+                Канцелярия и оценки
+            </h2>
 
             <div class="archive-sheet">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЦК-30</span>
-                        <h4 class="sheet-title">Оценки, опросы и отчёты глав</h4>
+                        <h3 class="sheet-title">Оценки и голосования</h3>
                     </div>
                     <span class="sheet-meta" id="srv-centcom-kpis"></span>
                 </div>
 
                 <div class="sheet-grid sheet-grid-3">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Оценки смен игроками</h6>
+                        <h4 class="sheet-col-title">Оценки смен</h4>
                         <div id="srv-ratings-bars" class="mb-3"></div>
                         <div id="srv-mode-ratings" class="mb-3"></div>
-                        <div class="sheet-sublabel">Лучшие раунды по рейтингу</div>
+                        <div class="sheet-sublabel">Лучшие раунды</div>
                         <div id="srv-top-rated-rounds"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Голосования на станции</h6>
+                        <h4 class="sheet-col-title">Голосования</h4>
                         <div id="srv-transfer-bar" class="mb-3"></div>
-                        <div class="sheet-sublabel">Выбор режима голосованием</div>
+                        <div class="sheet-sublabel">Выбор режима</div>
                         <div id="srv-mode-votes" class="paper-labels mb-3"></div>
                         <div class="poll-folder">
-                            <div class="poll-folder-title">Папка админопросов</div>
+                            <div class="poll-folder-title">Админопросы</div>
                             <div id="srv-custom-polls"></div>
                         </div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Вердикты ЦК и капитаны</h6>
-                        <div class="sheet-sublabel">Итоги смены по отчёту ЦК</div>
+                        <h4 class="sheet-col-title">Вердикты ЦК и капитаны</h4>
+                        <div class="sheet-sublabel">Вердикты ЦК</div>
                         <div id="srv-centcomm-verdicts" class="mb-3"></div>
                         <hr class="sheet-divider">
-                        <div class="sheet-sublabel">Топ капитанов года</div>
+                        <div class="sheet-sublabel">Топ капитанов</div>
                         <table class="wrapped-table" id="srv-top-captains"></table>
                     </div>
                 </div>
@@ -549,10 +541,10 @@
 
         <!-- CASE V: SYNDICATE UPLINK INTERCEPT -->
         <section class="dossier-case" id="srv-case-syndicate" data-toc-title="Аплинк">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ДЕЛО V</span>
                 Аплинк и культ
-            </h3>
+            </h2>
 
             <div class="syndie-section syndie-crt">
                 <span class="crt-indicators" aria-hidden="true"></span>
@@ -563,32 +555,32 @@
                 <div class="row g-3">
                     <div class="col-lg-6">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Винрейт фракций</h6>
+                            <h3 class="mb-2">Винрейт фракций</h3>
                             <table class="wrapped-table" id="srv-factions-table"></table>
                         </div>
                     </div>
                     <div class="col-lg-6">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Винрейт соло-ролей</h6>
+                            <h3 class="mb-2">Винрейт соло-ролей</h3>
                             <table class="wrapped-table" id="srv-solo-table"></table>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Что покупали в аплинке</h6>
+                            <h3 class="mb-2">Покупки в аплинке</h3>
                             <table class="wrapped-table" id="srv-uplink-table"></table>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Цели краж</h6>
+                            <h3 class="mb-2">Цели краж</h3>
                             <div id="srv-ian-callout" class="mb-2"></div>
                             <table class="wrapped-table" id="srv-steal-table"></table>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Культ крови, генокрады и маги</h6>
+                            <h3 class="mb-2">Культ, генокрады и маги</h3>
                             <div id="srv-cult-summary" class="mb-2"></div>
                             <div class="sheet-sublabel text-muted">Генокрад:</div>
                             <div id="srv-ling-list" class="mb-2"></div>
@@ -601,21 +593,21 @@
         </section>
 
         <!-- CASE VI: AWARDS, HALL OF FAME & LAST WORDS -->
-        <section class="dossier-case" id="srv-case-hall" data-toc-title="Награды и последние слова">
-            <h3 class="section-heading">
+        <section class="dossier-case" id="srv-case-hall" data-toc-title="Награды и цитаты">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ДЕЛО VI</span>
                 Награды и последние слова
-                <span class="section-meta-note">Нажмите на имя или ckey для досье</span>
-            </h3>
+                <span class="section-meta-note">Клик по имени открывает досье</span>
+            </h2>
 
             <!-- Nomination Leaders Sheet -->
             <div class="archive-sheet sheet-manila mb-3 d-none" id="srv-nomination-leaders">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА НО-02</span>
-                        <h4 class="sheet-title">Номинации года</h4>
+                        <h3 class="sheet-title">Номинации года</h3>
                     </div>
-                    <span class="sheet-meta">наведение на ckey или клик по значению раскроет топ-3</span>
+                    <span class="sheet-meta">клик по значению — топ-3</span>
                 </div>
                 <div class="job-groups nomination-groups"></div>
             </div>
@@ -625,9 +617,9 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА НО-03</span>
-                        <h4 class="sheet-title">Лидеры профессий по числу смен</h4>
+                        <h3 class="sheet-title">Лидеры профессий</h3>
                     </div>
-                    <span class="sheet-meta">наведение на ckey или клик по числу смен раскроет топ-3</span>
+                    <span class="sheet-meta">по числу смен · клик — топ-3</span>
                 </div>
                 <div class="job-groups"></div>
             </div>
@@ -639,7 +631,7 @@
                         <div class="sheet-header">
                             <div class="sheet-header-left">
                                 <span class="sheet-form-code">ФОРМА НО-04</span>
-                                <h4 class="sheet-title">Медали и ачивки</h4>
+                                <h3 class="sheet-title">Медали и ачивки</h3>
                             </div>
                             <span class="sheet-meta" id="srv-awards-totals"></span>
                         </div>
@@ -662,7 +654,7 @@
                         <div class="sheet-header">
                             <div class="sheet-header-left">
                                 <span class="sheet-form-code">ДИКТОФОН</span>
-                                <h4 class="sheet-title">Последние слова</h4>
+                                <h3 class="sheet-title">Последние слова</h3>
                             </div>
                             <div class="d-flex align-items-center gap-2">
                                 <span id="srv-phrases-counter" class="sheet-meta"></span>
@@ -679,42 +671,42 @@
 
         <!-- SPECIAL DOSSIER: SECURITY BRIG ARCHIVE (ERRO bans) -->
         <section class="dossier-case d-none" id="srv-brig-dossier" data-toc-title="Архив Брига">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ПРИЛ. А</span>
-                Космо-ГУЛАГ и баны ролей
-            </h3>
+                Архив Брига
+            </h2>
             <div id="srv-community-records" class="row g-3"></div>
         </section>
 
         <!-- SPECIAL MONITOR: THUNDERDOME EORG ARENA -->
         <section class="dossier-case d-none" id="srv-arena-dossier" data-toc-title="Арена EORG">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>ПРИЛ. Б</span>
-                Терминал Арены (Thunderdome)
-            </h3>
+                Арена EORG
+            </h2>
             <div class="thunderdome-section thunderdome-crt" id="srv-tel-arena-box">
                 <span class="crt-indicators" aria-hidden="true"></span>
                 <div class="thunderdome-bar">
-                    <span><i class="fa-solid fa-burst me-1" aria-hidden="true"></i>THUNDERDOME COMBAT MONITOR // АРЕНА EORG</span>
-                    <span class="thunderdome-bar-sub">ПОСЛЕРАУНДОВЫЕ БОИ ПОСЛЕ ШАТТЛА</span>
+                    <span><i class="fa-solid fa-burst me-1" aria-hidden="true"></i>THUNDERDOME // АРЕНА EORG</span>
+                    <span class="thunderdome-bar-sub">БОИ ПОСЛЕ ШАТТЛА</span>
                 </div>
                 <div id="srv-tel-arena-kpis" class="arena-score-grid"></div>
                 <div class="row g-3">
                     <div class="col-lg-4">
                         <div class="arena-card">
-                            <h6>Топ гладиаторов (фраги)</h6>
+                            <h3>Топ по фрагам</h3>
                             <table class="wrapped-table" id="srv-tel-arena-killers"></table>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="arena-card">
-                            <h6>Чаще всех падали на арене</h6>
+                            <h3>Больше всего смертей</h3>
                             <table class="wrapped-table" id="srv-tel-arena-victims"></table>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="arena-card">
-                            <h6>Лучший K/D (≥10 боёв)</h6>
+                            <h3>Лучший K/D (≥10 боёв)</h3>
                             <table class="wrapped-table" id="srv-tel-arena-kd"></table>
                         </div>
                     </div>
@@ -738,7 +730,7 @@
                         <span>Архив персонала</span>
                         <span id="plr-badges-box"></span>
                     </div>
-                    <h3 id="plr-identity-line" class="personnel-name">—</h3>
+                    <h2 id="plr-identity-line" class="personnel-name">—</h2>
                     <div id="plr-character-names"></div>
                     <div class="dossier-archetype-tag" id="plr-archetype-title">—</div>
                     <div id="plr-archetype-sub">—</div>
@@ -766,7 +758,7 @@
                 </div>
                 <div class="col-6 col-lg-3">
                     <div class="kpi-slip is-medbay">
-                        <div class="kpi-label">Выживаемость / Смерти</div>
+                        <div class="kpi-label">Выживаемость</div>
                         <div class="kpi-value" id="plr-survival">0%</div>
                         <div class="kpi-sub" id="plr-deaths-sub">0 смертей</div>
                     </div>
@@ -780,7 +772,7 @@
                 </div>
                 <div class="col-6 col-lg-3">
                     <div class="kpi-slip is-gold">
-                        <div class="kpi-label">На прицеле Синдиката</div>
+                        <div class="kpi-label">На прицеле</div>
                         <div class="kpi-value" id="plr-targeted-count">0</div>
                         <div class="kpi-sub" id="plr-targeted-surv">Пережито покушений: 0%</div>
                     </div>
@@ -790,26 +782,26 @@
 
         <!-- CASE II: PEER RANKINGS & STATION BENCHMARKS -->
         <section id="plr-rankings-section" class="dossier-case d-none" data-toc-title="Аттестация">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>АТТЕСТ.</span>
-                Место в рейтингах
+                Рейтинги года
                 <span class="section-meta-note" id="plr-rankings-scope-note">Среди игроков года</span>
-            </h3>
+            </h2>
             <div class="archive-sheet">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА АТ-12</span>
-                        <h4 class="sheet-title">Аттестация</h4>
+                        <h3 class="sheet-title">Аттестация</h3>
                     </div>
-                    <span class="sheet-meta">место среди коллег и ориентиры по станции</span>
+                    <span class="sheet-meta">место среди коллег</span>
                 </div>
                 <div class="sheet-grid sheet-grid-2-wide">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Лучшие номинации</h6>
+                        <h4 class="sheet-col-title">Лучшие номинации</h4>
                         <div class="row g-2" id="plr-rankings-grid"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Сверка со средним по станции</h6>
+                        <h4 class="sheet-col-title">Среднее по станции</h4>
                         <div id="plr-benchmarks-list"></div>
                     </div>
                 </div>
@@ -819,27 +811,27 @@
 
         <!-- CASE III: SERVICE RECORD, HABITS & AWARDS -->
         <section class="dossier-case" id="plr-case-service" data-toc-title="Послужной список">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>КАДРЫ</span>
-                Служба, привычки и награды
-            </h3>
+                Послужной список
+            </h2>
 
             <!-- Service Sheet 1: Monthly Chart, Departments & Jobs -->
             <div class="archive-sheet mb-3">
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЛД-04</span>
-                        <h4 class="sheet-title">Служба и график смен</h4>
+                        <h3 class="sheet-title">График и должности</h3>
                     </div>
-                    <span class="sheet-meta">активность по месяцам, отделам и должностям</span>
+                    <span class="sheet-meta">по месяцам и отделам</span>
                 </div>
                 <div class="sheet-grid sheet-grid-2-wide">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Активность по месяцам (Экипаж / Рольки / Смерти)</h6>
-                        <div class="chart-box"><canvas id="chart-plr-monthly"></canvas></div>
+                        <h4 class="sheet-col-title">Активность по месяцам</h4>
+                        <div class="chart-box"><canvas id="chart-plr-monthly" role="img"></canvas></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Отделы и должности</h6>
+                        <h4 class="sheet-col-title">Отделы и должности</h4>
                         <div id="plr-depts-bars" class="mb-3"></div>
                         <hr class="sheet-divider">
                         <table class="wrapped-table" id="plr-jobs-table"></table>
@@ -852,22 +844,21 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЛД-07</span>
-                        <h4 class="sheet-title">Коллеги, исходы смен и награды</h4>
+                        <h3 class="sheet-title">Напарники, привычки и награды</h3>
                     </div>
-                    <span class="sheet-meta">совместные вахты, дисциплина и поощрения</span>
                 </div>
                 <div class="sheet-grid sheet-grid-3">
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Боевые товарищи</h6>
-                        <div class="sheet-note mb-2">С кем чаще всего выходил на смену</div>
+                        <h4 class="sheet-col-title">Частые напарники</h4>
+                        <div class="sheet-note mb-2">Больше всего совместных смен</div>
                         <table class="wrapped-table" id="plr-buddies-table"></table>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Привычки и уход со смены</h6>
+                        <h4 class="sheet-col-title">Привычки и финал смен</h4>
                         <div id="plr-habits-box"></div>
                     </div>
                     <div class="sheet-col">
-                        <h6 class="sheet-col-title">Контракты на вас и награды</h6>
+                        <h4 class="sheet-col-title">Контракты и награды</h4>
                         <div id="plr-targeted-awards-box"></div>
                     </div>
                 </div>
@@ -878,20 +869,25 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ТЕЛЕТАЙП</span>
-                        <h4 class="sheet-title">Указы и факсы</h4>
+                        <h3 class="sheet-title">Указы и факсы</h3>
                     </div>
-                    <span class="sheet-meta">выдержки из отправленных сообщений</span>
+                    <div class="sheet-header-actions">
+                        <span class="sheet-meta" id="plr-announces-meta">избранные сообщения</span>
+                        <button type="button" class="btn btn-sm btn-dossier-outline d-none" id="btn-plr-announces-expand" aria-expanded="false"></button>
+                    </div>
                 </div>
+                <div id="plr-announces-controls" class="announces-controls d-none" role="group" aria-label="Фильтр сообщений телетайпа"></div>
                 <div id="plr-announces-box" class="row g-3"></div>
+                <div id="plr-announces-footer" class="announces-footer d-none"></div>
             </div>
         </section>
 
         <!-- CASE IV: MEDBAY FILE & PERSONAL DEATH RADAR -->
-        <section class="dossier-case" id="plr-case-medbay" data-toc-title="Медкарта и морг">
-            <h3 class="section-heading">
+        <section class="dossier-case" id="plr-case-medbay" data-toc-title="Медкарта">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>МЕДКАРТА</span>
-                Медкарта и последние слова
-            </h3>
+                Медкарта и морг
+            </h2>
 
             <div class="row g-3 align-items-stretch mb-3">
                 <div class="col-lg-8">
@@ -899,24 +895,24 @@
                         <div class="sheet-header">
                             <div class="sheet-header-left">
                                 <span class="sheet-form-code">ФОРМА МБ-40</span>
-                                <h4 class="sheet-title">Урон и смерти</h4>
+                                <h3 class="sheet-title">Урон и смерти</h3>
                             </div>
                             <span class="sheet-meta" id="plr-main-cause"></span>
                         </div>
                         <div class="sheet-grid sheet-grid-2">
                             <div class="sheet-col">
-                                <h6 class="sheet-col-title" id="plr-damage-title">Полученный урон</h6>
-                                <div class="chart-box chart-box-sm"><canvas id="chart-plr-damage"></canvas></div>
+                                <h4 class="sheet-col-title" id="plr-damage-title">Полученный урон</h4>
+                                <div class="chart-box chart-box-sm"><canvas id="chart-plr-damage" role="img"></canvas></div>
                                 <hr class="sheet-divider">
                                 <div id="plr-death-timing"></div>
                                 <div id="plr-death-rooms" class="mt-2 pt-2 border-top d-none"></div>
                             </div>
                             <div class="sheet-col">
-                                <h6 class="sheet-col-title">Кто чаще всего тебя убивал</h6>
+                                <h4 class="sheet-col-title">Главные убийцы</h4>
                                 <table class="wrapped-table mb-3" id="plr-nemesis-table"></table>
                                 <hr class="sheet-divider">
                                 <div class="d-flex justify-content-between align-items-baseline mb-1">
-                                    <h6 class="sheet-col-title mb-0 border-0 pb-0">Твои жертвы</h6>
+                                    <h4 class="sheet-col-title mb-0 border-0 pb-0">Жертвы</h4>
                                     <span class="sheet-meta" id="plr-kills-sub"></span>
                                 </div>
                                 <table class="wrapped-table" id="plr-victims-table"></table>
@@ -925,13 +921,13 @@
                     </div>
                 </div>
                 <div class="col-lg-4">
-                    <div class="heatmap-console dossier-crt d-flex flex-column h-100 mb-0">
+                    <div class="heatmap-console dossier-crt d-flex flex-column h-100 mb-0" id="plr-heatmap-console" data-mode="deaths">
                         <span class="crt-indicators" aria-hidden="true"></span>
                         <div class="heatmap-console-bar mb-2">
                             <span><span class="heatmap-led"></span>MEDBAY DEATH RADAR</span>
                         </div>
                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                            <h6 class="mb-0 border-0 pb-0">Карта смертей (<span id="plr-deathmap-title">Box Station</span> Z=2)</h6>
+                            <h3 class="mb-0 border-0 pb-0">Карта смертей (<span id="plr-deathmap-title">Box Station</span> Z=2)</h3>
                         </div>
                         <div class="mb-2 d-none" role="group" aria-label="Карта станции" id="plr-hm-map-pills"></div>
                         <div class="heatmap-canvas-wrap heatmap-canvas-personal" id="plr-hm-wrap">
@@ -948,7 +944,7 @@
                         <div class="hm-legend-bar mt-2" id="plr-hm-legend">
                             <div class="hm-legend-labels">
                                 <span>1 смерть</span>
-                                <span>Повторные точки</span>
+                                <span>Частые очаги</span>
                             </div>
                             <div class="hm-legend-gradient hm-grad-deaths"></div>
                         </div>
@@ -962,23 +958,25 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">МОРГ // ДИКТОФОН</span>
-                        <h4 class="sheet-title">Твои последние слова</h4>
+                        <h3 class="sheet-title">Последние слова</h3>
                     </div>
-                    <span class="sheet-meta" id="plr-phrases-counter"></span>
-                    <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-plr-phrases" title="Показать другие фразы">
-                        <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Другие фразы
-                    </button>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="sheet-meta" id="plr-phrases-counter"></span>
+                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-plr-phrases" title="Показать другие фразы">
+                            <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Другие фразы
+                        </button>
+                    </div>
                 </div>
                 <div id="plr-last-phrases" aria-live="polite" class="pinned-words-grid"></div>
             </div>
         </section>
 
         <!-- CASE V: SYNDICATE PERSONAL DOSSIER -->
-        <section class="dossier-case" id="plr-case-syndicate" data-toc-title="Аплинк Синдиката">
-            <h3 class="section-heading">
+        <section class="dossier-case" id="plr-case-syndicate" data-toc-title="Аплинк">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>АПЛИНК</span>
-                Секретное досье Синдиката
-            </h3>
+                Аплинк Синдиката
+            </h2>
             <div class="syndie-section syndie-crt" id="plr-syndie-section">
                 <span class="crt-indicators" aria-hidden="true"></span>
                 <div class="syndie-notice-bar">
@@ -988,19 +986,19 @@
                 <div class="row g-3">
                     <div class="col-lg-4">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Боевая эффективность</h6>
+                            <h3 class="mb-2">Боевая сводка</h3>
                             <div id="plr-antag-summary"></div>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Твои роли</h6>
+                            <h3 class="mb-2">Роли</h3>
                             <table class="wrapped-table" id="plr-antag-roles-table"></table>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="syndie-card">
-                            <h6 class="mb-2">Любимый арсенал (Аплинк / Гены / Магия)</h6>
+                            <h3 class="mb-2">Арсенал</h3>
                             <div id="plr-antag-gear-box"></div>
                         </div>
                     </div>
@@ -1010,32 +1008,32 @@
 
         <!-- SPECIAL MONITOR: PERSONAL EORG ARENA -->
         <section id="plr-arena-section" class="dossier-case d-none" data-toc-title="Арена EORG">
-            <h3 class="section-heading">
+            <h2 class="section-heading">
                 <span class="section-code" data-case-code>АРЕНА</span>
-                Арена EORG · Thunderdome
-            </h3>
+                Арена EORG
+            </h2>
             <div class="thunderdome-section thunderdome-crt">
                 <span class="crt-indicators" aria-hidden="true"></span>
                 <div class="thunderdome-bar">
-                    <span><i class="fa-solid fa-burst me-1" aria-hidden="true"></i>THUNDERDOME DOSSIER // АРЕНА EORG</span>
-                    <span class="thunderdome-bar-sub">ЛИЧНЫЙ СЧЁТ ПОСЛЕ ШАТТЛА</span>
+                    <span><i class="fa-solid fa-burst me-1" aria-hidden="true"></i>THUNDERDOME // АРЕНА EORG</span>
+                    <span class="thunderdome-bar-sub">ЛИЧНЫЙ СЧЁТ</span>
                 </div>
                 <div class="row g-3">
                     <div class="col-lg-4">
                         <div class="arena-card">
-                            <h6>Боевой счёт на арене</h6>
+                            <h3>Боевой счёт</h3>
                             <div id="plr-arena-summary"></div>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="arena-card">
-                            <h6>Кто чаще убивал тебя на арене</h6>
+                            <h3>Главные соперники</h3>
                             <table class="wrapped-table" id="plr-arena-nemesis"></table>
                         </div>
                     </div>
                     <div class="col-lg-4">
                         <div class="arena-card">
-                            <h6>Твои любимые жертвы на арене</h6>
+                            <h3>Частые жертвы</h3>
                             <table class="wrapped-table" id="plr-arena-victims"></table>
                         </div>
                     </div>
@@ -1081,5 +1079,5 @@
 
 {{ template "footer.html" . }}
 
-<script src="/web/static/scripts/personnel.js?v=20261218.1" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261220.22" defer></script>
+<script src="/web/static/scripts/personnel.js?v=20261222.1" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261222.18" defer></script>

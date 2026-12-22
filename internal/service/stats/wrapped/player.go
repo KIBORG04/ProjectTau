@@ -218,8 +218,8 @@ func SearchCharactersInYearContext(ctx context.Context, year int, query string) 
 		  AND m.root_id BETWEEN ? AND ?
 		  AND m.name <> ''
 		  AND m.assigned_role <> 'MODE'
-		  AND m.name NOT LIKE 'maintenance drone%'
-		  AND m.name NOT LIKE 'syndicate drone%'
+		  AND lower(m.name) NOT LIKE 'maintenance drone%'
+		  AND lower(m.name) NOT LIKE 'syndicate drone%'
 		  AND (lower(m.name) LIKE ? ESCAPE '\' OR (lower(m.name) % lower(?) AND similarity(lower(m.name), lower(?)) > 0.3))
 		GROUP BY m.name
 		ORDER BY (CASE WHEN lower(m.name) = lower(?) THEN 0 WHEN lower(m.name) LIKE ? ESCAPE '\' THEN 1 ELSE 2 END),
@@ -1200,12 +1200,13 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 
 	// Deaths need the manifest scope and total shifts, but not the bio,
 	// communications or leave statistics. Hand off the scope once resolved.
+	useStandardCrew := false
 	crewScope := make(chan bool, 1)
 	parallelReports(progress, preview, 1, total, func(progress Progress, publish Preview) {
 		defer close(crewScope)
 		progress.start(1, total, "crew")
 		if len(nameVariants) > 0 {
-			useStandardCrew := fillPlayerService(db, resp, nameVariants, dateFrom, dateTo, bounds, monthlyCrew)
+			useStandardCrew = fillPlayerService(db, resp, nameVariants, dateFrom, dateTo, bounds, monthlyCrew)
 			crewScope <- useStandardCrew
 			publish("service", map[string]any{
 				"ckey": resp.Ckey, "characters": resp.Characters,
@@ -1213,7 +1214,9 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 				"top_jobs": resp.Crew.TopJobs,
 			})
 			fillPlayerCrewDetails(db, resp, nameVariants, dateFrom, dateTo, bounds, useStandardCrew, primary)
-
+		}
+		if resp.Ckey != "" || len(nameVariants) > 0 {
+			fillPlayerScoreAwards(db, resp, year, nameVariants, dateFrom, dateTo, bounds)
 		}
 	}, func(progress Progress) {
 		progress.start(3, total, "awards")
@@ -1291,7 +1294,7 @@ func computeAndStorePlayerWrapped(year int, rawCkey string, explicitChars []stri
 		resp.Crew.MostDamagedCount = 0
 	}
 	progress.start(total-1, total, "compare")
-	fillPlayerRankingsAndBenchmarks(year, resp, isCustomCharSelection, dists)
+	fillPlayerRankingsAndBenchmarksScoped(year, resp, isCustomCharSelection, dists, useStandardCrew)
 	resp.Archetype = computeArchetype(resp)
 
 	playerCacheMu.Lock()
@@ -1355,24 +1358,42 @@ func fillPlayerService(db *gorm.DB, resp *PlayerWrappedResponse, variants []stri
 		useStandardCrew = row.Standard
 	}
 
-	// Top jobs & departments (exclude synthetic MODE role)
+	// Top jobs & departments (filter to CrewPositions when useStandardCrew is true)
 	var jobRows []NameCount
-	db.Raw(`
-		SELECT assigned_role AS name, COUNT(*)::int AS count
-		FROM (
-			SELECT DISTINCT ON (m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"')) m.assigned_role
-			FROM manifest_entries m
-			JOIN roots r ON r.round_id = m.root_id
-			WHERE r.date BETWEEN ? AND ?
-			  AND m.root_id BETWEEN ? AND ?
-			  AND lower(m.name) IN ?
-			  AND m.assigned_role <> ''
-			  AND m.assigned_role <> 'MODE'
-			ORDER BY m.root_id, replace(replace(lower(m.name), '&#39;', ''''), '&#34;', '"'), m.id
-		) t
-		GROUP BY assigned_role
-		ORDER BY count DESC;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&jobRows)
+	if useStandardCrew {
+		db.Raw(`
+			SELECT assigned_role AS name, COUNT(*)::int AS count
+			FROM (
+				SELECT DISTINCT ON (m.root_id, replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"')) m.assigned_role
+				FROM manifest_entries m
+				JOIN roots r ON r.round_id = m.root_id
+				WHERE r.date BETWEEN ? AND ?
+				  AND m.root_id BETWEEN ? AND ?
+				  AND lower(m.name) IN ?
+				  AND m.assigned_role IN ?
+				ORDER BY m.root_id, replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"'), m.id
+			) t
+			GROUP BY assigned_role
+			ORDER BY count DESC;
+		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, CrewPositions()).Scan(&jobRows)
+	} else {
+		db.Raw(`
+			SELECT assigned_role AS name, COUNT(*)::int AS count
+			FROM (
+				SELECT DISTINCT ON (m.root_id, replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"')) m.assigned_role
+				FROM manifest_entries m
+				JOIN roots r ON r.round_id = m.root_id
+				WHERE r.date BETWEEN ? AND ?
+				  AND m.root_id BETWEEN ? AND ?
+				  AND lower(m.name) IN ?
+				  AND m.assigned_role <> ''
+				  AND m.assigned_role <> 'MODE'
+				ORDER BY m.root_id, replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"'), m.id
+			) t
+			GROUP BY assigned_role
+			ORDER BY count DESC;
+		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&jobRows)
+	}
 
 	deptAgg := make(map[string]int)
 	for _, jr := range jobRows {
@@ -1392,6 +1413,207 @@ func fillPlayerService(db *gorm.DB, resp *PlayerWrappedResponse, variants []stri
 	}
 
 	return useStandardCrew
+}
+
+type commLogRow struct {
+	ID      int32
+	RoundID int32
+	Date    string
+	Author  string
+	Title   string
+	Content string
+	Type    string
+}
+
+func formatCommunicationQuote(cs commLogRow) (QuoteItem, bool) {
+	cleanFull := SanitizeMarkupText(cs.Content)
+	if cleanFull == "" {
+		return QuoteItem{}, false
+	}
+	singleLine := strings.Join(strings.Fields(cleanFull), " ")
+	preview := TruncateRunes(singleLine, 180)
+	fullText := ""
+	if cleanFull != preview {
+		fullText = cleanFull
+	}
+	return QuoteItem{
+		SourceID:  cs.ID,
+		RoundID:   cs.RoundID,
+		Date:      trimDate(cs.Date),
+		Author:    CleanText(cs.Author),
+		Role:      SanitizeMarkupText(cs.Title),
+		Text:      preview,
+		FullText:  fullText,
+		ExtraInfo: cs.Type,
+	}, true
+}
+
+const (
+	defaultAnnouncesLimit = 50
+	maxAnnouncesLimit     = 100
+)
+
+// NormalizeAnnounceKind validates and normalizes the teletype filter kind.
+func NormalizeAnnounceKind(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "all":
+		return "all", true
+	case "fax":
+		return "fax", true
+	case "station":
+		return "station", true
+	default:
+		return "", false
+	}
+}
+
+func clampAnnouncesPage(offset, limit int) (int, int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if limit <= 0 {
+		limit = defaultAnnouncesLimit
+	}
+	if limit > maxAnnouncesLimit {
+		limit = maxAnnouncesLimit
+	}
+	return offset, limit
+}
+
+// PlayerAnnouncesContext returns paginated announcements and faxes for the player or characters in a year.
+func PlayerAnnouncesContext(ctx context.Context, year int, rawCkey string, explicitChars []string, kind string, offset, limit int) (*PlayerAnnouncesResponse, error) {
+	normKind, ok := NormalizeAnnounceKind(kind)
+	if !ok {
+		return nil, fmt.Errorf("invalid announce kind: %q", kind)
+	}
+	offset, limit = clampAnnouncesPage(offset, limit)
+
+	if r.Database == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+
+	cleanExplicit := make([]string, 0, len(explicitChars))
+	for _, ch := range explicitChars {
+		ch = CleanText(ch)
+		if ch != "" {
+			cleanExplicit = append(cleanExplicit, ch)
+		}
+	}
+
+	resolvedCkey := ""
+	chars := cleanExplicit
+	if strings.TrimSpace(rawCkey) != "" {
+		if len(cleanExplicit) > 0 {
+			resolvedCkey = NormalizeCkey(rawCkey)
+		} else {
+			disc, err := DiscoverPlayerCharacters(year, rawCkey)
+			if err != nil {
+				return nil, err
+			}
+			resolvedCkey = disc.ResolvedCkey
+			if resolvedCkey == "" {
+				resolvedCkey = NormalizeCkey(rawCkey)
+			}
+			for _, ch := range disc.Characters {
+				if ch.SelectedByDefault {
+					chars = append(chars, ch.Name)
+				}
+			}
+			if len(chars) == 0 {
+				for i, ch := range disc.Characters {
+					if i >= 3 {
+						break
+					}
+					if ch.ShiftsInYear > 0 {
+						chars = append(chars, ch.Name)
+					}
+				}
+			}
+		}
+	}
+	if chars == nil {
+		chars = []string{}
+	}
+
+	resp := &PlayerAnnouncesResponse{
+		Year:       year,
+		Ckey:       resolvedCkey,
+		Characters: chars,
+		Kind:       normKind,
+		Offset:     offset,
+		Limit:      limit,
+		Items:      []QuoteItem{},
+	}
+
+	variants := BuildNameVariants(chars)
+	if len(variants) == 0 {
+		return resp, nil
+	}
+
+	db := r.Database.WithContext(ctx)
+	dateFrom, dateTo, _ := YearDateRange(year)
+	bounds := getYearRoundBoundsDB(db, dateFrom, dateTo)
+
+	var counts struct {
+		AllCount  int
+		Announces int
+		Faxes     int
+	}
+	if err := db.Raw(`
+		SELECT COUNT(*)::int AS all_count,
+		       COUNT(*) FILTER (WHERE c.type = 'station')::int AS announces,
+		       COUNT(*) FILTER (WHERE c.type = 'fax-station')::int AS faxes
+		FROM communication_logs c
+		JOIN roots r ON r.round_id = c.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND c.root_id BETWEEN ? AND ?
+		  AND lower(c.author) IN ?
+		  AND c.content <> '';
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&counts).Error; err != nil {
+		return nil, err
+	}
+	resp.AnnouncesCount = counts.Announces
+	resp.FaxesCount = counts.Faxes
+	switch normKind {
+	case "fax":
+		resp.Total = counts.Faxes
+	case "station":
+		resp.Total = counts.Announces
+	default:
+		resp.Total = counts.AllCount
+	}
+
+	var rows []commLogRow
+	query := `
+		SELECT c.id, c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
+		FROM communication_logs c
+		JOIN roots r ON r.round_id = c.root_id
+		WHERE r.date BETWEEN ? AND ?
+		  AND c.root_id BETWEEN ? AND ?
+		  AND lower(c.author) IN ?
+		  AND c.content <> ''`
+	args := []any{dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants}
+	if normKind == "fax" {
+		query += ` AND c.type = 'fax-station'`
+	} else if normKind == "station" {
+		query += ` AND c.type = 'station'`
+	}
+	query += ` ORDER BY c.root_id DESC, c.id DESC LIMIT ? OFFSET ?;`
+	args = append(args, limit+1, offset)
+
+	if err := db.Raw(query, args...).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) > limit {
+		resp.HasMore = true
+		rows = rows[:limit]
+	}
+	for _, row := range rows {
+		if item, ok := formatCommunicationQuote(row); ok {
+			resp.Items = append(resp.Items, item)
+		}
+	}
+	return resp, nil
 }
 
 func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []string, dateFrom, dateTo string, bounds roundBounds, useStandardCrew bool, primary *PortraitPersona) {
@@ -1489,11 +1711,11 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 		resp.Crew.FavoriteDaytime = fmt.Sprintf("%02d:00–%02d:00", favHour.Hinterval, (favHour.Hinterval+2)%24)
 	}
 
-	// Leave stats profile (scoped to rounds where the player was in manifest)
+	// Leave stats profile (deduplicated per round using latest leave row matching the player's manifest entry)
 	var leaves []domain.LeaveStats
 	if useStandardCrew {
 		db.Raw(`
-			SELECT DISTINCT ON (l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'))
+			SELECT DISTINCT ON (l.root_id)
 				l.root_id, l.name, l.assigned_role, l.leave_type, l.leave_time
 			FROM leave_stats l
 			JOIN roots r ON r.round_id = l.root_id
@@ -1504,13 +1726,14 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 			      SELECT 1 FROM manifest_entries m
 			      WHERE m.root_id = l.root_id
 			        AND lower(m.name) IN ?
+			        AND replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') = replace(replace(lower(btrim(l.name)), '&#39;', ''''), '&#34;', '"')
 			        AND m.assigned_role IN ?
 			  )
-			ORDER BY l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'), l.id;
+			ORDER BY l.root_id, l.id DESC;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, variants, crewPos).Scan(&leaves)
 	} else {
 		db.Raw(`
-			SELECT DISTINCT ON (l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'))
+			SELECT DISTINCT ON (l.root_id)
 				l.root_id, l.name, l.assigned_role, l.leave_type, l.leave_time
 			FROM leave_stats l
 			JOIN roots r ON r.round_id = l.root_id
@@ -1521,9 +1744,10 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 			      SELECT 1 FROM manifest_entries m
 			      WHERE m.root_id = l.root_id
 			        AND lower(m.name) IN ?
+			        AND replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"') = replace(replace(lower(btrim(l.name)), '&#39;', ''''), '&#34;', '"')
 			        AND m.assigned_role <> 'MODE'
 			  )
-			ORDER BY l.root_id, replace(replace(lower(l.name), '&#39;', ''''), '&#34;', '"'), l.id;
+			ORDER BY l.root_id, l.id DESC;
 		`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, variants).Scan(&leaves)
 	}
 
@@ -1565,15 +1789,7 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 	resp.Crew.AnnouncesCount = commCounts.Announces
 	resp.Crew.FaxesCount = commCounts.Faxes
 
-	var commSamples []struct {
-		ID      int32
-		RoundID int32
-		Date    string
-		Author  string
-		Title   string
-		Content string
-		Type    string
-	}
+	var commSamples []commLogRow
 	db.Raw(`
 		SELECT c.id, c.root_id AS round_id, r.date::text AS date, c.author, c.title, c.content, c.type
 		FROM communication_logs c
@@ -1586,26 +1802,11 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 		LIMIT 8;
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&commSamples)
 	for _, cs := range commSamples {
-		cleanFull := SanitizeMarkupText(cs.Content)
-		if cleanFull == "" {
+		item, ok := formatCommunicationQuote(cs)
+		if !ok {
 			continue
 		}
-		singleLine := strings.Join(strings.Fields(cleanFull), " ")
-		preview := TruncateRunes(singleLine, 180)
-		fullText := ""
-		if cleanFull != preview {
-			fullText = cleanFull
-		}
-		resp.Crew.AnnounceSamples = append(resp.Crew.AnnounceSamples, QuoteItem{
-			SourceID:  cs.ID,
-			RoundID:   cs.RoundID,
-			Date:      trimDate(cs.Date),
-			Author:    CleanText(cs.Author),
-			Role:      SanitizeMarkupText(cs.Title),
-			Text:      preview,
-			FullText:  fullText,
-			ExtraInfo: cs.Type,
-		})
+		resp.Crew.AnnounceSamples = append(resp.Crew.AnnounceSamples, item)
 		if len(resp.Crew.AnnounceSamples) >= 4 {
 			break
 		}
@@ -1622,17 +1823,17 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 			  AND m.root_id BETWEEN ? AND ?
 			  AND lower(m.name) IN ?
 		)
-		SELECT m.name, COUNT(DISTINCT m.root_id)::int AS count
+		SELECT MAX(btrim(m.name)) AS name, COUNT(DISTINCT m.root_id)::int AS count
 		FROM manifest_entries m
 		JOIN my_rounds mr ON mr.root_id = m.root_id
 		WHERE lower(m.name) NOT IN ?
-		  AND m.name <> ''
+		  AND btrim(m.name) <> ''
 		  AND m.assigned_role <> 'MODE'
-		  AND m.name NOT LIKE 'maintenance drone%'
-		  AND m.name NOT LIKE 'syndicate drone%'
-		GROUP BY m.name
-		ORDER BY count DESC
-		LIMIT 30;
+		  AND lower(m.name) NOT LIKE 'maintenance drone%'
+		  AND lower(m.name) NOT LIKE 'syndicate drone%'
+		GROUP BY replace(replace(lower(btrim(m.name)), '&#39;', ''''), '&#34;', '"')
+		ORDER BY count DESC, name
+		LIMIT 100;
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, variants).Scan(&buddyRows)
 	resp.Crew.CombatBuddies = mergeCanonicalNameCounts(buddyRows, true, 6)
 
@@ -1712,51 +1913,73 @@ func fillPlayerCrewDetails(db *gorm.DB, resp *PlayerWrappedResponse, variants []
 			Gender:        bioAgg.Gender,
 			Age:           bioAgg.Age,
 			SourceID:      flavorRow.ID,
-			FlavorPreview: TruncateRunes(CleanText(flavorRow.Flavor), 220),
+			FlavorPreview: CleanText(flavorRow.Flavor),
 		}
 	}
 
-	// Richest & Most damaged hits in year (match by ckey OR character name)
+}
+
+func fillPlayerScoreAwards(db *gorm.DB, resp *PlayerWrappedResponse, year int, variants []string, dateFrom, dateTo string, bounds roundBounds) {
+	// Richest & Most damaged hits in year (match by ckey OR character name, enforcing richestMinDate and > 0)
+	richDateFrom := richestMinDate(year, dateFrom)
 	var scoreAwards struct {
 		RichestCount     int
 		BestCash         float64
 		MostDamagedCount int
 		WorstDamage      int
 	}
-	if resp.Ckey != "" {
+	switch {
+	case resp.Ckey != "" && len(variants) > 0:
 		db.Raw(`
 			WITH dedup_scores AS (
-				SELECT DISTINCT ON (root_id) *
+				SELECT DISTINCT ON (root_id) root_id, richestkey, richestname, richestcash, dmgestkey, dmgestname, dmgestdamage
 				FROM scores
 				WHERE root_id BETWEEN ? AND ?
 				ORDER BY root_id, id DESC
 			)
 			SELECT
-				COUNT(*) FILTER (WHERE regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.richestname) IN ?))::int AS richest_count,
-				COALESCE(MAX(s.richestcash) FILTER (WHERE regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.richestname) IN ?)), 0) AS best_cash,
-				COUNT(*) FILTER (WHERE (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.dmgestname) IN ?)) AND s.dmgestdamage > 0)::int AS most_damaged_count,
-				COALESCE(MAX(s.dmgestdamage) FILTER (WHERE regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.dmgestname) IN ?)), 0)::int AS worst_damage
+				COUNT(*) FILTER (WHERE r.date >= ? AND s.richestcash > 0 AND (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.richestname) IN ?)))::int AS richest_count,
+				COALESCE(MAX(s.richestcash) FILTER (WHERE r.date >= ? AND s.richestcash > 0 AND (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.richestname) IN ?))), 0) AS best_cash,
+				COUNT(*) FILTER (WHERE s.dmgestdamage > 0 AND (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.dmgestname) IN ?)))::int AS most_damaged_count,
+				COALESCE(MAX(s.dmgestdamage) FILTER (WHERE s.dmgestdamage > 0 AND (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ? OR (regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = '' AND lower(s.dmgestname) IN ?))), 0)::int AS worst_damage
 			FROM dedup_scores s
 			JOIN roots r ON r.round_id = s.root_id
 			WHERE r.date BETWEEN ? AND ?;
-		`, bounds.MinID, bounds.MaxID, resp.Ckey, variants, resp.Ckey, variants, resp.Ckey, variants, resp.Ckey, variants, dateFrom, dateTo).Scan(&scoreAwards)
-	} else {
+		`, bounds.MinID, bounds.MaxID, richDateFrom, resp.Ckey, variants, richDateFrom, resp.Ckey, variants, resp.Ckey, variants, resp.Ckey, variants, dateFrom, dateTo).Scan(&scoreAwards)
+	case resp.Ckey != "":
 		db.Raw(`
 			WITH dedup_scores AS (
-				SELECT DISTINCT ON (root_id) *
+				SELECT DISTINCT ON (root_id) root_id, richestkey, richestcash, dmgestkey, dmgestdamage
 				FROM scores
 				WHERE root_id BETWEEN ? AND ?
 				ORDER BY root_id, id DESC
 			)
 			SELECT
-				COUNT(*) FILTER (WHERE lower(s.richestname) IN ?)::int AS richest_count,
-				COALESCE(MAX(s.richestcash) FILTER (WHERE lower(s.richestname) IN ?), 0) AS best_cash,
-				COUNT(*) FILTER (WHERE lower(s.dmgestname) IN ? AND s.dmgestdamage > 0)::int AS most_damaged_count,
-				COALESCE(MAX(s.dmgestdamage) FILTER (WHERE lower(s.dmgestname) IN ?), 0)::int AS worst_damage
+				COUNT(*) FILTER (WHERE r.date >= ? AND s.richestcash > 0 AND regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ?)::int AS richest_count,
+				COALESCE(MAX(s.richestcash) FILTER (WHERE r.date >= ? AND s.richestcash > 0 AND regexp_replace(lower(s.richestkey), '[^a-z0-9]', '', 'g') = ?), 0) AS best_cash,
+				COUNT(*) FILTER (WHERE s.dmgestdamage > 0 AND regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ?)::int AS most_damaged_count,
+				COALESCE(MAX(s.dmgestdamage) FILTER (WHERE s.dmgestdamage > 0 AND regexp_replace(lower(s.dmgestkey), '[^a-z0-9]', '', 'g') = ?), 0)::int AS worst_damage
 			FROM dedup_scores s
 			JOIN roots r ON r.round_id = s.root_id
 			WHERE r.date BETWEEN ? AND ?;
-		`, bounds.MinID, bounds.MaxID, variants, variants, variants, variants, dateFrom, dateTo).Scan(&scoreAwards)
+		`, bounds.MinID, bounds.MaxID, richDateFrom, resp.Ckey, richDateFrom, resp.Ckey, resp.Ckey, resp.Ckey, dateFrom, dateTo).Scan(&scoreAwards)
+	case len(variants) > 0:
+		db.Raw(`
+			WITH dedup_scores AS (
+				SELECT DISTINCT ON (root_id) root_id, richestname, richestcash, dmgestname, dmgestdamage
+				FROM scores
+				WHERE root_id BETWEEN ? AND ?
+				ORDER BY root_id, id DESC
+			)
+			SELECT
+				COUNT(*) FILTER (WHERE r.date >= ? AND s.richestcash > 0 AND lower(s.richestname) IN ?)::int AS richest_count,
+				COALESCE(MAX(s.richestcash) FILTER (WHERE r.date >= ? AND s.richestcash > 0 AND lower(s.richestname) IN ?), 0) AS best_cash,
+				COUNT(*) FILTER (WHERE s.dmgestdamage > 0 AND lower(s.dmgestname) IN ?)::int AS most_damaged_count,
+				COALESCE(MAX(s.dmgestdamage) FILTER (WHERE s.dmgestdamage > 0 AND lower(s.dmgestname) IN ?), 0)::int AS worst_damage
+			FROM dedup_scores s
+			JOIN roots r ON r.round_id = s.root_id
+			WHERE r.date BETWEEN ? AND ?;
+		`, bounds.MinID, bounds.MaxID, richDateFrom, variants, richDateFrom, variants, variants, variants, dateFrom, dateTo).Scan(&scoreAwards)
 	}
 	resp.Crew.RichestCount = scoreAwards.RichestCount
 	resp.Crew.BestCash = scoreAwards.BestCash
@@ -1814,6 +2037,7 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 	diedRounds := make(map[int32]struct{}, len(deathAggRows))
 	var sumBrute, sumFire, sumToxin, sumOxy, sumClone, sumBrain float64
 	suicides := 0
+	selfKills := 0
 	sumDeathMin := 0
 	cntDeathMin := 0
 	fastestMin := 999999
@@ -1821,8 +2045,11 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 	for _, dr := range deathAggRows {
 		diedRounds[dr.RootID] = struct{}{}
 		_, attackerIsSelf := variantSet[strings.ToLower(dr.LastAttackerName)]
-		if dr.FromSuicide > 0 || attackerIsSelf {
+		if dr.FromSuicide > 0 {
 			suicides++
+		}
+		if dr.FromSuicide > 0 || attackerIsSelf {
+			selfKills++
 		}
 		sumBrute += dr.Brute
 		sumFire += dr.Fire
@@ -1859,7 +2086,7 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 	resp.Deaths.TotalDeaths = len(deathAggRows)
 	resp.Deaths.RoundsDied = len(diedRounds)
 	resp.Deaths.Suicides = suicides
-	resp.Deaths.SelfKills = suicides
+	resp.Deaths.SelfKills = selfKills
 	resp.Deaths.Damage = DamageBreakdown{
 		Brute: float64(int(sumBrute)),
 		Fire:  float64(int(sumFire)),
@@ -1870,7 +2097,7 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 	}
 	resp.Deaths.MainCause = dominantDamageLabel(resp.Deaths.Damage)
 	if cntDeathMin > 0 {
-		resp.Deaths.AvgDeathMin = sumDeathMin / cntDeathMin
+		resp.Deaths.AvgDeathMin = int(math.Round(float64(sumDeathMin) / float64(cntDeathMin)))
 	}
 
 	// Survival rate across manifest shifts
@@ -1908,45 +2135,60 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 		resp.Crew.SurvivalRate = roundPct(survived, resp.Crew.TotalShifts)
 	}
 
-	// Top Nemesis (who killed this player most often, excluding self-kills)
+	// Top Nemesis (who killed this player most often, deduplicating deaths before attacker filter)
 	var nemesisRows []NameCount
 	db.Raw(`
 		WITH dedup_deaths AS (
-			SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+			SELECT DISTINCT ON (d.root_id, replace(replace(lower(btrim(d.mind_name)), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+				d.mind_name,
 				d.last_attacker_name
 			FROM deaths d
 			JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ?
 			  AND d.root_id BETWEEN ? AND ?
 			  AND lower(d.mind_name) IN ?
-			  AND d.last_attacker_name <> ''
-			  AND lower(d.last_attacker_name) <> 'unknown'
-			  AND lower(d.last_attacker_name) NOT IN ?
-			  AND replace(replace(lower(d.last_attacker_name), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"')
-			ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
+			ORDER BY d.root_id, replace(replace(lower(btrim(d.mind_name)), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
 		)
-		SELECT last_attacker_name AS name, COUNT(*)::int AS count
+		SELECT MAX(btrim(last_attacker_name)) AS name, COUNT(*)::int AS count
 		FROM dedup_deaths
-		GROUP BY last_attacker_name
-		ORDER BY count DESC
-		LIMIT 15;
+		WHERE btrim(last_attacker_name) <> ''
+		  AND lower(btrim(last_attacker_name)) <> 'unknown'
+		  AND lower(last_attacker_name) NOT IN ?
+		  AND replace(replace(lower(btrim(last_attacker_name)), '&#39;', ''''), '&#34;', '"') <> replace(replace(lower(btrim(mind_name)), '&#39;', ''''), '&#34;', '"')
+		GROUP BY replace(replace(lower(btrim(last_attacker_name)), '&#39;', ''''), '&#34;', '"')
+		ORDER BY count DESC, name
+		LIMIT 100;
 	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, variants).Scan(&nemesisRows)
 	resp.Deaths.TopNemesis = mergeCanonicalNameCounts(nemesisRows, false, 5)
 
-	// Kills made BY this player & Self-kills
+	// Kills made BY this player (matching server.go global death deduplication)
 	var killVictimRows []struct {
 		MindName string
 	}
 	db.Raw(`
-		SELECT DISTINCT ON (d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
-			d.mind_name
-		FROM deaths d
-		JOIN roots r ON r.round_id = d.root_id
-		WHERE r.date BETWEEN ? AND ?
-		  AND d.root_id BETWEEN ? AND ?
-		  AND lower(d.last_attacker_name) IN ?
-		ORDER BY d.root_id, replace(replace(lower(d.mind_name), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants).Scan(&killVictimRows)
+		WITH candidate_rounds AS MATERIALIZED (
+			SELECT DISTINCT d.root_id
+			FROM deaths d
+			JOIN roots r ON r.round_id = d.root_id
+			WHERE r.date BETWEEN ? AND ?
+			  AND d.root_id BETWEEN ? AND ?
+			  AND lower(d.last_attacker_name) IN ?
+		),
+		dedup_deaths AS (
+			SELECT DISTINCT ON (d.root_id, replace(replace(lower(btrim(d.mind_name)), '&#39;', ''''), '&#34;', '"'), d.time_of_death)
+				d.mind_name,
+				d.last_attacker_name
+			FROM deaths d
+			JOIN candidate_rounds cr ON cr.root_id = d.root_id
+			WHERE d.root_id BETWEEN ? AND ?
+			  AND btrim(d.mind_name) <> ''
+			  AND lower(btrim(d.mind_name)) <> 'unknown'
+			ORDER BY d.root_id, replace(replace(lower(btrim(d.mind_name)), '&#39;', ''''), '&#34;', '"'), d.time_of_death, d.id
+		)
+		SELECT mind_name
+		FROM dedup_deaths
+		WHERE lower(last_attacker_name) IN ?;
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, variants, bounds.MinID, bounds.MaxID, variants).Scan(&killVictimRows)
 
 	selfSet := make(map[string]struct{}, len(resp.Characters))
 	for _, ch := range resp.Characters {
@@ -1955,13 +2197,14 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 	victimCounts := make(map[string]int)
 	for _, kv := range killVictimRows {
 		ck := CanonicalKey(kv.MindName)
+		if ck == "" || ck == "unknown" {
+			continue
+		}
 		if _, isSelf := selfSet[ck]; isSelf {
 			continue
 		}
 		resp.Deaths.KillsTotal++
-		if ck != "" && ck != "unknown" {
-			victimCounts[CleanText(kv.MindName)]++
-		}
+		victimCounts[CleanText(kv.MindName)]++
 	}
 	vSlice := make([]NameCount, 0, len(victimCounts))
 	for name, cnt := range victimCounts {
@@ -2092,6 +2335,7 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 			ImageURL:    mImg,
 			TotalDeaths: totByMap[norm],
 			Points:      pts,
+			Hotspots:    buildPlayerDeathHotspots(mKey, pts, totByMap[norm], nil),
 		})
 	}
 	sort.Slice(deathMaps, func(i, j int) bool {
@@ -2415,10 +2659,11 @@ func antagIdentity(resp *PlayerWrappedResponse) (string, any) {
 }
 
 type antagRound struct {
-	RoundID, FactionID    int32
-	Month                 int
-	FactionName, RoleName string
-	Win, IsScored         int
+	RoleID, RoundID, FactionID int32
+	Month                      int
+	FactionName, RoleName      string
+	Win, IsScored              int
+	MMRWin, IsMMRScored        int
 }
 
 func applyAntagRounds(resp *PlayerWrappedResponse, roundRoles []antagRound, monthlyAntag map[int]int) {
@@ -2427,13 +2672,18 @@ func applyAntagRounds(resp *PlayerWrappedResponse, roundRoles []antagRound, mont
 	}
 	resp.HasAntagData = true
 
+	sorted := append([]antagRound(nil), roundRoles...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].RoleID < sorted[j].RoleID
+	})
+
 	uniqueRounds := make(map[int32]struct{})
 	roleStats := make(map[string]*AntagStat)
 	scoredRounds := make(map[int32]int) // round_id -> win (1 or 0)
 	type rfKey struct{ roundID, factionID int32 }
-	scoredFactions := make(map[rfKey]int)
+	mmrFactions := make(map[rfKey]int)
 
-	for _, rr := range roundRoles {
+	for _, rr := range sorted {
 		if _, seen := uniqueRounds[rr.RoundID]; !seen {
 			uniqueRounds[rr.RoundID] = struct{}{}
 			monthlyAntag[rr.Month]++
@@ -2451,9 +2701,11 @@ func applyAntagRounds(resp *PlayerWrappedResponse, roundRoles []antagRound, mont
 			if !exists || rr.Win > prev {
 				scoredRounds[rr.RoundID] = rr.Win
 			}
+		}
+		if rr.IsMMRScored == 1 {
 			fk := rfKey{rr.RoundID, rr.FactionID}
-			if _, ok := scoredFactions[fk]; !ok {
-				scoredFactions[fk] = rr.Win
+			if _, ok := mmrFactions[fk]; !ok {
+				mmrFactions[fk] = rr.MMRWin
 			}
 		}
 	}
@@ -2465,10 +2717,10 @@ func applyAntagRounds(resp *PlayerWrappedResponse, roundRoles []antagRound, mont
 			resp.Antag.Wins++
 		}
 	}
-	for _, w := range scoredFactions {
+	for _, w := range mmrFactions {
 		if w == 1 {
 			resp.Antag.YearMMRDelta += 25
-		} else {
+		} else if w == 0 {
 			resp.Antag.YearMMRDelta -= 30
 		}
 	}
@@ -2506,20 +2758,27 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 	}
 	soloRoles := ScoredSoloRoles()
 	teamFactions := TeamAntagFactions()
+	mmrTeam := mmrTeamFactions()
+	mmrSolo := mmrSoloRoles()
+	nonAntag := NonAntagFactions()
 	var roundRoles []antagRound
 
 	db.Raw(`
-		SELECT DISTINCT ON (f.root_id, rl.role_name, f.faction_name)
+		SELECT DISTINCT ON (f.root_id, f.id, rl.role_name)
+			rl.id AS role_id,
 			f.root_id AS round_id,
 			f.id AS faction_id,
 			EXTRACT(MONTH FROM r.date)::int AS month,
 			f.faction_name,
 			rl.role_name,
-			(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
-			      WHEN f.faction_name IN ? THEN f.victory
-			      WHEN rl.role_name IN ? THEN rl.victory
-			      ELSE rl.victory END) AS win,
-			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_scored
+			(CASE WHEN f.faction_name = 'Shadowlings' THEN (CASE WHEN f.victory = 1 THEN 1 ELSE 0 END)
+			      WHEN f.faction_name IN ? THEN (CASE WHEN f.victory = 1 THEN 1 ELSE 0 END)
+			      ELSE (CASE WHEN rl.victory = 1 THEN 1 ELSE 0 END) END) AS win,
+			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_scored,
+			(CASE WHEN f.faction_name IN ? THEN f.victory::int
+			      WHEN rl.role_name IN ? THEN rl.victory::int
+			      ELSE -1 END) AS mmr_win,
+			(CASE WHEN f.faction_name IN ? OR rl.role_name IN ? THEN 1 ELSE 0 END) AS is_mmr_scored
 		FROM roles rl
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
@@ -2527,8 +2786,8 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 		  AND f.root_id BETWEEN ? AND ?
 		  AND `+predicate+`
 		  AND f.faction_name NOT IN ?
-		ORDER BY f.root_id, rl.role_name, f.faction_name, rl.id;
-	`, teamFactions, soloRoles, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, NonAntagFactions()).Scan(&roundRoles)
+		ORDER BY f.root_id, f.id, rl.role_name, rl.id;
+	`, teamFactions, teamFactions, soloRoles, mmrTeam, mmrSolo, mmrTeam, mmrSolo, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, nonAntag).Scan(&roundRoles)
 
 	applyAntagRounds(resp, roundRoles, monthlyAntag)
 	if len(roundRoles) == 0 {
@@ -2549,8 +2808,9 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 		JOIN roots r ON r.round_id = f.root_id
 		WHERE r.date BETWEEN ? AND ?
 		  AND f.root_id BETWEEN ? AND ?
-		  AND `+predicate+`;
-	`, stats.ObjectiveWIN, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&objCounts)
+		  AND `+predicate+`
+		  AND f.faction_name NOT IN ?;
+	`, stats.ObjectiveWIN, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, nonAntag).Scan(&objCounts)
 	resp.Antag.TotalObjectives = objCounts.Total
 	resp.Antag.CompletedObjs = objCounts.Completed
 	resp.Antag.ObjectiveRate = roundPct(objCounts.Completed, objCounts.Total)
@@ -2562,8 +2822,8 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 		JOIN roles rl ON rl.id = ui.role_id
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+`;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&resp.Antag.TotalTCSpent)
+		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND f.faction_name NOT IN ?;
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, nonAntag).Scan(&resp.Antag.TotalTCSpent)
 
 	db.Raw(`
 		SELECT COALESCE(SUM(ci.victims_number), 0)::int
@@ -2571,8 +2831,8 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 		JOIN roles rl ON rl.id = ci.role_id
 		JOIN factions f ON f.id = rl.owner_id
 		JOIN roots r ON r.round_id = f.root_id
-		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+`;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&resp.Antag.LingVictims)
+		WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND f.faction_name NOT IN ?;
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, nonAntag).Scan(&resp.Antag.LingVictims)
 
 	// Top Uplink items
 	var uplinkRows []struct {
@@ -2589,10 +2849,9 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 		FROM (
 			SELECT DISTINCT ON (f.root_id, rl.id, up.bundlename)
 				up.bundlename,
-				(CASE WHEN f.faction_name = 'Shadowlings' THEN f.victory
-				      WHEN f.faction_name IN ? THEN f.victory
-				      WHEN rl.role_name IN ? THEN rl.victory
-				      ELSE rl.victory END) AS win,
+				(CASE WHEN f.faction_name = 'Shadowlings' THEN (CASE WHEN f.victory = 1 THEN 1 ELSE 0 END)
+				      WHEN f.faction_name IN ? THEN (CASE WHEN f.victory = 1 THEN 1 ELSE 0 END)
+				      ELSE (CASE WHEN rl.victory = 1 THEN 1 ELSE 0 END) END) AS win,
 				SUM(up.cost) OVER (PARTITION BY f.root_id, rl.id, up.bundlename) AS cost_sum
 			FROM uplink_purchases up
 			JOIN uplink_infos ui ON ui.id = up.uplink_info_id
@@ -2602,13 +2861,14 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 			WHERE r.date BETWEEN ? AND ?
 			  AND f.root_id BETWEEN ? AND ?
 			  AND `+predicate+`
+			  AND f.faction_name NOT IN ?
 			  AND up.bundlename <> ''
 			ORDER BY f.root_id, rl.id, up.bundlename, up.id
 		) t
 		GROUP BY bundlename
 		ORDER BY count DESC
 		LIMIT 6;
-	`, teamFactions, soloRoles, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&uplinkRows)
+	`, teamFactions, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, nonAntag).Scan(&uplinkRows)
 	for _, u := range uplinkRows {
 		resp.Antag.TopUplinkItems = append(resp.Antag.TopUplinkItems, PurchaseStat{
 			Name:      CleanText(u.Name),
@@ -2634,20 +2894,20 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 		FROM (
 			SELECT DISTINCT ON (f.root_id, rl.id, cp.power_name)
 				cp.power_name,
-				rl.victory AS win,
+				CASE WHEN rl.victory = 1 THEN 1 ELSE 0 END AS win,
 				SUM(cp.cost) OVER (PARTITION BY f.root_id, rl.id, cp.power_name) AS total_cost
 			FROM changeling_purchases cp
 			JOIN changeling_infos ci ON ci.id = cp.changeling_info_id
 			JOIN roles rl ON rl.id = ci.role_id
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND cp.power_name <> ''
+			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND f.faction_name NOT IN ? AND cp.power_name <> ''
 			ORDER BY f.root_id, rl.id, cp.power_name, cp.id
 		) t
 		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 5;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&lingRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, nonAntag).Scan(&lingRows)
 	for _, l := range lingRows {
 		resp.Antag.TopLingPowers = append(resp.Antag.TopLingPowers, PurchaseStat{
 			Name:      CleanText(l.Name),
@@ -2673,20 +2933,20 @@ func fillPlayerAntag(db *gorm.DB, resp *PlayerWrappedResponse, dateFrom, dateTo 
 		FROM (
 			SELECT DISTINCT ON (f.root_id, rl.id, wp.power_name)
 				wp.power_name,
-				rl.victory AS win,
+				CASE WHEN rl.victory = 1 THEN 1 ELSE 0 END AS win,
 				SUM(wp.cost) OVER (PARTITION BY f.root_id, rl.id, wp.power_name) AS total_cost
 			FROM wizard_purchases wp
 			JOIN wizard_infos wi ON wi.id = wp.wizard_info_id
 			JOIN roles rl ON rl.id = wi.role_id
 			JOIN factions f ON f.id = rl.owner_id
 			JOIN roots r ON r.round_id = f.root_id
-			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND wp.power_name <> ''
+			WHERE r.date BETWEEN ? AND ? AND f.root_id BETWEEN ? AND ? AND `+predicate+` AND f.faction_name NOT IN ? AND wp.power_name <> ''
 			ORDER BY f.root_id, rl.id, wp.power_name, wp.id
 		) t
 		GROUP BY power_name
 		ORDER BY count DESC
 		LIMIT 5;
-	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity).Scan(&wizRows)
+	`, dateFrom, dateTo, bounds.MinID, bounds.MaxID, identity, nonAntag).Scan(&wizRows)
 	for _, w := range wizRows {
 		resp.Antag.TopWizardSpells = append(resp.Antag.TopWizardSpells, PurchaseStat{
 			Name:      CleanText(w.Name),
@@ -2748,6 +3008,10 @@ func leaderLabel(mean, value, leader string, shared int) string {
 }
 
 func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool, dists *YearDistributions) {
+	fillPlayerRankingsAndBenchmarksScoped(year, resp, isCustomCharSelection, dists, true)
+}
+
+func fillPlayerRankingsAndBenchmarksScoped(year int, resp *PlayerWrappedResponse, isCustomCharSelection bool, dists *YearDistributions, useStandardCrew bool) {
 	if dists == nil {
 		return
 	}
@@ -2769,7 +3033,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 	}
 
 	// Suppress rankings for roles barely played even by the leader.
-	if crewDists != nil {
+	if crewDists != nil && useStandardCrew {
 		for _, group := range []struct {
 			rows  []NameCount
 			dists map[string]*RankedDist
@@ -2822,6 +3086,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			RawValue:     val,
 			SubKey:       subKey,
 			IsSoleLeader: allowCrown && d.IsSoleLeaderInt(val),
+			AllowCrown:   allowCrown,
 		}
 	}
 	addFloatRank := func(cat, title, shortTitle, icon, theme, valLabel string, val float64, tieVal int, d *RankedFloatDist, allowCrown bool, fmtLeader func(float64) string) *PlayerRankingItem {
@@ -2852,10 +3117,11 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     int(math.Round(val)),
 			IsSoleLeader: allowCrown && d.IsSoleLeaderFloat(val, tieVal),
+			AllowCrown:   allowCrown,
 		}
 	}
 
-	if crewDists != nil {
+	if crewDists != nil && useStandardCrew {
 		// Top 3 Job Mastery cards (evaluated across all jobs played by this player)
 		jobCards := make([]PlayerRankingItem, 0)
 		for _, jr := range resp.Crew.AllJobs {
@@ -2885,7 +3151,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		// Best 1 Department card
 		var bestDept *PlayerRankingItem
 		for _, dp := range resp.Crew.Departments {
-			if dp.Count < 4 {
+			if dp.Count < 4 || dp.Name == "Прочее" {
 				continue
 			}
 			icon, theme := TranslateDepartmentMeta(dp.Name)
@@ -2920,15 +3186,17 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		if item := addIntRank("crew", "Мастер криосна", "в криоподе", "fa-snowflake", "nt", fmt.Sprintf("%d раз", cryoTotal), cryoTotal, 5, crewDists.CryoCount, "", allowCrewCrown); item != nil {
 			items = append(items, *item)
 		}
-
-		// Combat, Survival & Medbay
-		if item := addIntRank("combat", "Боевой счёт (фраги)", "по фрагам", "fa-crosshairs", "syndicate", PluralRu(resp.Deaths.KillsTotal, "фраг", "фрага", "фрагов"), resp.Deaths.KillsTotal, 3, crewDists.Kills, "", allowCrewCrown); item != nil {
-			items = append(items, *item)
-		}
 		if resp.Crew.TotalShifts > 10 {
 			if item := addFloatRank("combat", "Индекс выживаемости", "живучесть", "fa-heart-pulse", "medbay", fmt.Sprintf("%.1f%%", resp.Crew.SurvivalRate), resp.Crew.SurvivalRate, resp.Crew.TotalShifts, crewDists.SurvivalRate, allowCrewCrown, func(v float64) string { return fmt.Sprintf("%.1f%%", v) }); item != nil {
 				items = append(items, *item)
 			}
+		}
+	}
+
+	// Non-shift combat & targeting rankings (valid for both standard and non-standard manifest scopes)
+	if crewDists != nil {
+		if item := addIntRank("combat", "Боевой счёт (фраги)", "по фрагам", "fa-crosshairs", "syndicate", PluralRu(resp.Deaths.KillsTotal, "фраг", "фрага", "фрагов"), resp.Deaths.KillsTotal, 3, crewDists.Kills, "", allowCrewCrown); item != nil {
+			items = append(items, *item)
 		}
 		if resp.Deaths.TotalDeaths >= 8 {
 			if item := addIntRank("combat", "Постоянный клиент Морга", "по смертям", "fa-skull", "medbay", PluralRu(resp.Deaths.TotalDeaths, "смерть", "смерти", "смертей"), resp.Deaths.TotalDeaths, 8, crewDists.Deaths, "", allowCrewCrown); item != nil && item.TopPct <= 25 {
@@ -2980,7 +3248,7 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 		items = append(items, *item)
 	}
 	awardsTotal := len(resp.Targeted.Medals) + len(resp.Targeted.Achievements)
-	if item := addIntRank("social", "Награды и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, awardsTotalDist, "", true); item != nil {
+	if item := addIntRank("social", "Медали и ачивки года", "по наградам", "fa-medal", "gold", PluralRu(awardsTotal, "награда", "награды", "наград"), awardsTotal, 1, awardsTotalDist, "", true); item != nil {
 		items = append(items, *item)
 	}
 
@@ -3002,6 +3270,9 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 			ruRole, icon := TranslateAntagRoleMeta(ar.Name)
 			valLbl := PluralRu(ar.Count, "игра", "игры", "игр")
 			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", valLbl, ar.Count, 2, antagDists.AntagRoleCounts[ar.Name], ar.Name, true); item != nil {
+				if item.Rank == 1 {
+					item.Citation = antagRoleCitation(ar.Name)
+				}
 				antagRoleCards = append(antagRoleCards, *item)
 			}
 		}
@@ -3122,18 +3393,20 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 	}
 
 	if resp.HasCrewData && crewDists != nil {
-		addCountBenchmark("Смен за экипаж", resp.Crew.TotalShifts, crewDists.CrewShifts, "смен")
-		if resp.Crew.TotalShifts >= 5 {
-			addPctBenchmark("Выживаемость на сменах", resp.Crew.SurvivalRate, crewDists.SurvivalRate)
-		}
-		addCountBenchmark("Освоено профессий", resp.Crew.UniqueJobsCount, crewDists.UniqueJobs, "проф.")
-		if resp.Crew.TotalShifts >= 5 {
-			stayedPct := roundPct(resp.Crew.LeaveProfile.StayedUntilEnd, resp.Crew.TotalShifts)
-			addPctBenchmark("До конца смены (без ливов)", stayedPct, crewDists.StayedUntilEndRate)
+		if useStandardCrew {
+			addCountBenchmark("Смен за экипаж", resp.Crew.TotalShifts, crewDists.CrewShifts, "смен")
+			if resp.Crew.TotalShifts >= 5 {
+				addPctBenchmark("Выживаемость на сменах", resp.Crew.SurvivalRate, crewDists.SurvivalRate)
+			}
+			addCountBenchmark("Освоено профессий", resp.Crew.UniqueJobsCount, crewDists.UniqueJobs, "проф.")
+			if resp.Crew.TotalShifts >= 5 {
+				stayedPct := roundPct(resp.Crew.LeaveProfile.StayedUntilEnd, resp.Crew.TotalShifts)
+				addPctBenchmark("До конца смены (без ливов)", stayedPct, crewDists.StayedUntilEndRate)
+			}
 		}
 		if resp.Deaths.KillsTotal > 0 {
 			addCountBenchmark("Повержено противников", resp.Deaths.KillsTotal, crewDists.Kills, "фрагов")
-		} else {
+		} else if useStandardCrew {
 			addCountBenchmark("Активных дней в году", resp.Crew.ActiveDays, crewDists.ActiveDays, "дней")
 		}
 	}
@@ -3148,12 +3421,42 @@ func fillPlayerRankingsAndBenchmarks(year int, resp *PlayerWrappedResponse, isCu
 	}
 }
 
+func buildPlayerDeathHotspots(mapKey string, pts []HeatPoint, total int, erroCoords []ErroCoordLabel) []HotspotZone {
+	zones := BuildHotspotZones(pts, total, nil, nil)
+	if len(zones) == 0 {
+		return zones
+	}
+	mask := LoadStationMask(mapKey)
+	for i := range zones {
+		zones[i].AreaName = ResolveZoneLabel(mapKey, zones[i].X, zones[i].Y, erroCoords, mask)
+	}
+	return zones
+}
+
 func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 	if eb == nil {
 		return
 	}
 
-	// 1. Personal favorite station death rooms (excluding Deathmatch Arena)
+	// 1. Upgrade personal death map hotspot labels with live ERRO room coordinates when available
+	if len(eb.MapRoomCoords) > 0 && len(resp.Deaths.DeathMaps) > 0 {
+		for i := range resp.Deaths.DeathMaps {
+			dm := &resp.Deaths.DeathMaps[i]
+			if len(dm.Hotspots) == 0 {
+				continue
+			}
+			erroCoords := eb.MapRoomCoords[dm.Title]
+			if len(erroCoords) == 0 {
+				continue
+			}
+			mask := LoadStationMask(dm.MapKey)
+			for j := range dm.Hotspots {
+				dm.Hotspots[j].AreaName = ResolveZoneLabel(dm.MapKey, dm.Hotspots[j].X, dm.Hotspots[j].Y, erroCoords, mask)
+			}
+		}
+	}
+
+	// 2. Personal favorite station death rooms (excluding Deathmatch Arena)
 	if len(resp.Characters) > 0 && len(eb.CharDeathRooms) > 0 {
 		roomTotals := make(map[string]int)
 		seenChar := make(map[string]struct{}, len(resp.Characters))
@@ -3167,13 +3470,13 @@ func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 			}
 			seenChar[ck] = struct{}{}
 			for pod, cnt := range eb.CharDeathRooms[ck] {
-				roomTotals[TranslateAreaName(pod)] += cnt
+				roomTotals[TranslateAreaName(NormalizeStationRoomKey(pod))] += cnt
 			}
 		}
 		resp.Deaths.TopDeathRooms = topMapCounts(roomTotals, 6)
 	}
 
-	// 2. Personal EORG Deathmatch Arena stats (matched by canonical ckey)
+	// 3. Personal EORG Deathmatch Arena stats (matched by canonical ckey)
 	if resp.Ckey != "" {
 		ck := NormalizeCkey(resp.Ckey)
 		if ap, ok := eb.ArenaPlayers[ck]; ok && (ap.Kills > 0 || ap.Deaths > 0) {
@@ -3192,209 +3495,5 @@ func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 				TopVictims: topMapCounts(ap.Victims, 5),
 			}
 		}
-	}
-}
-
-func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
-	if !resp.HasCrewData && !resp.HasAntagData && !resp.HasArenaData {
-		return PlayerArchetype{
-			Title:       "Призрак Станции",
-			Subtitle:    "Данных за этот год не обнаружено",
-			Description: "За этот год вы не засветились в сводках — возможно, летали гостом, или стоит поискать досье по имени конкретного персонажа.",
-			Theme:       "nt",
-			Icon:        "fa-ghost",
-		}
-	}
-
-	peerNoun := "игроков"
-	if resp.Ckey == "" && len(resp.Characters) == 1 {
-		peerNoun = "персонажей"
-	}
-
-	// Crown #1 archetypes for absolute sole server leaders
-	for _, rnk := range resp.Rankings {
-		if rnk.Rank != 1 || !rnk.IsSoleLeader {
-			continue
-		}
-		if rnk.Title == "Работяга года (смены)" && rnk.TotalPeers >= 10 && rnk.RawValue >= 20 {
-			return PlayerArchetype{
-				Title:       "Главный Трудоголик Сектора (#1)",
-				Subtitle:    fmt.Sprintf("Абсолютный лидер года: %s среди %d %s", rnk.ValueLabel, rnk.TotalPeers, peerNoun),
-				Description: "Манифест «Исхода» без вашего имени уже выглядит неполным. Пока остальные уходили в крио, вы тащили смену за сменой.",
-				Theme:       "gold",
-				Icon:        "fa-trophy",
-			}
-		}
-		if rnk.Title == "Активность на рольках" && rnk.TotalPeers >= 8 && resp.Antag.AntagRounds >= 10 {
-			return PlayerArchetype{
-				Title:       "Легенда Синдиката (#1 в году)",
-				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Ваша папка на ЦК распухла от ориентировок, а СБ начинает искать вас в техах ещё на зелёном коде.",
-				Theme:       "syndicate",
-				Icon:        "fa-crown",
-			}
-		}
-		if rnk.Title == "Винрейт антагониста" && rnk.TotalPeers >= 8 && resp.Antag.AntagRounds >= 10 {
-			return PlayerArchetype{
-				Title:       "Непобедимый Агент Синдиката (#1 по винрейту)",
-				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Сплошной гринтекст весь год: цели закрыты, улики в космосе, а на шаттле ЦК вы сидите с самым невинным видом.",
-				Theme:       "syndicate",
-				Icon:        "fa-trophy",
-			}
-		}
-		if rnk.Title == "Гладиатор Арены (EORG)" && rnk.RawValue >= 15 {
-			return PlayerArchetype{
-				Title:       "Чемпион Арены EORG (#1)",
-				Subtitle:    fmt.Sprintf("Абсолютный лидер послераундовой арены: %s среди %d бойцов", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Шаттл пристыковался к ЦК, раунд окончен — и тут начинается ваша настоящая смена на послераундовой арене.",
-				Theme:       "syndicate",
-				Icon:        "fa-burst",
-			}
-		}
-	}
-	for _, rnk := range resp.Rankings {
-		if rnk.Rank == 1 && rnk.IsSoleLeader && rnk.Category == "job" && rnk.TotalPeers >= 8 && rnk.RawValue >= 10 && rnk.SubKey != "CaptainFinish" {
-			if rnk.SubKey == "Assistant" {
-				return PlayerArchetype{
-					Title:       "Король Грейтайда (#1 в году)",
-					Subtitle:    fmt.Sprintf("Абсолютный лидер года среди %d коллег (%s)", rnk.TotalPeers, rnk.ValueLabel),
-					Description: jobCitation("Assistant"),
-					Theme:       "gold",
-					Icon:        "fa-toolbox",
-				}
-			}
-			ruJob, icon, theme := TranslateJobMeta(rnk.SubKey)
-			return PlayerArchetype{
-				Title:       fmt.Sprintf("%s года (#1)", ruJob),
-				Subtitle:    fmt.Sprintf("Абсолютный лидер года среди %d коллег (%s)", rnk.TotalPeers, rnk.ValueLabel),
-				Description: jobCitation(rnk.SubKey),
-				Theme:       theme,
-				Icon:        icon,
-			}
-		}
-	}
-	if resp.Antag.AntagRounds >= 15 && resp.Antag.Winrate >= 55 {
-		return PlayerArchetype{
-			Title:       "Элитный Оперативник Синдиката",
-			Subtitle:    fmt.Sprintf("%.1f%% винрейт за %d раундов на рольке", resp.Antag.Winrate, resp.Antag.AntagRounds),
-			Description: "Емаг в кармане, ТК потрачены с умом, а криминалист до сих пор гадает, чей КПК лежал в мусорке у брига.",
-			Theme:       "syndicate",
-			Icon:        "fa-user-secret",
-		}
-	}
-	if resp.Targeted.TimesTargeted >= 10 && resp.Targeted.SurvivalPct >= 65 {
-		return PlayerArchetype{
-			Title:       "Неуязвимая Мишень",
-			Subtitle:    fmt.Sprintf("Пережито %.0f%% из %d покушений", resp.Targeted.SurvivalPct, resp.Targeted.TimesTargeted),
-			Description: "Агенты Синдиката раз за разом брали заказ на вашу голову — и уезжали в бриг с редтекстом, пока вы спокойно пили в баре.",
-			Theme:       "gold",
-			Icon:        "fa-shield-halved",
-		}
-	}
-	if resp.Deaths.KillsTotal >= 25 && resp.Deaths.KillsTotal > resp.Deaths.TotalDeaths*2 {
-		return PlayerArchetype{
-			Title:       "Ангел Смерти Станции",
-			Subtitle:    fmt.Sprintf("%d фрагов против %d собственных смертей", resp.Deaths.KillsTotal, resp.Deaths.TotalDeaths),
-			Description: "Когда вы в раунде, парамедики не успевают складывать каталки, а свободные лотки в морге заканчиваются к середине смены.",
-			Theme:       "syndicate",
-			Icon:        "fa-skull",
-		}
-	}
-	if resp.Crew.AnnouncesCount+resp.Crew.FaxesCount >= 25 {
-		return PlayerArchetype{
-			Title:       "Бюрократ Центкома",
-			Subtitle:    fmt.Sprintf("%d анонсов и факсов за год", resp.Crew.AnnouncesCount+resp.Crew.FaxesCount),
-			Description: "Звук станционного оповещения прочно ассоциируется с вами, а факс на ЦК печатает ваши докладные без перерыва на обед.",
-			Theme:       "gold",
-			Icon:        "fa-stamp",
-		}
-	}
-	if resp.Crew.TotalShifts >= 5 && float64(resp.Deaths.TotalDeaths)/float64(resp.Crew.TotalShifts) >= 1.1 {
-		return PlayerArchetype{
-			Title:       "Постоянный Клиент Клонерки",
-			Subtitle:    fmt.Sprintf("%d смертей за %d смен", resp.Deaths.TotalDeaths, resp.Crew.TotalShifts),
-			Description: "В медбее ваш профиль ДНК даже не стирают из сканера, а запас биомассы в клонерке держат специально под вас.",
-			Theme:       "medbay",
-			Icon:        "fa-heart-pulse",
-		}
-	}
-	if resp.Crew.TotalShifts >= 8 && float64(resp.Crew.LeaveProfile.Cryopod+resp.Crew.LeaveProfile.GhostedInCryo)/float64(resp.Crew.TotalShifts) >= 0.45 {
-		return PlayerArchetype{
-			Title:       "Хранитель Криопода",
-			Subtitle:    fmt.Sprintf("%d смен завершено в криосне", resp.Crew.LeaveProfile.Cryopod+resp.Crew.LeaveProfile.GhostedInCryo),
-			Description: "Заступили на смену, оценили обстановку в общем канале, всё поняли без слов — и спокойно легли в криопод до лучших времён.",
-			Theme:       "nt",
-			Icon:        "fa-snowflake",
-		}
-	}
-	if len(resp.Crew.Departments) > 0 && resp.Crew.TotalShifts >= 5 {
-		topDept := resp.Crew.Departments[0].Name
-		switch topDept {
-		case "СБ":
-			return PlayerArchetype{
-				Title:       "Щит Брига",
-				Subtitle:    fmt.Sprintf("%d выходов в Службе Безопасности", resp.Crew.Departments[0].Count),
-				Description: "Тазер, станбатон, стяжки на поясе и вечная охота за нарушителями по техам в красном коде.",
-				Theme:       "nt",
-				Icon:        "fa-handcuffs",
-			}
-		case "Медбей":
-			return PlayerArchetype{
-				Title:       "Спаситель Экипажа",
-				Subtitle:    fmt.Sprintf("%d смен в Медбее", resp.Crew.Departments[0].Count),
-				Description: "Пока станция горела, вы вытаскивали экипаж из крита бикаридином, дефибриллятором и криоксадоном.",
-				Theme:       "medbay",
-				Icon:        "fa-kit-medical",
-			}
-		case "Инженерия":
-			return PlayerArchetype{
-				Title:       "Укротитель Теслы и Разгермы",
-				Subtitle:    fmt.Sprintf("%d смен в Инженерии", resp.Crew.Departments[0].Count),
-				Description: "Синга не сбежала, свет есть, воздух в коридорах на месте — значит, ваша смена прошла не зря.",
-				Theme:       "gold",
-				Icon:        "fa-wrench",
-			}
-		case "Наука":
-			return PlayerArchetype{
-				Title:       "Архитектор Хаоса РнД",
-				Subtitle:    fmt.Sprintf("%d смен в Научном отделе", resp.Crew.Departments[0].Count),
-				Description: "Слаймы, артефакты, вкачанный протолат и пара канистр в токсинах «чисто для науки».",
-				Theme:       "nt",
-				Icon:        "fa-flask",
-			}
-		case "Командование":
-			return PlayerArchetype{
-				Title:       "Голос Капитанского Мостика",
-				Subtitle:    fmt.Sprintf("%d смен в Командовании", resp.Crew.Departments[0].Count),
-				Description: "Печати, директивы, красный код и ответственность за весь экипаж.",
-				Theme:       "gold",
-				Icon:        "fa-crown",
-			}
-		case "Карго":
-			return PlayerArchetype{
-				Title:       "Барон Каргонии",
-				Subtitle:    fmt.Sprintf("%d смен в Карго и Шахтах", resp.Crew.Departments[0].Count),
-				Description: "Руда течёт рекой, шаттл грузится, независимость Каргонии обеспечена.",
-				Theme:       "gold",
-				Icon:        "fa-boxes-stacked",
-			}
-		}
-	}
-	if resp.Antag.AntagRounds > resp.Crew.TotalShifts {
-		return PlayerArchetype{
-			Title:       "Агент Под Прикрытием",
-			Subtitle:    fmt.Sprintf("%d раундов на рольках в этом году", resp.Antag.AntagRounds),
-			Description: "Мирная форма на вас сидит хуже, чем красный скафандр.",
-			Theme:       "syndicate",
-			Icon:        "fa-mask",
-		}
-	}
-	return PlayerArchetype{
-		Title:       "Закалённый Космонавт Tau Ceti",
-		Subtitle:    fmt.Sprintf("%d смен и %d раундов антагонистом", resp.Crew.TotalShifts, resp.Antag.AntagRounds),
-		Description: "Смены на «Исходе», посиделки в баре, забеги до эвак-шаттла через разгерму — вы знаете жизнь в секторе Tau Ceti вдоль и поперёк.",
-		Theme:       "nt",
-		Icon:        "fa-rocket",
 	}
 }

@@ -317,3 +317,146 @@ func TestWrappedSecurityLimitsAndHeaders(t *testing.T) {
 		t.Errorf("rate limit: expected 429, got %d", rec.Code)
 	}
 }
+
+func TestWrappedPlayerAnnouncesValidation(t *testing.T) {
+	r := setupWrappedTestRouter(t)
+
+	tooManyChars := make([]string, maxWrappedChars+1)
+	for i := range tooManyChars {
+		tooManyChars[i] = `"Char` + string(rune('A'+i)) + `"`
+	}
+
+	cases := []struct {
+		name     string
+		body     string
+		wantCode int
+	}{
+		{
+			name:     "invalid year",
+			body:     `{"year": 1999, "ckey": "foo"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "invalid json",
+			body:     `{bad`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "missing ckey and chars",
+			body:     `{"year": 2026}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "too many chars",
+			body:     `{"year": 2026, "chars": [` + strings.Join(tooManyChars, ",") + `]}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "invalid kind",
+			body:     `{"year": 2026, "ckey": "foo", "kind": "unknown"}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "negative offset",
+			body:     `{"year": 2026, "ckey": "foo", "offset": -1}`,
+			wantCode: http.StatusBadRequest,
+		},
+		{
+			name:     "negative limit",
+			body:     `{"year": 2026, "ckey": "foo", "limit": -5}`,
+			wantCode: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/wrapped/player/announces", bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			r.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Errorf("%s: expected %d, got %d (body: %s)", tc.name, tc.wantCode, rec.Code, rec.Body.String())
+			}
+			if got := rec.Header().Get("X-Robots-Tag"); got != "noindex, nofollow" {
+				t.Errorf("%s: expected X-Robots-Tag 'noindex, nofollow', got %q", tc.name, got)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("%s: expected Cache-Control 'private, no-store', got %q", tc.name, got)
+			}
+		})
+	}
+}
+
+func TestValidateWrappedPlayerIdentityCharLimits(t *testing.T) {
+	makeChars := func(n int) []string {
+		chars := make([]string, n)
+		for i := range chars {
+			chars[i] = "Char " + strings.Repeat("a", i/26) + string(rune('A'+i%26))
+		}
+		return chars
+	}
+
+	cases := []struct {
+		name      string
+		ckey      string
+		chars     []string
+		wantErr   string
+		wantCount int
+	}{
+		{
+			name:      "ckey with empty chars",
+			ckey:      "testplayer",
+			chars:     nil,
+			wantCount: 0,
+		},
+		{
+			name:      "ckey with more than maxWrappedChars",
+			ckey:      "testplayer",
+			chars:     makeChars(maxWrappedChars + 1),
+			wantCount: maxWrappedChars + 1,
+		},
+		{
+			name:      "ckey at maxWrappedCkeyChars",
+			ckey:      "testplayer",
+			chars:     makeChars(maxWrappedCkeyChars),
+			wantCount: maxWrappedCkeyChars,
+		},
+		{
+			name:    "ckey over maxWrappedCkeyChars",
+			ckey:    "testplayer",
+			chars:   makeChars(maxWrappedCkeyChars + 1),
+			wantErr: "слишком много персонажей в запросе",
+		},
+		{
+			name:      "char only at maxWrappedChars",
+			ckey:      "",
+			chars:     makeChars(maxWrappedChars),
+			wantCount: maxWrappedChars,
+		},
+		{
+			name:    "char only over maxWrappedChars",
+			ckey:    "",
+			chars:   makeChars(maxWrappedChars + 1),
+			wantErr: "слишком много персонажей в запросе",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ckey, gotChars, errMsg := validateWrappedPlayerIdentity(tc.ckey, tc.chars)
+			if errMsg != tc.wantErr {
+				t.Fatalf("errMsg = %q, want %q", errMsg, tc.wantErr)
+			}
+			if tc.wantErr != "" {
+				return
+			}
+			if ckey != tc.ckey {
+				t.Errorf("ckey = %q, want %q", ckey, tc.ckey)
+			}
+			if len(gotChars) != tc.wantCount {
+				t.Errorf("len(gotChars) = %d, want %d", len(gotChars), tc.wantCount)
+			}
+		})
+	}
+}

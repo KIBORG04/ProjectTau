@@ -99,10 +99,49 @@ func CrewPositions() []string {
 			out = append(out, pos)
 		}
 	}
-	for _, extra := range []string{"Assistant", "Blueshield Officer"} {
+	for _, extra := range []string{"Assistant", "Blueshield Officer", "Waiter", "Prisoner", "Tourist"} {
 		if _, ok := seen[extra]; !ok {
 			seen[extra] = struct{}{}
 			out = append(out, extra)
+		}
+	}
+	return out
+}
+
+// richestMinDate enforces the historical TopRichStareDate ("2023-07-01") cutoff for richest-cash stats.
+func richestMinDate(year int, dateFrom string) string {
+	if year == 2023 && dateFrom < stats.TopRichStareDate {
+		return stats.TopRichStareDate
+	}
+	return dateFrom
+}
+
+// quantizeFloat rounds float rankings to 4 decimal places so sorting, podium ties, and lookups agree.
+func quantizeFloat(v float64) float64 {
+	return math.Round(v*1e4) / 1e4
+}
+
+// mmrTeamFactions returns the team antagonist factions counted in mmr.ParseMMR.
+func mmrTeamFactions() []string {
+	seen := make(map[string]struct{}, len(stats.TeamlRoles))
+	out := make([]string, 0, len(stats.TeamlRoles))
+	for _, f := range stats.TeamlRoles {
+		if _, ok := seen[f]; !ok {
+			seen[f] = struct{}{}
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// mmrSoloRoles returns the solo antagonist roles counted in mmr.ParseMMR.
+func mmrSoloRoles() []string {
+	seen := make(map[string]struct{}, len(stats.SoloRoles))
+	out := make([]string, 0, len(stats.SoloRoles))
+	for _, role := range stats.SoloRoles {
+		if _, ok := seen[role]; !ok {
+			seen[role] = struct{}{}
+			out = append(out, role)
 		}
 	}
 	return out

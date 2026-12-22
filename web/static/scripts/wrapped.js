@@ -2,7 +2,18 @@
     "use strict";
 
     const MONTHS_RU = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
-    const PALETTE = ["#38bdf8", "#fb7185", "#fbbf24", "#34d399", "#a78bfa", "#f97316", "#22d3ee", "#e879f9"];
+    const MONO_FONT = "ui-monospace, Consolas, 'Liberation Mono', monospace";
+    const ARCHIVAL_INK = {
+        blue: "#1c587f",
+        teal: "#246c68",
+        green: "#2f6949",
+        amber: "#9b6520",
+        stamp: "#943746",
+        crimson: "#b32d32",
+        violet: "#6d4a8a",
+        steel: "#5a6e7d",
+    };
+    const DAMAGE_INK = ["#b52b3b", "#c45d18", "#2b7a4b", "#1b6599", "#794299", "#1f7a75"];
 
     const state = {
         year: 2026,
@@ -20,6 +31,7 @@
         heatmapShowPins: true,
         heatmapActiveHotspot: -1,
         playerHeatmapMapKey: "",
+        playerHeatmapActiveHotspot: -1,
         charts: {},
         nanomapCache: {},
         phraseDeck: [],
@@ -28,6 +40,19 @@
         banJobsMode: "single",
         libBooksTab: "featured",
         playerPhraseDeck: [],
+        playerAnnounces: {
+            expanded: false,
+            kind: "all",
+            items: [],
+            offset: 0,
+            total: 0,
+            announcesCount: 0,
+            faxesCount: 0,
+            hasMore: false,
+            loading: false,
+            error: "",
+            reqSeq: 0,
+        },
         recalcTimer: null,
     };
 
@@ -56,6 +81,26 @@
 
     function fmtNum(n) {
         return Number(n || 0).toLocaleString("ru-RU");
+    }
+
+    const decFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+
+    function fmtDec(n, digits) {
+        const v = Number(n || 0);
+        if (!Number.isFinite(v)) return "0";
+        if (digits !== undefined) {
+            return v.toLocaleString("ru-RU", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+        }
+        return decFmt.format(v);
+    }
+
+    function fmtPct(n, digits) {
+        return `${fmtDec(n, digits)}%`;
+    }
+
+    function fmtRuDecimals(str) {
+        if (str === null || str === undefined) return "";
+        return String(str).replace(/(^|[^\d.])(\d+)\.(\d+)(?!\d|\.\d)/g, "$1$2,$3");
     }
 
     function pluralRu(n, one, few, many) {
@@ -155,11 +200,15 @@
         tile.height = 12;
         const pen = tile.getContext("2d");
         pen.fillStyle = pen.strokeStyle = tone;
-        pen.globalAlpha = .57;
+        pen.globalAlpha = 0.50;
         pen.fillRect(0, 0, 36, 12);
-        pen.globalAlpha = 1;
-        pen.lineWidth = 1.5;
+        pen.lineCap = "round";
+        pen.globalAlpha = 0.9;
+        pen.lineWidth = 1.35;
         pen.stroke(new Path2D("M-5 12q4-6 7-12M1 12q2-6 7-12M7 12q3-5 5-12M11 12q5-7 7-12M17 12q4-6 8-12M23 12q3-6 6-12M28 12q4-6 7-12M33 12q2-6 7-12"));
+        pen.globalAlpha = 0.55;
+        pen.lineWidth = 0.75;
+        pen.stroke(new Path2D("m3 11 4-6m7 6 4-6m3 5 5-8m3 9 5-8"));
         return ctx.createPattern(tile, "repeat");
     }
 
@@ -201,7 +250,7 @@
     }
 
     // Compare logged radii, not an estimate of the tiles actually destroyed.
-    function renderBlast(ce, example = false, preferCap = false, showStation = false) {
+    function renderBlast(ce, example = false, preferCap = false, showStation = true) {
         const panel = $("#srv-blast").empty();
         const record = ce.blast;
         const typical = ce.median_blast;
@@ -241,7 +290,7 @@
         };
         panel.html(`<div class="sheet-header">
             <div class="sheet-header-left"><span class="sheet-form-code">ВЗРЫВОТЕХНИКА</span>
-            <h4 class="sheet-title">Самый мощный потенциальный взрыв</h4></div>
+            <h3 class="sheet-title">Рекордный взрыв</h3></div>
             <a class="wrapped-link" href="/round/${b.round_id}">#${b.round_id} · ${esc(b.date)} ${esc(b.time || "")}</a>
         </div>
         ${typical || canCap ? `<div class="blast-controls">
@@ -276,7 +325,7 @@
                 ${b.dev === b.heavy && b.heavy === b.light ? `<p class="blast-note">Все три радиуса в журнале совпадают. Источник взрыва неизвестен.</p>` : ""}
                 <div class="sheet-note">${capped
                     ? "Применён стандартный кап 2026 года — 3 / 7 / 14 тайлов. В этом раунде ограничения могли отличаться."
-                    : "В журнале указаны радиусы до применения капа. Взрывы с тремя равными радиусами вне зачёта."}</div>
+                    : "В журнале указаны радиусы до применения капа."}</div>
             </div>
         </div>`);
         panel.find("[data-blast]").on("click", function () {
@@ -305,18 +354,43 @@
         if (id.startsWith("chart-plr-") && !config.data.datasets.some(series => series.data.some(n => n > 0))) {
             return null;
         }
+        const isHorizontal = config.options?.indexAxis === "y";
         // Chart.js draws higher orders first, so the lines stay above the bars.
-
         for (const series of config.data.datasets) {
-            if ((series.type || config.type) !== "bar") continue;
-            series.order = 2;
-            series.backgroundColor = Array.isArray(series.backgroundColor)
-                ? series.backgroundColor.map(ink => pencilPattern(ctx, ink))
-                : pencilPattern(ctx, series.backgroundColor || "#1c587f");
-            series.borderWidth = 0;
-            series.hoverBorderWidth = 0;
+            const kind = series.type || config.type;
+            if (kind === "bar") {
+                const raw = series.backgroundColor || ARCHIVAL_INK.blue;
+                series.order = 2;
+                series.backgroundColor = Array.isArray(raw)
+                    ? raw.map(ink => pencilPattern(ctx, ink))
+                    : pencilPattern(ctx, raw);
+                series.borderColor = raw;
+                series.borderWidth = 1;
+                series.hoverBorderWidth = 1.5;
+                series.borderRadius = isHorizontal ? { topRight: 2, bottomRight: 2 } : { topLeft: 2, topRight: 2 };
+                series.borderSkipped = isHorizontal ? "left" : "bottom";
+                series.maxBarThickness = series.maxBarThickness ?? (isHorizontal ? 22 : 34);
+            } else if (kind === "line") {
+                const lineColor = series.borderColor || ARCHIVAL_INK.stamp;
+                series.order = 1;
+                series.fill = false;
+                series.backgroundColor = "#fbf3e5";
+                series.borderWidth = series.borderWidth ?? 2.2;
+                series.tension = series.tension ?? 0.28;
+                series.pointRadius = series.pointRadius ?? 3;
+                series.pointHoverRadius = series.pointHoverRadius ?? 5;
+                series.pointBackgroundColor = "#fbf3e5";
+                series.pointBorderColor = lineColor;
+                series.pointBorderWidth = 2;
+                series.pointHoverBackgroundColor = lineColor;
+                series.pointHoverBorderColor = "#fbf3e5";
+            }
         }
-        state.charts[id] = new Chart(ctx, config);
+        const plugins = Array.isArray(config.plugins) ? config.plugins.slice() : [];
+        if (config.options?.plugins?.legend?.display !== false) {
+            plugins.push(legendSpacingPlugin);
+        }
+        state.charts[id] = new Chart(ctx, Object.assign({}, config, { plugins }));
         return state.charts[id];
     }
 
@@ -635,6 +709,7 @@
             if (state.playerData && state.playerData.year === state.year) {
                 setLoading(false);
                 $("#player-dashboard").removeClass("d-none");
+                syncBioFlavorOverflow();
                 syncActionButtons(true);
                 syncDossierToc();
                 drawPoster();
@@ -738,6 +813,32 @@
             await runPlayerLookup(ckey, []);
         });
 
+        const toggleBioFlavor = ($box) => {
+            const $quote = $box.find(".bio-quote.is-collapsible");
+            if (!$quote.length) return;
+            const $btn = $box.find(".bio-toggle-btn");
+            const expand = $quote.hasClass("is-collapsed");
+            $quote.toggleClass("is-collapsed", !expand)
+                .attr("title", expand ? "Нажмите, чтобы свернуть" : "Нажмите, чтобы развернуть");
+            $btn.text(expand ? "Свернуть" : "Показать полностью")
+                .attr("aria-expanded", String(expand));
+        };
+
+        $(document).on("click", "#plr-bio-box .bio-toggle-btn", function () {
+            toggleBioFlavor($(this).closest("#plr-bio-box"));
+        });
+
+        $(document).on("click", "#plr-bio-box .bio-quote.is-collapsible", function () {
+            const sel = window.getSelection ? window.getSelection().toString() : "";
+            if (sel) return;
+            toggleBioFlavor($(this).closest("#plr-bio-box"));
+        });
+
+        window.addEventListener("resize", scheduleBioFlavorOverflowSync, { passive: true });
+        if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(scheduleBioFlavorOverflowSync);
+        }
+
         $(document).on("click", ".announce-toggle-btn", function () {
             const $card = $(this).closest(".quote-card");
             const $preview = $card.find(".announce-preview");
@@ -752,6 +853,34 @@
                 $full.removeClass("d-none");
                 $(this).text("Свернуть");
             }
+        });
+
+        $("#btn-plr-announces-expand").on("click", function () {
+            if (!state.playerData) return;
+            const pa = state.playerAnnounces;
+            if (pa.expanded) {
+                pa.expanded = false;
+                pa.reqSeq++;
+                pa.loading = false;
+                pa.error = "";
+                renderPlayerAnnouncesPreview(state.playerData);
+            } else {
+                pa.expanded = true;
+                pa.kind = "all";
+                loadPlayerAnnounces({ kind: "all", append: false });
+            }
+        });
+
+        $(document).on("click", ".announces-filter-btn", function () {
+            const kind = $(this).data("kind");
+            if (!kind || !state.playerData) return;
+            if (state.playerAnnounces.kind === kind && !state.playerAnnounces.error) return;
+            loadPlayerAnnounces({ kind, append: false });
+        });
+
+        $(document).on("click", "#btn-plr-announces-more", function () {
+            if (!state.playerData || state.playerAnnounces.loading) return;
+            loadPlayerAnnounces({ kind: state.playerAnnounces.kind, append: state.playerAnnounces.items.length > 0 });
         });
 
         // Heatmap map, layer, sub-filter & style switches
@@ -817,7 +946,7 @@
             if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
         });
 
-        $(document).on("click", ".hm-hotspot-card", function () {
+        $(document).on("click", "#srv-hm-hotspots .hm-hotspot-card", function () {
             const idx = parseInt($(this).data("hotspot-idx"), 10);
             if (isNaN(idx) || !state.serverData) return;
             const ctxData = getServerHeatmapViewData(state.serverData.heatmap);
@@ -832,22 +961,28 @@
             const key = $(this).data("map-key");
             if (!key || key === state.playerHeatmapMapKey) return;
             state.playerHeatmapMapKey = key;
+            state.playerHeatmapActiveHotspot = -1;
             plrCam.setMap(key, true);
             if (state.playerData) {
                 const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                const hotspots = getPlayerDeathMapHotspots(pm);
                 $("#plr-deathmap-title").text(pm.title || "Box Station");
                 renderPlayerDeathMapControls(state.playerData.deaths, pm);
-                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
             }
         });
 
-        $(document).on("click", ".hm-personal-spot-btn", function () {
-            const x = parseInt($(this).data("x"), 10);
-            const y = parseInt($(this).data("y"), 10);
-            if (!x || !y || !state.playerData) return;
-            plrCam.zoomToTile(x, y, 220);
+        $(document).on("click", "#plr-hm-topspots .plr-hm-hotspot-card", function () {
+            const idx = parseInt($(this).data("plr-hotspot-idx"), 10);
+            if (isNaN(idx) || !state.playerData) return;
             const pm = getActivePlayerDeathMap(state.playerData.deaths);
-            renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+            const hotspots = getPlayerDeathMapHotspots(pm);
+            const h = hotspots[idx];
+            if (!h) return;
+            state.playerHeatmapActiveHotspot = idx;
+            plrCam.zoomToTile(h.x, h.y, 240);
+            renderPlayerDeathMapControls(state.playerData.deaths, pm);
+            renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
         });
 
         bindHeatmapCameraControls("srv", srvCam, () => {
@@ -856,7 +991,9 @@
         bindHeatmapCameraControls("plr", plrCam, () => {
             if (state.playerData) {
                 const pm = getActivePlayerDeathMap(state.playerData.deaths);
-                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+                const hotspots = getPlayerDeathMapHotspots(pm);
+                renderPlayerDeathMapControls(state.playerData.deaths, pm);
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
             }
         });
 
@@ -875,11 +1012,18 @@
         bindHeatmapCanvasInteraction("#plr-deathmap-canvas", "#plr-hm-wrap", "#plr-hm-tooltip", plrCam, () => {
             if (!state.playerData) return { pts: [], unit: "смертей", redraw: null };
             const pm = getActivePlayerDeathMap(state.playerData.deaths);
+            const pmHotspots = getPlayerDeathMapHotspots(pm);
+            const srvMapLayer = (state.serverData?.heatmap?.maps || []).find(m => m.map_key === pm.map_key);
             return {
                 pts: pm.points || [],
                 unit: "смертей",
                 isPersonal: true,
-                redraw: () => drawPlayerDeathMapFrame(pm.points || [], pm.image_url, pm.title, pm.map_key),
+                layer: {
+                    hotspots: pmHotspots,
+                    death_hotspots: srvMapLayer?.death_hotspots,
+                    safety: srvMapLayer?.safety,
+                },
+                redraw: () => drawPlayerDeathMapFrame(pm.points || [], pm.image_url, pm.title, pm.map_key, pmHotspots),
             };
         });
 
@@ -1112,10 +1256,14 @@
         }, 450);
     }
 
+    function isDefaultCkeySelection() {
+        return Boolean(state.ckey) && state.discoveredChars.every(ch => Boolean(ch.active) === Boolean(ch.defaultActive));
+    }
+
     async function applySelectedChars() {
         const chosen = state.discoveredChars.filter(c => c.active).map(c => c.name);
         state.chars = chosen;
-        await loadPlayerWrapped(state.ckey, chosen);
+        await loadPlayerWrapped(state.ckey, isDefaultCkeySelection() ? [] : chosen);
         $("#chars-sync-status").text("✓ Обновлено");
         setTimeout(() => {
             if ($("#chars-sync-status").text() === "✓ Обновлено") {
@@ -1144,16 +1292,20 @@
 
         const presetSet = new Set((presetChars || []).map(s => s.toLowerCase()));
         const hasPreset = presetSet.size > 0;
-        state.discoveredChars = (disc.characters || []).map(ch => ({
-            name: ch.name,
-            shifts: ch.shifts_in_year,
-            totalShifts: ch.total_shifts,
-            active: hasPreset ? presetSet.has(ch.name.toLowerCase()) : Boolean(ch.selected_by_default && ch.shifts_in_year > 0),
-        }));
+        state.discoveredChars = (disc.characters || []).map(ch => {
+            const defaultActive = Boolean(ch.selected_by_default && ch.shifts_in_year > 0);
+            return {
+                name: ch.name,
+                shifts: ch.shifts_in_year,
+                totalShifts: ch.total_shifts,
+                defaultActive,
+                active: hasPreset ? presetSet.has(ch.name.toLowerCase()) : defaultActive,
+            };
+        });
 
         for (const p of (presetChars || [])) {
             if (!state.discoveredChars.some(c => c.name.toLowerCase() === p.toLowerCase())) {
-                state.discoveredChars.unshift({ name: p, shifts: null, active: true, custom: true });
+                state.discoveredChars.unshift({ name: p, shifts: null, defaultActive: false, active: true, custom: true });
             }
         }
 
@@ -1161,7 +1313,7 @@
         renderCharChips();
         $("#chars-bar-title").html(`Персонажи <b>${esc(state.ckey)}</b>:`);
         $("#player-chars-bar").removeClass("d-none");
-        await loadPlayerWrapped(state.ckey, state.chars);
+        await loadPlayerWrapped(state.ckey, isDefaultCkeySelection() ? [] : state.chars);
     }
 
     function renderCharChips() {
@@ -1219,10 +1371,13 @@
             if (id !== reportId || state.mode !== "player" || state.year !== year) return;
             state.playerData = data;
             state.playerPhraseDeck = [];
+            resetPlayerAnnouncesState();
             state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
+            state.playerHeatmapActiveHotspot = -1;
             renderPlayerDashboard(data);
             setLoading(false);
             $("#player-dashboard").removeClass("d-none");
+            syncBioFlavorOverflow();
             syncActionButtons(true);
             syncDossierToc();
             drawPoster();
@@ -1233,7 +1388,7 @@
     }
 
     // ==================== RENDER SERVER ====================
-    function setDeltaPill(sel, deltaPct, prevYear) {
+    function setDeltaPill(sel, deltaPct, prevYear, prefix = "") {
         const el = $(sel);
         if (!prevYear) {
             el.addClass("d-none");
@@ -1242,7 +1397,7 @@
         const sign = deltaPct > 0 ? "+" : "";
         const cls = deltaPct > 2 ? "delta-up" : (deltaPct < -2 ? "delta-down" : "delta-flat");
         el.attr("class", `delta-pill ${cls}`)
-            .text(`${sign}${deltaPct}% к ${prevYear}`)
+            .text(`${prefix}${sign}${fmtPct(deltaPct)} к ${prevYear}`)
             .removeClass("d-none");
     }
 
@@ -1254,15 +1409,23 @@
             .attr("title", `Суммарная длительность всех раундов года: ${fmtNum(ov.total_hours)} ч.`);
 
         $("#srv-total-crew").text(fmtNum(ov.total_crew_entries));
-        setDeltaPill("#srv-crew-delta", ov.avg_crew_delta_pct, ov.has_prev_year ? ov.prev_year : 0);
+        setDeltaPill("#srv-crew-delta", ov.avg_crew_delta_pct, ov.has_prev_year ? ov.prev_year : 0, "ср. ");
+        if (ov.has_prev_year && ov.prev_year) {
+            $("#srv-crew-delta").attr(
+                "title",
+                `Сравнение среднего числа сотрудников за смену: ${fmtDec(ov.avg_crew_per_round)} против ${fmtDec(ov.prev_year_avg_crew)} в ${ov.prev_year} г.`
+            );
+        } else {
+            $("#srv-crew-delta").removeAttr("title");
+        }
         const peakLink = ov.peak_crew_round.round_id
             ? `<a class="wrapped-link" href="/round/${ov.peak_crew_round.round_id}">#${ov.peak_crew_round.round_id}</a>`
             : "";
-        $("#srv-peak-crew").html(`В среднем ${ov.avg_crew_per_round} за смену · Пик: ${ov.peak_crew} ${peakLink}`)
+        $("#srv-peak-crew").html(`В среднем ${fmtDec(ov.avg_crew_per_round)} за смену · Пик: ${ov.peak_crew} ${peakLink}`)
             .attr("title", "Среднее по сменам, в которых кто-то играл. Учитываются входы за экипаж.");
 
-        $("#srv-survival-rate").text(`${ov.survival_rate}%`);
-        $("#srv-escape-rate").text(`На шаттле эвакуировалось: ${ov.escape_rate}%`);
+        $("#srv-survival-rate").text(fmtPct(ov.survival_rate));
+        $("#srv-escape-rate").text(`На шаттле эвакуировалось: ${fmtPct(ov.escape_rate)}`);
 
         const blood = ov.bloodiest_round || {};
         $("#srv-blood-val").text(blood.label || "—");
@@ -1282,43 +1445,60 @@
     }
 
     function renderActivity(d) {
+        const monthlyLabels = d.monthly_activity.map(m => MONTHS_RU[m.month - 1]);
+        $("#chart-srv-monthly").attr(
+            "aria-label",
+            d.monthly_activity.map((m, i) => `${monthlyLabels[i]}: раундов ${m.rounds}, средний экипаж ${m.avg_crew}`).join(", ")
+        );
         // Monthly chart
         makeChart("chart-srv-monthly", {
             type: "bar",
             data: {
-                labels: d.monthly_activity.map(m => MONTHS_RU[m.month - 1]),
+                labels: monthlyLabels,
                 datasets: [
                     {
                         label: "Раундов",
                         data: d.monthly_activity.map(m => m.rounds),
+                        backgroundColor: ARCHIVAL_INK.blue,
                         yAxisID: "y",
                     },
                     {
                         label: "Средний экипаж",
                         data: d.monthly_activity.map(m => m.avg_crew),
                         type: "line",
-                        borderColor: "#903e4c",
-                        backgroundColor: "rgba(144, 62, 76, 0.16)",
-                        tension: 0.25,
+                        borderColor: ARCHIVAL_INK.stamp,
                         yAxisID: "y1",
                     }
                 ]
             },
-            options: paperDualAxisChartOptions("Раунды", "Ср. экипаж"),
+            options: paperDualAxisChartOptions("Раунды", "Ср. экипаж", {
+                yColor: ARCHIVAL_INK.blue,
+                y1Color: ARCHIVAL_INK.stamp,
+                yInteger: true,
+            }),
         });
 
+        const hourlyLabels = d.hourly_activity.map(h => `${String(h.hour).padStart(2, "0")}:00`);
+        $("#chart-srv-hourly").attr(
+            "aria-label",
+            d.hourly_activity.map((h, i) => `${hourlyLabels[i]}: средний экипаж ${h.avg_crew}`).join(", ")
+        );
         // Hourly chart
         makeChart("chart-srv-hourly", {
             type: "bar",
             data: {
-                labels: d.hourly_activity.map(h => `${String(h.hour).padStart(2, "0")}:00`),
+                labels: hourlyLabels,
                 datasets: [{
-                    label: "Ср. экипаж за смену",
+                    label: "Ср. экипаж",
                     data: d.hourly_activity.map(h => h.avg_crew),
-                    backgroundColor: "#916023",
+                    backgroundColor: ARCHIVAL_INK.amber,
+                    maxBarThickness: 20,
                 }]
             },
-            options: paperSingleChartOptions(),
+            options: paperSingleChartOptions({
+                showLegend: false,
+                xTicks: { maxRotation: 0, autoSkipPadding: 10 },
+            }),
         });
     }
 
@@ -1329,13 +1509,13 @@
         $("#plr-targeted-count").closest(".col-6").toggleClass("d-none", !d.targeted.times_targeted);
         $("#plr-total-shifts").text(fmtNum(d.crew.total_shifts));
         $("#plr-active-days").text(pluralRu(d.crew.active_days, "активный день", "активных дня", "активных дней"));
-        $("#plr-survival").text(`${d.crew.survival_rate}%`);
+        $("#plr-survival").text(fmtPct(d.crew.survival_rate));
         $("#plr-deaths-sub").text(`Смертей: ${fmtNum(d.deaths.total_deaths)} (суицидов: ${d.deaths.suicides})`);
         $("#plr-antag-rounds").text(d.disputed_name ? "—" : fmtNum(d.antag.antag_rounds));
         const deltaSign = d.antag.year_mmr_delta >= 0 ? "+" : "";
-        $("#plr-antag-winrate").text(d.disputed_name ? "Несколько владельцев имени" : `WR: ${d.antag.winrate}% · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
+        $("#plr-antag-winrate").text(d.disputed_name ? "Несколько владельцев имени" : `WR: ${fmtPct(d.antag.winrate)} · ΔMMR: ${deltaSign}${d.antag.year_mmr_delta}`);
         $("#plr-targeted-count").text(fmtNum(d.targeted.times_targeted));
-        $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${d.targeted.survival_pct}%)`);
+        $("#plr-targeted-surv").text(`Пережито: ${d.targeted.survived_target} (${fmtPct(d.targeted.survival_pct)})`);
     }
 
     function renderServerDashboard(d) {
@@ -1347,7 +1527,7 @@
         const serversList = d.servers || [];
         if (serversList.length <= 1) {
             $("#srv-servers-block").addClass("d-none");
-            $("#srv-maps-card-title").text("Топ карт года");
+            $("#srv-maps-card-title").text("Карты года");
         } else {
             $("#srv-servers-block").removeClass("d-none");
             $("#srv-maps-card-title").text("Серверы и карты");
@@ -1364,15 +1544,19 @@
 
         // Chaos, Economy & Bureaucracy split by archival domain
         const ce = d.chaos_and_economy;
-        const faxRate = ce.faxes_sent > 0 ? Math.round(ce.faxes_answered * 100 / ce.faxes_sent) : 0;
-        const avgEmp = ov.total_rounds > 0 ? (ce.emps_count / ov.total_rounds).toFixed(1) : "0";
+        const faxPart = ce.faxes_sent > 0 && ce.faxes_answered <= ce.faxes_sent
+            ? `факсов: ${fmtNum(ce.faxes_sent)} (отв. ${Math.round(ce.faxes_answered * 100 / ce.faxes_sent)}%)`
+            : (ce.faxes_answered > 0
+                ? `факсов: ${fmtNum(ce.faxes_sent)} (ответов ЦК: ${fmtNum(ce.faxes_answered)})`
+                : `факсов: ${fmtNum(ce.faxes_sent)}`);
+        const avgEmp = ov.total_rounds > 0 ? fmtDec(ce.emps_count / ov.total_rounds, 1) : "0";
 
         // Case II: Economy, Supply & Station Daily Life ledger
         renderInventory(ce, ov.prev_year);
 
         // Case IV: Chancellery header summary & Case VI: Awards summary
         $("#srv-centcom-kpis").text(
-            `факсов: ${fmtNum(ce.faxes_sent)} (отв. ${faxRate}%) · объявлений: ${fmtNum(ce.station_announces)} · без капитана: ${ce.captainless_pct}%`
+            `${faxPart} · объявлений: ${fmtNum(ce.station_announces)} · без капитана: ${fmtPct(ce.captainless_pct)}`
         );
         $("#srv-awards-totals").text(
             `медалей: ${fmtNum(ce.medals_awarded)} · ачивок: ${fmtNum(ce.achievements_got)}`
@@ -1381,7 +1565,7 @@
         // Case III: 6 Focused Hazard Slips
         const sixthHazard = (ce.power_loss_events > 0 || ce.events_endured > 0)
             ? { val: fmtNum(ce.power_loss_events), lbl: "Обесточиваний", sub: `Событий: ${fmtNum(ce.events_endured)} · Погибло глав: ${fmtNum(ce.dead_command)}` }
-            : { val: `${ce.captainless_pct}%`, lbl: "Смены без капитана", sub: `С капитаном прошло ${fmtNum(ce.rounds_with_captain)} смен` };
+            : { val: fmtPct(ce.captainless_pct), lbl: "Смены без капитана", sub: `С капитаном прошло ${fmtNum(ce.rounds_with_captain)} смен` };
 
         const chaosCards = [
             { alert: true, val: fmtNum(ce.total_deaths), lbl: "Смертей за год", sub: `Из них самоубийств: ${fmtNum(ce.suicides_count)}` },
@@ -1435,7 +1619,7 @@
                 return;
             }
             $(sel).html(`<div class="crt-kv-list">${items.map(i =>
-                crtKvRow(esc(i.name), `${i.count} <small class="text-muted">(${i.winrate}%)</small>`, " text-warning")
+                crtKvRow(esc(i.name), `${i.count} <small class="text-muted">(${fmtPct(i.winrate)})</small>`, " text-warning")
             ).join("")}</div>`);
         };
         renderMiniList("#srv-ling-list", d.antag_meta.top_ling_powers);
@@ -1640,7 +1824,7 @@
                 <span>#${place}</span>
                 <div>
                     <div class="brig-job-name">${esc(it.ru)}${meta}</div>
-                    <div class="brig-track"><div style="width:${(100 * it.count / maxHits).toFixed(1)}%"></div></div>
+                    <div class="brig-track"><div style="width:${barWidthPct(it.count, maxHits).toFixed(1)}%"></div></div>
                 </div>
                 <b>${fmtNum(it.count)} <small>${sharePct}%</small></b>
             </div>`;
@@ -1683,7 +1867,7 @@
         const lifeCols = [];
         const records = [];
         const sum = (rows, key) => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
-        const col = (title, content) => `<div class="sheet-col"><h6 class="sheet-col-title">${esc(title)}</h6>${content}</div>`;
+        const col = (title, content) => `<div class="sheet-col"><h4 class="sheet-col-title">${esc(title)}</h4>${content}</div>`;
         const table = (headers, rows) => `<table class="wrapped-table community-table">
             <thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>
             <tbody>${rows.map(row => `<tr>${row.map(cell =>
@@ -1733,11 +1917,11 @@
             const avgTenure = totalActive > 0 ? `${(weightedTenure / totalActive).toFixed(1).replace(".", ",")} г.` : "—";
 
             const eraDefs = [
-                { key: "dino", name: "Динозавры Тау", color: "#1b5f7a", match: y => y <= 2017 },
-                { key: "vets", name: "Ветераны", color: "#227769", match: y => y >= 2018 && y <= 2020 },
-                { key: "core", name: "Основной костяк", color: "#366887", match: y => y >= 2021 && y <= 2023 && y < state.year },
-                { key: "wave", name: "Новая волна", color: "#8c6d2f", match: y => y >= 2024 && y < state.year },
-                { key: "rookies", name: hasRegular20d ? "Новички года" : "Новые аккаунты", color: "#aa6418", match: y => y === state.year },
+                { key: "dino", name: "Динозавры Тау", color: ARCHIVAL_INK.blue, match: y => y <= 2017 && y < state.year },
+                { key: "vets", name: "Ветераны", color: ARCHIVAL_INK.teal, match: y => y >= 2018 && y <= 2020 && y < state.year },
+                { key: "core", name: "Основной костяк", color: ARCHIVAL_INK.green, match: y => y >= 2021 && y <= 2023 && y < state.year },
+                { key: "wave", name: "Новая волна", color: ARCHIVAL_INK.amber, match: y => y >= 2024 && y < state.year },
+                { key: "rookies", name: hasRegular20d ? "Новички года" : "Новые аккаунты", color: ARCHIVAL_INK.stamp, match: y => y === state.year },
             ];
             const eras = eraDefs.map(def => {
                 const grp = cohorts.filter(c => def.match(c.joined));
@@ -1760,7 +1944,7 @@
                 const val = hasRegular20d ? e.regular20d : e.active;
                 const sharePct = pyramidTotal > 0 ? ((100 * val) / pyramidTotal).toFixed(1).replace(".", ",") : "0";
                 const loginPct = totalLogins > 0 ? ((100 * e.logins) / totalLogins).toFixed(1).replace(".", ",") : "0";
-                const barW = ((100 * val) / maxEraVal).toFixed(1);
+                const barW = barWidthPct(val, maxEraVal).toFixed(1);
                 const metaText = hasRegular20d ? `из ${fmtNum(e.active)}` : `${loginPct}% входов`;
                 return `<div class="community-pyramid-row">
                     <div class="community-pyramid-head">
@@ -1864,7 +2048,7 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЕР-03</span>
-                        <h4 class="sheet-title">Аудитория и поколения</h4>
+                        <h3 class="sheet-title">Аудитория и поколения</h3>
                     </div>
                     <span class="sheet-meta">по логу подключений</span>
                 </div>
@@ -1879,25 +2063,21 @@
             const newValues = monthly.map(m => m.new);
             const uniqueValues = monthly.map(m => m.unique);
             $("#chart-srv-newcomers").attr("aria-label", labels.map((l, i) => `${l}: новых аккаунтов ${newValues[i]}, активных ${uniqueValues[i]}`).join(", "));
-            const options = paperDualAxisChartOptions("Новые аккаунты", "Активных за месяц");
-            options.interaction = { mode: "index", intersect: false };
-            options.scales.y.ticks.precision = 0;
-            options.scales.y.grace = "16%";
-            options.scales.y1.ticks.precision = 0;
-            options.scales.y1.grace = "10%";
-            options.scales.y1.title.color = "#1f5f5b";
-            options.scales.y1.ticks.color = "#1f5f5b";
-            options.plugins.tooltip = {
-                callbacks: {
-                    afterBody(items) {
-                        const idx = items?.[0]?.dataIndex;
-                        if (idx === undefined || !monthly[idx]) return [];
-                        const m = monthly[idx];
-                        const nPct = m.logins > 0 ? ((100 * m.night) / m.logins).toFixed(1).replace(".", ",") : "0";
-                        return [`Входов: ${fmtNum(m.logins)} (ночных ${nPct}%)`];
-                    }
+            const options = paperDualAxisChartOptions("Новые аккаунты", "Активных за месяц", {
+                yColor: ARCHIVAL_INK.green,
+                y1Color: ARCHIVAL_INK.blue,
+                yInteger: true,
+                y1Integer: true,
+                yGrace: "16%",
+                y1Grace: "10%",
+                afterBody(items) {
+                    const idx = items?.[0]?.dataIndex;
+                    if (idx === undefined || !monthly[idx]) return [];
+                    const m = monthly[idx];
+                    const nPct = m.logins > 0 ? ((100 * m.night) / m.logins).toFixed(1).replace(".", ",") : "0";
+                    return [`Входов: ${fmtNum(m.logins)} (ночных ${nPct}%)`];
                 }
-            };
+            });
             makeChart("chart-srv-newcomers", {
                 data: {
                     labels,
@@ -1906,7 +2086,7 @@
                             type: "bar",
                             label: "Новые аккаунты",
                             data: newValues,
-                            backgroundColor: "#366149",
+                            backgroundColor: ARCHIVAL_INK.green,
                             yAxisID: "y",
                         },
                         {
@@ -1914,13 +2094,7 @@
                             label: "Активных за месяц",
                             data: uniqueValues,
                             yAxisID: "y1",
-                            borderColor: "#1f5f5b",
-                            backgroundColor: "rgba(31, 95, 91, 0.14)",
-                            pointBackgroundColor: "#1f5f5b",
-                            pointRadius: 3,
-                            borderWidth: 2,
-                            tension: 0.28,
-                            order: 1,
+                            borderColor: ARCHIVAL_INK.blue,
                         }
                     ]
                 },
@@ -1984,7 +2158,7 @@
                 </div>` : "";
                 records.push(`<div class="col"><section class="brig-jobs archive-sheet">
                     <div class="brig-heading">
-                        <h3><i class="fa-solid fa-user-lock"></i> Блокировки по ролям</h3>
+                        <h3><i class="fa-solid fa-user-lock"></i> Баны ролей</h3>
                         <div class="d-flex align-items-center gap-2 flex-wrap">
                             ${switchHtml}
                             <span id="brig-jobs-count">${esc(countLabel)}</span>
@@ -2025,9 +2199,9 @@
                     <div id="lib-books-body" class="lib-books-list mt-1" tabindex="0" role="region" aria-label="Издания библиотеки NT">${buildLibraryBooksHtml({ featured_books, recent_books })}</div>`;
             }
 
-            lifeCols.push(col("Библиотека НТ за всё время", `
+            lifeCols.push(col("Библиотека НТ", `
                 <div class="community-total">${pluralRu(books, "книга", "книги", "книг")} <small>· ${fmtNum(chars)} знаков</small></div>
-                <p class="sheet-note mb-2">${avgChars ? `В среднем ${fmtNum(avgChars)} зн. на издание.` : ""}</p>
+                <p class="sheet-note mb-2">За всё время${avgChars ? ` · в среднем ${fmtNum(avgChars)} зн. на издание.` : "."}</p>
                 <div class="community-tags">${tagsHtml}</div>
                 ${showcaseHtml}`));
         }
@@ -2046,7 +2220,7 @@
             const barsHtml = grantedRoles.map(([k, v]) => {
                 const ru = translateWhitelistRole(k);
                 const pct = totalGranted > 0 ? ((100 * v.granted) / totalGranted).toFixed(1).replace(".", ",") : "0";
-                const w = ((100 * v.granted) / maxGranted).toFixed(1);
+                const w = barWidthPct(v.granted, maxGranted).toFixed(1);
                 const revBadge = v.revoked > 0 ? ` <span class="wl-revoked-pill" title="Отозвано за год">−${fmtNum(v.revoked)}</span>` : "";
                 return `<div class="wl-bar-row">
                     <div class="wl-bar-head">
@@ -2077,9 +2251,9 @@
                 <div class="sheet-header">
                     <div class="sheet-header-left">
                         <span class="sheet-form-code">ФОРМА ЕР-11</span>
-                        <h4 class="sheet-title">Библиотека НТ и ксено-вайтлисты</h4>
+                        <h3 class="sheet-title">Библиотека и вайтлисты</h3>
                     </div>
-                    <span class="sheet-meta">архивные фонды и допуски к расам</span>
+                    <span class="sheet-meta">фонды НТ и допуски</span>
                 </div>
                 <div class="sheet-grid ${gridCls}">${lifeCols.join("")}</div>
             `);
@@ -2118,7 +2292,7 @@
             const podiumLines = leadersAll.map(l => {
                 const who = (l.ckey && l.character) ? `${l.ckey} · ${l.character}` : (l.ckey || l.character || "—");
                 const detail = l.detail ? ` (${l.detail})` : "";
-                return `#${l.rank}  ${who} — ${l.value}${detail}`;
+                return `#${l.rank}  ${who} — ${fmtRuDecimals(l.value)}${detail}`;
             });
             if (board.first_tied > first.length) {
                 podiumLines.push(`… и ещё ${fmtNum(board.first_tied - first.length)} на 1-м месте`);
@@ -2146,13 +2320,13 @@
                 <div class="job-title"><i class="fa-solid ${esc(board.icon || "fa-award")} fa-fw" aria-hidden="true"></i> ${esc(board.title)}</div>
                 <div class="job-winners">${winnersHtml}</div>
                 <details class="job-podium">
-                    <summary aria-label="Топ-3 · ${esc(board.title)}"><b>${esc(topVal)}</b> <i class="fa-solid fa-ranking-star" aria-hidden="true"></i></summary>
+                    <summary aria-label="Топ-3 · ${esc(board.title)}"><b>${esc(fmtRuDecimals(topVal))}</b> <i class="fa-solid fa-ranking-star" aria-hidden="true"></i></summary>
                     <div>${esc(podium)}</div>
                 </details>
             </div>`;
         };
         panel.querySelector(".nomination-groups").innerHTML = [...groups].map(([group, items]) =>
-            `<section><h6>${esc(group)}</h6>${items.map(row).join("")}</section>`
+            `<section><h4>${esc(group)}</h4>${items.map(row).join("")}</section>`
         ).join("");
         panel.querySelectorAll("[data-podium]").forEach(el => {
             const tip = new bootstrap.Tooltip(el, {
@@ -2192,7 +2366,7 @@
             </div>`;
         };
         panel.querySelector(".job-groups").innerHTML = [...departments].map(([dept, jobs]) =>
-            `<section data-department="${esc(dept)}"><h6>${esc(dept)}</h6>${jobs.map(row).join("")}</section>`
+            `<section data-department="${esc(dept)}"><h4>${esc(dept)}</h4>${jobs.map(row).join("")}</section>`
         ).join("");
         panel.querySelectorAll("[data-podium]").forEach(el => {
             const tip = new bootstrap.Tooltip(el, {
@@ -2237,8 +2411,8 @@
         // Keep source and denominator accessible without repeating them above the lists.
         const source = tel.archived_at ? ` · Снимок от ${tel.archived_at}` : "";
         const basis = lobby.total_demand ? "всех заявок" : "заявок по сохранённым профессиям";
-        $("#srv-lobby-group h6").attr("title", `Высокий приоритет · доля от ${basis}${source}`);
-        $("#srv-chem-group h6").attr("title", `Доля от всего объёма реакций${source}`);
+        $("#srv-lobby-group .sheet-col-title").attr("title", `Высокий приоритет · доля от ${basis}${source}`);
+        $("#srv-chem-group .sheet-col-title").attr("title", `Доля от всего объёма реакций${source}`);
         if (!tel.available) {
             $("#srv-life-telemetry, #srv-hazards-telemetry, #srv-deadliest-rooms-group, #srv-arena-dossier").addClass("d-none");
             if (medRiskGrid) medRiskGrid.className = "sheet-grid sheet-grid-2";
@@ -2263,15 +2437,15 @@
         if (rel.graceful_shutdowns > 0) {
             relRows.push(dottedRow("Штатных выключений", fmtNum(rel.graceful_shutdowns)));
         }
-        relRows.push(dottedRow("Среднее лобби", `${rel.avg_lobby_min || 0} мин.`));
+        relRows.push(dottedRow("Среднее лобби", `${fmtDec(rel.avg_lobby_min)} мин.`));
         relRows.push(dottedRow(
-            `Финишный онлайн${rel.ghost_share_pct > 0 ? ` (призраков ${rel.ghost_share_pct}%)` : ""}`,
-            String(rel.avg_end_clients || 0)
+            `Финишный онлайн${rel.ghost_share_pct > 0 ? ` (призраков ${fmtPct(rel.ghost_share_pct)})` : ""}`,
+            fmtDec(rel.avg_end_clients)
         ));
 
         $("#srv-tel-reliability").html(`
             <div class="row g-2 mb-3 text-center">
-                <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-green">${rel.uptime_pct || 0}%</div><div class="inset-kpi-label">Аптайм</div></div></div>
+                <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-green">${fmtPct(rel.uptime_pct)}</div><div class="inset-kpi-label">Аптайм</div></div></div>
                 <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-link">${fmtNum(rel.total_started)}</div><div class="inset-kpi-label">Стартов</div>${startsSubNote}</div></div>
                 <div class="col-4"><div class="wrapped-inset h-100 d-flex flex-column justify-content-center"><div class="inset-kpi-val is-stamp">${fmtNum(rel.server_crashes)}</div><div class="inset-kpi-label">Крашей</div></div></div>
             </div>
@@ -2307,7 +2481,7 @@
         }
 
         // 2. Deadliest Station Rooms
-        const deadRooms = (tel.deadliest_rooms || []).slice(0, 10);
+        const deadRooms = (tel.deadliest_rooms || []).slice(0, 6);
         if (deadRooms.length > 0) {
             $("#srv-deadliest-rooms-group").removeClass("d-none");
             if (medRiskGrid) medRiskGrid.className = "sheet-grid sheet-grid-3";
@@ -2382,7 +2556,7 @@
                     kdHtml += `<tr>
                         <td class="text-muted">${i + 1}</td>
                         <td><span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(row.ckey)}">${esc(row.ckey)}</span></td>
-                        <td class="text-end fw-bold text-warning">${row.kd.toFixed(2)}</td>
+                        <td class="text-end fw-bold text-warning">${fmtDec(row.kd, 2)}</td>
                         <td class="text-end small text-muted">${row.kills} / ${row.deaths}</td>
                     </tr>`;
                 });
@@ -2402,8 +2576,8 @@
             let rHtml = "";
             for (const r of dem.ratings) {
                 const pct = Math.min(100, Math.round((r.avg / 5) * 100));
-                rHtml += `<div class="mb-2">
-                    <div class="d-flex justify-content-between small"><span>${esc(r.name)}</span><span class="dotted-val">${r.avg.toFixed(2)} / 5</span></div>
+                rHtml += `<div class="bar-item">
+                    <div class="bar-item-head"><span class="bar-item-name">${esc(r.name)}</span><span class="bar-item-val"><b>${fmtDec(r.avg, 2)}</b> <span class="bar-item-sub">/ 5</span></span></div>
                     <div class="rating-bar-track"><div class="rating-bar-fill" style="width:${pct}%"></div></div>
                 </div>`;
             }
@@ -2415,12 +2589,12 @@
         let mrHtml = "";
         if (dem.best_rated_modes && dem.best_rated_modes.length > 0) {
             mrHtml += `<div class="sheet-sublabel">Любимые режимы</div><div class="paper-labels mb-2">`;
-            mrHtml += dem.best_rated_modes.map(m => `<span class="paper-label paper-label-favorite">${esc(m.mode)} <b>${m.avg.toFixed(2)}</b></span>`).join("");
+            mrHtml += dem.best_rated_modes.map(m => `<span class="paper-label paper-label-favorite">${esc(m.mode)} <b>${fmtDec(m.avg, 2)}</b></span>`).join("");
             mrHtml += `</div>`;
         }
         if (dem.worst_rated_modes && dem.worst_rated_modes.length > 0) {
-            mrHtml += `<div class="sheet-sublabel">Самые «душные» режимы</div><div class="paper-labels">`;
-            mrHtml += dem.worst_rated_modes.map(m => `<span class="paper-label paper-label-low-score">${esc(m.mode)} <b>${m.avg.toFixed(2)}</b></span>`).join("");
+            mrHtml += `<div class="sheet-sublabel">Худшие по оценке</div><div class="paper-labels">`;
+            mrHtml += dem.worst_rated_modes.map(m => `<span class="paper-label paper-label-low-score">${esc(m.mode)} <b>${fmtDec(m.avg, 2)}</b></span>`).join("");
             mrHtml += `</div>`;
         }
         $("#srv-mode-ratings").html(mrHtml);
@@ -2428,7 +2602,7 @@
         const ratedRounds = dem.top_rated_rounds || [];
         $("#srv-top-rated-rounds").html(ratedRounds.length
             ? `<div class="dotted-ledger">${ratedRounds.map(tr =>
-                dottedRow(`<a class="wrapped-link" href="/round/${tr.round_id}">#${tr.round_id}</a> ${esc(tr.sub_text)}`, esc(tr.label))
+                dottedRow(`<a class="wrapped-link" href="/round/${tr.round_id}">#${tr.round_id}</a> ${esc(tr.sub_text)}`, esc(fmtRuDecimals(tr.label)))
             ).join("")}</div>`
             : '<span class="sheet-note">Нет данных</span>');
 
@@ -2438,13 +2612,13 @@
             const endPct = Math.round((dem.transfer_end || 0) * 100 / knownTransferTotal);
             const contPct = 100 - endPct;
             $("#srv-transfer-bar").html(`
-                <div class="d-flex flex-wrap justify-content-between gap-2 small mb-1">
-                    <span>Конец смены: <b>${fmtNum(dem.transfer_end)}</b> (${endPct}%)</span>
-                    <span>Играем дальше: <b>${fmtNum(dem.transfer_continue)}</b> (${contPct}%)</span>
+                <div class="transfer-bar-head">
+                    <span><span class="stacked-swatch seg-link" aria-hidden="true"></span>Конец смены: <b>${fmtNum(dem.transfer_end)}</b> (${endPct}%)</span>
+                    <span><span class="stacked-swatch seg-amber" aria-hidden="true"></span>Играем дальше: <b>${fmtNum(dem.transfer_continue)}</b> (${contPct}%)</span>
                 </div>
                 <div class="stacked-pencil-bar" role="img" aria-label="Конец смены ${endPct}%, играем дальше ${contPct}%">
-                    <div class="stacked-pencil-seg seg-link" style="width:${endPct}%"></div>
-                    <div class="stacked-pencil-seg seg-amber" style="width:${contPct}%"></div>
+                    ${endPct > 0 ? `<div class="stacked-pencil-seg seg-link" style="width:${endPct}%"></div>` : ""}
+                    ${contPct > 0 ? `<div class="stacked-pencil-seg seg-amber" style="width:${contPct}%"></div>` : ""}
                 </div>
             `);
         } else {
@@ -2931,7 +3105,7 @@
             },
             syncUI() {
                 const zoom = this.baseSize / Math.max(1, this.viewSize);
-                $(`#${this.prefix}-hm-zoom-label`).text(`${zoom.toFixed(1)}×`);
+                $(`#${this.prefix}-hm-zoom-label`).text(`${fmtDec(zoom, 1)}×`);
                 $(`#btn-${this.prefix}-hm-focus`).toggleClass("active", this.frameMode === "station");
                 $(`#btn-${this.prefix}-hm-full`).toggleClass("active", this.frameMode === "full");
             },
@@ -2949,11 +3123,13 @@
         });
         $(`#btn-${prefix}-hm-focus`).on("click", () => {
             if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            if (prefix === "plr") state.playerHeatmapActiveHotspot = -1;
             cam.setFrameMode("station");
             onRedraw();
         });
         $(`#btn-${prefix}-hm-full`).on("click", () => {
             if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            if (prefix === "plr") state.playerHeatmapActiveHotspot = -1;
             cam.setFrameMode("full");
             onRedraw();
         });
@@ -3094,8 +3270,13 @@
         return res;
     }
 
-    function computeClientHotspots(pts, total) {
+    const EMP_ANOMALY_MAX_SHARE_PCT = 70;
+    const EMP_ANOMALY_MIN_ZONE_COUNT = 5;
+
+    function computeClientHotspots(pts, total, opts = {}) {
         if (!pts || pts.length === 0 || total <= 0) return [];
+        const maxSharePct = opts.maxSharePct || 0;
+        const minAnomalyCount = opts.minAnomalyCount || 0;
         const grid = new Map();
         const ptMap = new Map();
         for (const p of pts) {
@@ -3123,6 +3304,7 @@
         cands.sort((a, b) => (b.zoneSum - a.zoneSum) || (b.peak - a.peak));
 
         const chosen = [];
+        const excluded = [];
         for (const c of cands) {
             if (chosen.length >= 5) break;
             let px = c.x, py = c.y, bestPeak = grid.get((px << 8) | py) || 0;
@@ -3140,6 +3322,7 @@
                 }
             }
             if (chosen.some(prev => (px - prev.x) ** 2 + (py - prev.y) ** 2 < 256)) continue;
+            if (excluded.some(ex => (px - ex.x) ** 2 + (py - ex.y) ** 2 < 256)) continue;
             let zoneCount = 0;
             for (let dx = -6; dx <= 6; dx++) {
                 for (let dy = -6; dy <= 6; dy++) {
@@ -3149,16 +3332,58 @@
                     zoneCount += grid.get((nx << 8) | ny) || 0;
                 }
             }
+            if (zoneCount <= 0) continue;
+            const sharePct = Math.round((zoneCount * 1000) / total) / 10;
+            if (maxSharePct > 0 && zoneCount >= minAnomalyCount && sharePct > maxSharePct) {
+                excluded.push({ x: px, y: py });
+                continue;
+            }
             chosen.push({
                 rank: chosen.length + 1,
                 x: px,
                 y: py,
                 zone_count: zoneCount,
                 peak_count: bestPeak,
-                share_pct: Math.round((zoneCount * 1000) / total) / 10,
+                share_pct: sharePct,
                 top_role: (ptMap.get((px << 8) | py) || {}).top_role || "",
             });
         }
+
+        chosen.sort((a, b) =>
+            (b.zone_count - a.zone_count) ||
+            (b.peak_count - a.peak_count) ||
+            (a.x - b.x) ||
+            (a.y - b.y)
+        );
+
+        let effectiveTotal = total;
+        if (excluded.length > 0) {
+            const excludedTiles = new Set();
+            let excludedCount = 0;
+            for (const ex of excluded) {
+                for (let dx = -9; dx <= 9; dx++) {
+                    for (let dy = -9; dy <= 9; dy++) {
+                        if (dx * dx + dy * dy > 81) continue;
+                        const nx = ex.x + dx;
+                        const ny = ex.y + dy;
+                        if (nx < 1 || nx > 255 || ny < 1 || ny > 255) continue;
+                        const key = (nx << 8) | ny;
+                        if (excludedTiles.has(key)) continue;
+                        excludedTiles.add(key);
+                        excludedCount += grid.get(key) || 0;
+                    }
+                }
+            }
+            effectiveTotal = total - excludedCount;
+        }
+
+        chosen.forEach((z, idx) => {
+            z.rank = idx + 1;
+            if (excluded.length > 0 && effectiveTotal > 0) {
+                z.share_pct = Math.min(100, Math.round((z.zone_count * 1000) / effectiveTotal) / 10);
+            }
+        });
+
         return chosen;
     }
 
@@ -3195,9 +3420,10 @@
         ctx.restore();
     }
 
-    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx) {
+    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx, pinScale = 1) {
         if (!hotspots || hotspots.length === 0) return;
         const scale = 1024 / cam.viewSize;
+        const s = pinScale || 1;
         const accent = mode === "safety" ? "#34d399" : (mode === "explosions" ? "#fbbf24" : (mode === "emps" ? "#38bdf8" : "#f87171"));
         ctx.save();
         hotspots.forEach((h, idx) => {
@@ -3205,45 +3431,46 @@
             const my = 1027 - h.y * 4;
             const sx = (mx - cam.viewX) * scale;
             const sy = (my - cam.viewY) * scale;
-            if (sx < -30 || sx > 1054 || sy < -30 || sy > 1054) return;
+            const margin = Math.round(30 * s);
+            if (sx < -margin || sx > 1024 + margin || sy < -margin || sy > 1024 + margin) return;
 
             const isActive = idx === activeIdx;
-            const ringR = isActive ? 22 : 16;
+            const ringR = (isActive ? 22 : 16) * s;
 
             if (mode === "safety") {
                 ctx.fillStyle = isActive ? "rgba(52, 211, 153, 0.24)" : "rgba(16, 185, 129, 0.14)";
                 ctx.beginPath();
-                ctx.arc(sx, sy, ringR + 4, 0, Math.PI * 2);
+                ctx.arc(sx, sy, ringR + 4 * s, 0, Math.PI * 2);
                 ctx.fill();
             }
 
             ctx.strokeStyle = isActive ? "#ffffff" : accent;
-            ctx.lineWidth = isActive ? 3 : 2;
+            ctx.lineWidth = (isActive ? 3 : 2) * s;
             ctx.beginPath();
             ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
             ctx.stroke();
 
             // Crosshair ticks
             ctx.beginPath();
-            ctx.moveTo(sx - ringR - 5, sy); ctx.lineTo(sx - ringR + 4, sy);
-            ctx.moveTo(sx + ringR - 4, sy); ctx.lineTo(sx + ringR + 5, sy);
-            ctx.moveTo(sx, sy - ringR - 5); ctx.lineTo(sx, sy - ringR + 4);
-            ctx.moveTo(sx, sy + ringR - 4); ctx.lineTo(sx, sy + ringR + 5);
+            ctx.moveTo(sx - ringR - 5 * s, sy); ctx.lineTo(sx - ringR + 4 * s, sy);
+            ctx.moveTo(sx + ringR - 4 * s, sy); ctx.lineTo(sx + ringR + 5 * s, sy);
+            ctx.moveTo(sx, sy - ringR - 5 * s); ctx.lineTo(sx, sy - ringR + 4 * s);
+            ctx.moveTo(sx, sy + ringR - 4 * s); ctx.lineTo(sx, sy + ringR + 5 * s);
             ctx.stroke();
 
             // Badge pill with rank number
-            const bx = sx + ringR - 2;
-            const by = sy - ringR - 14;
-            const bw = 24;
-            const bh = 20;
+            const bx = sx + ringR - 2 * s;
+            const by = sy - ringR - 14 * s;
+            const bw = 24 * s;
+            const bh = 20 * s;
             ctx.fillStyle = isActive ? accent : "rgba(6, 14, 24, 0.92)";
             ctx.fillRect(bx, by, bw, bh);
             ctx.strokeStyle = isActive ? "#ffffff" : accent;
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.5 * s;
             ctx.strokeRect(bx, by, bw, bh);
 
             ctx.fillStyle = isActive ? "#050a10" : "#ffffff";
-            ctx.font = "bold 13px Consolas, monospace";
+            ctx.font = `bold ${Math.round(13 * s)}px Consolas, monospace`;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.fillText(String(h.rank || idx + 1), bx + bw / 2, by + bh / 2 + 0.5);
@@ -3283,6 +3510,36 @@
         };
     }
 
+    function resolveNearestAreaName(layer, x, y, preferredHotspots) {
+        if (!layer) return "";
+        const lists = [
+            preferredHotspots,
+            layer.hotspots,
+            layer.death_hotspots,
+            layer.explosion_hotspots,
+            layer.emp_hotspots,
+            layer.safety?.safest_rooms,
+            layer.safety?.safe_zones,
+        ];
+        let bestName = "";
+        let bestD2 = 82; // radius <= 9 tiles
+        for (const list of lists) {
+            if (!list || list.length === 0) continue;
+            for (const item of list) {
+                const nm = item?.area_name || item?.name;
+                if (!nm) continue;
+                const dx = item.x - x;
+                const dy = item.y - y;
+                const d2 = dx * dx + dy * dy;
+                if (d2 < bestD2) {
+                    bestD2 = d2;
+                    bestName = nm;
+                }
+            }
+        }
+        return bestName;
+    }
+
     function getServerHeatmapViewData(hm) {
         const layer = getActiveHeatmapLayer(hm);
         const mode = state.heatmapMode;
@@ -3291,6 +3548,7 @@
         let hotspots = layer.death_hotspots || [];
         let total = layer.total_deaths || 0;
         let unit = "смертей";
+        let empAnomalyExcluded = false;
 
         if (mode === "deaths") {
             if (subFilter === "antags" && (layer.antag_death_points || []).length > 0) {
@@ -3323,8 +3581,44 @@
             state.heatmapSubFilter = "all";
             subFilter = "all";
             pts = layer.emp_points || [];
-            hotspots = layer.emp_hotspots || [];
             total = layer.total_emps || 0;
+            const rawEmp = layer.emp_hotspots || [];
+            const hasAnomalousServerEmp = rawEmp.some(h =>
+                (h.share_pct || 0) > EMP_ANOMALY_MAX_SHARE_PCT &&
+                (h.zone_count || 0) >= EMP_ANOMALY_MIN_ZONE_COUNT
+            );
+            if (hasAnomalousServerEmp && pts.length > 0) {
+                hotspots = computeClientHotspots(pts, total, {
+                    maxSharePct: EMP_ANOMALY_MAX_SHARE_PCT,
+                    minAnomalyCount: EMP_ANOMALY_MIN_ZONE_COUNT,
+                }).map(h => {
+                    let bestName = "";
+                    let bestD2 = 37;
+                    for (const prev of rawEmp) {
+                        if (!prev?.area_name) continue;
+                        const dx = prev.x - h.x;
+                        const dy = prev.y - h.y;
+                        const d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2) {
+                            bestD2 = d2;
+                            bestName = prev.area_name;
+                        }
+                    }
+                    return {
+                        ...h,
+                        area_name: bestName || resolveNearestAreaName(layer, h.x, h.y, null),
+                    };
+                });
+                empAnomalyExcluded = true;
+            } else {
+                hotspots = rawEmp
+                    .filter(h => !((h.share_pct || 0) > EMP_ANOMALY_MAX_SHARE_PCT && (h.zone_count || 0) >= EMP_ANOMALY_MIN_ZONE_COUNT))
+                    .map((h, idx) => ({ ...h, rank: idx + 1 }));
+                empAnomalyExcluded = hotspots.length > 0 &&
+                    total > 0 &&
+                    hotspots[0].zone_count > 0 &&
+                    hotspots[0].share_pct > (hotspots[0].zone_count * 100 / total) * 1.5;
+            }
         } else if (mode === "safety") {
             unit = "смен";
             const safety = layer.safety || {};
@@ -3342,10 +3636,15 @@
         }
 
         if (mode !== "safety" && (!hotspots || hotspots.length === 0) && pts.length > 0) {
-            hotspots = computeClientHotspots(pts, total);
+            hotspots = mode === "emps"
+                ? computeClientHotspots(pts, total, {
+                    maxSharePct: EMP_ANOMALY_MAX_SHARE_PCT,
+                    minAnomalyCount: EMP_ANOMALY_MIN_ZONE_COUNT,
+                })
+                : computeClientHotspots(pts, total);
         }
 
-        return { layer, mode, subFilter, pts, hotspots, total, unit };
+        return { layer, mode, subFilter, pts, hotspots, total, unit, empAnomalyExcluded };
     }
 
     function syncHeatmapPills($container, items, activeKey, pillClass, dataAttr) {
@@ -3409,6 +3708,8 @@
                 : '<i class="fa-solid fa-crosshairs me-1"></i>Очаги #1–5'
         );
 
+        $("#srv-heatmap-console").attr("data-mode", mode);
+
         const gradEl = $("#srv-hm-legend-grad");
         gradEl.removeClass("hm-grad-deaths hm-grad-explosions hm-grad-emps hm-grad-safety").addClass(`hm-grad-${mode}`);
 
@@ -3429,25 +3730,27 @@
             $("#srv-hm-legend-min").text("Зона риска");
             $("#srv-hm-legend-mid").text("Умеренно");
             $("#srv-hm-legend-max").text("Тихая гавань (99%+)");
-            $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-shield-halved text-success me-1"></i>Тихие гавани сектора');
+            $("#srv-hm-sidebar-title")
+                .html('<i class="fa-solid fa-shield-halved hm-title-icon me-1" aria-hidden="true"></i>Тихие гавани')
+                .attr("title", "5 разнесённых по корпусу тихих зон радиуса 5 тайлов (включая техи и коридоры)");
 
             $("#srv-hm-kpis").html(`
                 <div class="hm-kpi-cell">
-                    <div class="hm-kpi-label">Смен карты</div>
+                    <div class="hm-kpi-label">Смен</div>
                     <div class="hm-kpi-val">${fmtNum(safety.total_rounds || 0)}</div>
                 </div>
-                <div class="hm-kpi-cell">
-                    <div class="hm-kpi-label">Лучший бункер</div>
-                    <div class="hm-kpi-val text-success">${bestZone ? `${bestPct}%` : "—"}</div>
+                <div class="hm-kpi-cell hm-kpi-primary">
+                    <div class="hm-kpi-label">Лучшая зона</div>
+                    <div class="hm-kpi-val">${bestZone ? fmtPct(bestPct) : "—"}</div>
                 </div>
                 <div class="hm-kpi-cell">
                     <div class="hm-kpi-label">Тихих тайлов</div>
-                    <div class="hm-kpi-val">${safety.safe_tile_ratio_pct || 0}%</div>
+                    <div class="hm-kpi-val">${fmtPct(safety.safe_tile_ratio_pct)}</div>
                 </div>
             `);
 
             if (!hotspots || hotspots.length === 0) {
-                $("#srv-hm-hotspots").html('<div class="text-muted small">Недостаточно данных для расчёта безопасных зон.</div>');
+                $("#srv-hm-hotspots").html('<div class="hm-empty-note">Недостаточно данных для расчёта безопасных зон.</div>');
                 return;
             }
 
@@ -3455,40 +3758,38 @@
             hotspots.forEach((z, idx) => {
                 const active = idx === state.heatmapActiveHotspot ? "active" : "";
                 const mainPct = getZonePct(z);
-                let tagline = "";
-                if (subFilter === "deaths") {
-                    tagline = z.deaths === 0
-                        ? "0 смертей за весь год!"
-                        : `С вероятностью ${mainPct}% смена здесь пройдёт без смертей`;
-                } else if (subFilter === "hazards") {
-                    tagline = (z.explosions === 0 && z.emps === 0)
-                        ? "0 взрывов и ЭМИ за весь год!"
-                        : `С вероятностью ${mainPct}% смена здесь пройдёт без взрывов и ЭМИ`;
+                const areaLabel = z.area_name || `Сектор (${z.x}, ${z.y})`;
+                const barPct = Math.max(8, Math.min(100, Math.round(mainPct)));
+                const isZero = subFilter === "deaths"
+                    ? z.deaths === 0
+                    : (subFilter === "hazards" ? (z.explosions === 0 && z.emps === 0) : z.incident_rounds === 0);
+
+                const tags = [];
+                if (isZero) {
+                    const zeroLabel = subFilter === "deaths"
+                        ? "0 смертей за год"
+                        : (subFilter === "hazards" ? "0 взрывов и ЭМИ" : "0 ЧП за год");
+                    tags.push(`<span class="hm-chip hm-chip-safe">${zeroLabel}</span>`);
                 } else {
-                    tagline = z.incident_rounds === 0
-                        ? "0 смертей, взрывов и ЭМИ за весь год!"
-                        : `С вероятностью ${mainPct}% смена здесь пройдёт спокойно`;
+                    if (z.deaths > 0) tags.push(`<span class="hm-chip hm-chip-antag">смертей: ${fmtNum(z.deaths)}</span>`);
+                    if (z.explosions > 0) tags.push(`<span class="hm-chip hm-chip-blast">взрывов: ${fmtNum(z.explosions)}</span>`);
+                    if (z.emps > 0) tags.push(`<span class="hm-chip hm-chip-role">ЭМИ: ${fmtNum(z.emps)}</span>`);
                 }
-                const metaParts = [
-                    `(${z.x}, ${z.y})`,
-                    `смертей: ${fmtNum(z.deaths)}`,
-                    `взрывов: ${fmtNum(z.explosions)}`,
-                    `ЭМИ: ${fmtNum(z.emps)}`,
-                ];
                 if (z.calm_streak > 1) {
-                    metaParts.push(`1 ЧП раз в ~${fmtNum(z.calm_streak)} смен`);
+                    tags.push(`<span class="hm-chip hm-chip-safe-soft">1 ЧП / ~${fmtNum(z.calm_streak)} смен</span>`);
                 }
                 if (z.safer_factor >= 2) {
-                    metaParts.push(`в ${z.safer_factor}× тише очага #1`);
+                    tags.push(`<span class="hm-chip hm-chip-safe-soft">в ${fmtDec(z.safer_factor)}× тише #1</span>`);
                 }
+                const tagsHtml = tags.length ? `<div class="hm-hotspot-tags">${tags.join("")}</div>` : "";
 
-                hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-safety ${active}" data-hotspot-idx="${idx}">
+                hsHtml += `<button type="button" class="hm-hotspot-card hm-mode-safety ${active}" data-hotspot-idx="${idx}" title="Приблизить к зоне (${z.x}, ${z.y})">
                     <div class="hm-hotspot-head">
-                        <span class="text-truncate"><span class="hm-hotspot-rank">#${z.rank || idx + 1}</span> <b>${esc(z.area_name || `Сектор (${z.x}, ${z.y})`)}</b></span>
-                        <span class="hm-safety-pct">${mainPct}%</span>
+                        <span class="hm-hotspot-title"><span class="hm-hotspot-rank">#${z.rank || idx + 1}</span><span class="hm-hotspot-area">${esc(areaLabel)}</span></span>
+                        <span class="hm-safety-pct">${fmtPct(mainPct)}</span>
                     </div>
-                    <div class="hm-safety-tagline">${esc(tagline)}</div>
-                    <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                    <div class="hm-hotspot-bar" aria-hidden="true"><span style="width:${barPct}%"></span></div>
+                    ${tagsHtml}
                 </button>`;
             });
             $("#srv-hm-hotspots").html(hsHtml);
@@ -3496,52 +3797,75 @@
         }
 
         const maxTile = pts.length > 0 ? pts[0].count : 0;
-        $("#srv-hm-legend-min").text(`Редко (1)`);
+        const totalLabel = mode === "explosions" ? "Взрывов" : (mode === "emps" ? "ЭМИ" : "Смертей");
+        $("#srv-hm-legend-min").text("Редко (1)");
         $("#srv-hm-legend-mid").text(mode === "emps" ? "Зона импульсов" : (mode === "explosions" ? "Зона взрывов" : "Горячая зона"));
         $("#srv-hm-legend-max").text(maxTile > 0 ? `Пик тайла: ${fmtNum(maxTile)}` : "Пик");
-        $("#srv-hm-sidebar-title").html('<i class="fa-solid fa-bullseye text-danger me-1"></i>Главные очаги сектора');
+        const sidebarTitle = $("#srv-hm-sidebar-title")
+            .html('<i class="fa-solid fa-bullseye hm-title-icon me-1" aria-hidden="true"></i>Главные очаги');
+        if (mode === "emps" && view.empAnomalyExcluded) {
+            sidebarTitle.attr("title", "Доли пересчитаны без аномального очага ЭМИ (>70%, вероятная сингулярность)");
+        } else {
+            sidebarTitle.removeAttr("title");
+        }
 
         const topTile = pts.length > 0 ? pts[0] : null;
         $("#srv-hm-kpis").html(`
-            <div class="hm-kpi-cell">
-                <div class="hm-kpi-label">Событий</div>
+            <div class="hm-kpi-cell hm-kpi-primary">
+                <div class="hm-kpi-label">${totalLabel}</div>
                 <div class="hm-kpi-val">${fmtNum(total)}</div>
             </div>
-            <div class="hm-kpi-cell">
-                <div class="hm-kpi-label">Тайлов</div>
+            <div class="hm-kpi-cell" title="Уникальных тайлов с событиями">
+                <div class="hm-kpi-label">Точек</div>
                 <div class="hm-kpi-val">${fmtNum(pts.length)}</div>
             </div>
             <div class="hm-kpi-cell">
-                <div class="hm-kpi-label">Макс / тайл</div>
+                <div class="hm-kpi-label">Пик / точка</div>
                 <div class="hm-kpi-val">${topTile ? fmtNum(topTile.count) : "0"}</div>
             </div>
         `);
 
         if (!hotspots || hotspots.length === 0) {
-            $("#srv-hm-hotspots").html('<div class="text-muted small">На выбранном слое событий не зафиксировано.</div>');
+            const emptyMsg = mode === "emps" && total > 0
+                ? "Очаги ЭМИ с долей выше 70% (вероятная сингулярность) скрыты."
+                : "На выбранном слое событий не зафиксировано.";
+            $("#srv-hm-hotspots").html(`<div class="hm-empty-note">${emptyMsg}</div>`);
             return;
         }
 
+        const maxZoneCount = Math.max(...hotspots.map(item => item.zone_count || 0), 1);
         let hsHtml = "";
         hotspots.forEach((h, idx) => {
             const active = idx === state.heatmapActiveHotspot ? "active" : "";
-            const metaParts = [];
-            if (h.area_name) metaParts.push(esc(h.area_name));
-            metaParts.push(`Тайл (${h.x}, ${h.y})`, `пик ${fmtNum(h.peak_count)}`);
-            if (h.top_role) metaParts.push(esc(h.top_role));
-            if (mode === "deaths" && h.antag_pct > 0) metaParts.push(`${h.antag_pct}% антаги`);
-            if (mode === "explosions" && h.max_range > 0) metaParts.push(`радиус до ${h.max_range}`);
+            const areaLabel = h.area_name || `Сектор (${h.x}, ${h.y})`;
+            const barPct = Math.max(8, Math.round(((h.zone_count || 0) / maxZoneCount) * 100));
+
+            const tags = [];
+            if (h.peak_count > 1 && h.peak_count < h.zone_count) {
+                tags.push(`<span class="hm-chip hm-chip-peak" title="Максимум событий на одной клетке очага">пик ${fmtNum(h.peak_count)}</span>`);
+            }
+            if (h.top_role) {
+                tags.push(`<span class="hm-chip hm-chip-role" title="Самая частая профессия погибших в этом очаге">${esc(translateBanJob(h.top_role))}</span>`);
+            }
+            if (mode === "deaths" && h.antag_pct > 0) {
+                tags.push(`<span class="hm-chip hm-chip-antag" title="Доля смертей антагонистов в этом очаге">${fmtPct(h.antag_pct)} антаги</span>`);
+            }
+            if (mode === "explosions" && h.max_range > 0) {
+                tags.push(`<span class="hm-chip hm-chip-blast">радиус до ${fmtNum(h.max_range)}</span>`);
+            }
+            const tagsHtml = tags.length ? `<div class="hm-hotspot-tags">${tags.join("")}</div>` : "";
 
             const quoteHtml = h.sample_phrase
-                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="text-muted">(#${h.sample_round})</span>` : ""}</div>`
+                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="hm-round-tag">#${h.sample_round}</span>` : ""}</div>`
                 : "";
 
-            hsHtml += `<div class="vote-hotspot"><button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}">
+            hsHtml += `<div class="vote-hotspot"><button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}" title="Приблизить к точке (${h.x}, ${h.y})">
                 <div class="hm-hotspot-head">
-                    <span><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span> <b>${fmtNum(h.zone_count)}</b> ${esc(unit)}</span>
-                    <span class="text-info">${h.share_pct}% сектора</span>
+                    <span class="hm-hotspot-title"><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span><span class="hm-hotspot-area">${esc(areaLabel)}</span></span>
+                    <span class="hm-hotspot-stat"><strong class="hm-hotspot-share">${fmtPct(h.share_pct)}</strong><span class="hm-hotspot-count">${fmtNum(h.zone_count)}</span></span>
                 </div>
-                <div class="hm-hotspot-meta">${metaParts.join(" · ")}</div>
+                <div class="hm-hotspot-bar" aria-hidden="true"><span style="width:${barPct}%"></span></div>
+                ${tagsHtml}
                 ${quoteHtml}
             </button>${quoteHtml ? voteFor("phrase", h) : ""}</div>`;
         });
@@ -3635,16 +3959,21 @@
                     : (view.subFilter === "hazards"
                         ? (topSafe.hazard_free_pct ?? Math.min(topSafe.explosion_free_pct, topSafe.emp_free_pct))
                         : topSafe.survival_pct);
-                $("#hm-deadliest-info").text(`Лучший бункер: ${topSafe.area_name} (${topSafe.x}, ${topSafe.y}) — ${pct}% тихих смен`);
+                $("#hm-deadliest-info")
+                    .text(`Гавань #1: ${topSafe.area_name || `(${topSafe.x}, ${topSafe.y})`} · ${fmtPct(pct)}`)
+                    .attr("title", `Координаты: (${topSafe.x}, ${topSafe.y})`);
             } else {
-                $("#hm-deadliest-info").text("");
+                $("#hm-deadliest-info").text("").removeAttr("title");
             }
         } else if (view.pts && view.pts.length > 0 && view.pts[0].count > 0) {
             const dt = view.pts[0];
-            const roleNote = (view.mode === "deaths" && dt.top_role) ? ` (${dt.top_role})` : "";
-            $("#hm-deadliest-info").text(`Пиковый тайл: (${dt.x}, ${dt.y}) — ${fmtNum(dt.count)} ${view.unit}${roleNote}`);
+            const areaName = resolveNearestAreaName(layer, dt.x, dt.y, view.hotspots);
+            const roleNote = (view.mode === "deaths" && dt.top_role) ? ` · ${translateBanJob(dt.top_role)}` : "";
+            $("#hm-deadliest-info")
+                .text(`Пик: ${areaName || `(${dt.x}, ${dt.y})`} · ${fmtNum(dt.count)} ${view.unit}${roleNote}`)
+                .attr("title", `Координаты пикового тайла: (${dt.x}, ${dt.y})`);
         } else {
-            $("#hm-deadliest-info").text("");
+            $("#hm-deadliest-info").text("").removeAttr("title");
         }
 
         renderServerHeatmapControls(view);
@@ -3655,129 +3984,76 @@
         const hm = d?.heatmap;
         if (!hm) {
             $("#srv-survival-briefing").addClass("d-none");
+            $("#btn-jump-safety-layer").addClass("d-none");
+            $("#srv-survival-map-label").text("по отсекам и профессиям");
             return;
         }
         const layer = getActiveHeatmapLayer(hm);
         const safety = layer?.safety || {};
         const timeline = hm.shift_timeline || {};
-        const safestJobs = d.hall_of_fame?.safest_jobs || [];
-        const hasZones = (safety.safe_zones || []).length > 0 || (safety.safest_rooms || []).length > 0;
-        if (!hasZones && !timeline.available) {
+        const hasSafeRooms = (safety.safest_rooms || []).length > 0;
+        const hasSafeZones = (safety.safe_zones || []).length > 0;
+        const hasZones = hasSafeRooms || hasSafeZones;
+        const hasTimeline = !!timeline.available;
+
+        $("#btn-jump-safety-layer").toggleClass("d-none", !hasSafeZones);
+        $("#srv-survival-map-label").text(layer?.title || "по отсекам и профессиям");
+
+        if (!hasZones && !hasTimeline) {
             $("#srv-survival-briefing").addClass("d-none");
             return;
         }
         $("#srv-survival-briefing").removeClass("d-none");
+        $("#srv-safety-rooms-col").toggleClass("d-none", !hasZones);
+        $("#srv-safety-timeline-col").toggleClass("d-none", !hasTimeline);
+        $("#srv-survival-briefing-grid").attr(
+            "class",
+            hasZones && hasTimeline ? "sheet-grid sheet-grid-2" : "sheet-grid"
+        );
 
-        // 1. Dynamic CentCom Survival Recipe Banner
-        const topRoom = (safety.safest_rooms || [])[0];
-        const topZone = (safety.safe_zones || [])[0];
-        const bestSpot = topRoom
-            ? { name: topRoom.name, pct: topRoom.survival_pct, x: topRoom.x, y: topRoom.y }
-            : (topZone ? { name: topZone.area_name, pct: topZone.survival_pct, x: topZone.x, y: topZone.y } : null);
-        const bestJob = safestJobs[0];
-        const deadRoom = safety.deadliest_room;
-
-        let recipeParts = [];
-        if (bestSpot) {
-            recipeParts.push(
-                `<b>Рецепт выживания (${esc(layer.title)}):</b> ` +
-                `с вероятностью <b>${bestSpot.pct}%</b> в отсеке <b>«${esc(bestSpot.name)}»</b> смена пройдёт без смертей, взрывов и ЭМИ`
-            );
-            if (deadRoom && deadRoom.death_rounds > 0 && bestSpot.pct > deadRoom.death_free_pct) {
-                recipeParts[0] += ` (против <b>${deadRoom.death_free_pct}%</b> в отсеке «${esc(deadRoom.name)}»).`;
-            } else {
-                recipeParts[0] += `.`;
+        const formatSafeMeta = (deaths, explosions, emps, incidentRounds) => {
+            if (incidentRounds === 0 || (deaths === 0 && explosions === 0 && emps === 0)) {
+                return "без ЧП за год";
             }
-        }
-        if (bestJob) {
-            recipeParts.push(`Самая мирная роль — <b>${esc(bestJob.job)}</b> (выживаемость <b>${bestJob.survival_rate}%</b>).`);
-        }
-        if (timeline.available && timeline.peak_window_label) {
-            recipeParts.push(`Пик опасности: <b>${esc(timeline.peak_window_label)}</b> смены.`);
-        }
-        if (safety.nuked_rounds > 0) {
-            recipeParts.push(`<span class="sheet-note">Исключение: ядерный подрыв (${fmtNum(safety.nuked_rounds)} смен · ${safety.nuke_pct}%), где спасает только шаттл.</span>`);
-        }
-        $("#srv-safety-recipe").html(recipeParts.join(" "));
+            const parts = [];
+            if (deaths > 0) parts.push(`смертей: ${fmtNum(deaths)}`);
+            if (explosions > 0) parts.push(`взрывов рядом: ${fmtNum(explosions)}`);
+            if (emps > 0) parts.push(`ЭМИ: ${fmtNum(emps)}`);
+            return parts.join(" · ");
+        };
 
-        // 2. Safest Compartments List
-        const rooms = (safety.safest_rooms || []).slice(0, 6);
-        if (rooms.length > 0) {
+        // 1. Safest Compartments List (top 5)
+        if (hasSafeRooms) {
+            $("#srv-safety-rooms-sub").text("Жилые отсеки без техов и коридоров · клик — на радар");
+            const rooms = (safety.safest_rooms || []).slice(0, 5);
             $("#srv-safety-rooms").html(rooms.map((rm, idx) => {
-                const meta = [];
-                meta.push(`смертей: ${fmtNum(rm.total_deaths)}`);
-                if (rm.nearby_explosions > 0) meta.push(`взрывов рядом: ${fmtNum(rm.nearby_explosions)}`);
-                if (rm.nearby_emps > 0) meta.push(`ЭМИ: ${fmtNum(rm.nearby_emps)}`);
-                if (rm.incident_rounds === 0) meta.push("0 ЧП за год");
+                const meta = formatSafeMeta(rm.total_deaths || 0, rm.nearby_explosions || 0, rm.nearby_emps || 0, rm.incident_rounds);
                 return `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${rm.x}" data-y="${rm.y}" data-subfilter="all" title="Показать отсек на радаре">
                     <div class="min-w-0">
                         <div class="safety-room-name text-truncate">${idx + 1}. ${esc(rm.name)}</div>
-                        <div class="safety-room-meta">${meta.join(" · ")}</div>
+                        <div class="safety-room-meta">${meta}</div>
                     </div>
-                    <span class="safety-pct-badge">${rm.survival_pct}%</span>
+                    <span class="safety-pct-badge">${fmtPct(rm.survival_pct)}</span>
                 </button>`;
             }).join(""));
-        } else if ((safety.safe_zones || []).length > 0) {
-            $("#srv-safety-rooms").html(safety.safe_zones.slice(0, 5).map((z, idx) =>
-                `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${z.x}" data-y="${z.y}" data-subfilter="all" title="Показать зону на радаре">
+        } else if (hasSafeZones) {
+            $("#srv-safety-rooms-sub").text("Тихие зоны корпуса · клик — на радар");
+            $("#srv-safety-rooms").html(safety.safe_zones.slice(0, 5).map((z, idx) => {
+                const meta = formatSafeMeta(z.deaths || 0, z.explosions || 0, z.emps || 0, z.incident_rounds);
+                return `<button type="button" class="safety-room-btn safety-locate-btn" data-x="${z.x}" data-y="${z.y}" data-subfilter="all" title="Показать зону на радаре">
                     <div class="min-w-0">
                         <div class="safety-room-name text-truncate">${idx + 1}. ${esc(z.area_name)}</div>
-                        <div class="safety-room-meta">(${z.x}, ${z.y}) · смертей: ${z.deaths} · взр.: ${z.explosions} · ЭМИ: ${z.emps}</div>
+                        <div class="safety-room-meta">${meta}</div>
                     </div>
-                    <span class="safety-pct-badge">${z.survival_pct}%</span>
-                </button>`
-            ).join(""));
+                    <span class="safety-pct-badge">${fmtPct(z.survival_pct)}</span>
+                </button>`;
+            }).join(""));
         } else {
-            $("#srv-safety-rooms").html('<div class="sheet-note">Нет данных по отсекам</div>');
+            $("#srv-safety-rooms").empty();
         }
 
-        if (deadRoom && deadRoom.death_rounds > 0) {
-            $("#srv-safety-contrast").html(
-                `Для сравнения: в <b>«${esc(deadRoom.name)}»</b> гибнут в <b>${Math.round((100 - deadRoom.death_free_pct) * 10) / 10}%</b> смен (${fmtNum(deadRoom.total_deaths)} смертей).`
-            ).removeClass("d-none");
-        } else {
-            $("#srv-safety-contrast").addClass("d-none").empty();
-        }
-
-        // 3. Specialist Bunkers & Safest Jobs
-        const specs = [];
-        if (safety.safest_anti_death) {
-            const z = safety.safest_anti_death;
-            specs.push({ cls: "", title: "Тихая гавань (от смертей)", z, pct: z.death_free_pct, sf: "deaths", sub: `${z.deaths} смертей за ${fmtNum(safety.total_rounds)} смен` });
-        }
-        if (safety.safest_bomb_shelter) {
-            const z = safety.safest_bomb_shelter;
-            specs.push({ cls: "safety-spec-bomb", title: "Бомбоубежище (от взрывов)", z, pct: z.explosion_free_pct, sf: "hazards", sub: `${z.explosions} взрывов в радиусе` });
-        }
-        if (safety.safest_cyborg_bunker) {
-            const z = safety.safest_cyborg_bunker;
-            specs.push({ cls: "safety-spec-emp", title: "Бункер киборгов (анти-ЭМИ)", z, pct: z.emp_free_pct, sf: "hazards", sub: `${z.emps} ЭМИ в радиусе` });
-        }
-        if (specs.length > 0) {
-            $("#srv-safety-specialists").html(specs.map(s =>
-                `<button type="button" class="safety-room-btn safety-locate-btn ${s.cls}" data-x="${s.z.x}" data-y="${s.z.y}" data-subfilter="${s.sf}" title="Показать на радаре">
-                    <div class="min-w-0">
-                        <div class="safety-room-meta">${esc(s.title)}</div>
-                        <div class="safety-room-name text-truncate">${esc(s.z.area_name)} <span class="sheet-note fw-normal">(${s.z.x}, ${s.z.y})</span></div>
-                        <div class="safety-room-meta">${esc(s.sub)}</div>
-                    </div>
-                    <span class="safety-pct-badge">${s.pct}%</span>
-                </button>`
-            ).join(""));
-        } else {
-            $("#srv-safety-specialists").html('<div class="sheet-note">Нет данных</div>');
-        }
-
-        const summaryFacts = [];
-        if (safety.total_rounds > 0) {
-            summaryFacts.push(dottedRow("Смен на карте", fmtNum(safety.total_rounds)));
-            summaryFacts.push(dottedRow("Тихих тайлов (0 ЧП)", `${safety.safe_tile_ratio_pct || 0}%`, "is-green"));
-            summaryFacts.push(dottedRow("Ядерных подрывов", `${fmtNum(safety.nuked_rounds || 0)} (${safety.nuke_pct || 0}%)`, safety.nuked_rounds > 0 ? "is-stamp" : ""));
-        }
-        $("#srv-safety-map-summary").html(summaryFacts.length ? `<div class="dotted-ledger">${summaryFacts.join("")}</div>` : '<div class="sheet-note">Нет данных</div>');
-
-        // 4. Shift Danger Timeline
-        if (timeline.available) {
+        // 2. Shift Danger Timeline
+        if (hasTimeline) {
             $("#srv-safety-timeline-kpis").html(`
                 <div class="col-4">
                     <div class="wrapped-inset">
@@ -3793,7 +4069,7 @@
                 </div>
                 <div class="col-4">
                     <div class="wrapped-inset">
-                        <div class="inset-kpi-val is-green">${timeline.quiet_opening_pct || 0}%</div>
+                        <div class="inset-kpi-val is-green">${fmtPct(timeline.quiet_opening_pct)}</div>
                         <div class="inset-kpi-label">Тихие 0–15м</div>
                     </div>
                 </div>
@@ -3803,7 +4079,7 @@
             const peakLbl = (timeline.peak_window_label || "").replace(" мин.", "");
             $("#srv-safety-timeline-sub").html(
                 timeline.peak_window_label
-                    ? `Пик смертей: <b>${esc(timeline.peak_window_label)}</b> (${timeline.peak_window_share_pct}% всех смертей)`
+                    ? `Пик смертей: <b>${esc(timeline.peak_window_label)}</b> (${fmtPct(timeline.peak_window_share_pct)} всех смертей)`
                     : "Распределение смертей по минутам смены:"
             );
             $("#srv-safety-timeline-bars").html(buckets.map(b => {
@@ -3855,7 +4131,7 @@
                 const hull = stationHullMaskCache[layer.map_key];
                 const inStation = !hull || hull[(tileX << 8) | tileY] === 1;
                 if (!inStation) {
-                    lines.push(`Тайл (${tileX}, ${tileY}) — <span class="text-muted">открытый космос</span>`);
+                    lines.push(`(${tileX}, ${tileY}) — <span class="hm-muted">открытый космос</span>`);
                     lines.push(`<span class="text-warning">Без скафандра тут не выжить</span>`);
                 } else {
                     const countInRadius = (arr, r) => {
@@ -3896,23 +4172,15 @@
                     }
 
                     // Nearest known zone/room label within 9 tiles
-                    let roomLabel = "";
-                    let bestD2 = 82;
-                    for (const z of [...(layer.safety?.safe_zones || []), ...(layer.safety?.safest_rooms || []), ...(layer.death_hotspots || [])]) {
-                        const dx = z.x - tileX, dy = z.y - tileY;
-                        const d2 = dx * dx + dy * dy;
-                        const nm = z.area_name || z.name;
-                        if (nm && d2 < bestD2) {
-                            bestD2 = d2;
-                            roomLabel = nm;
-                        }
-                    }
+                    const roomLabel = resolveNearestAreaName(layer, tileX, tileY, activeZones);
 
-                    lines.push(`Тайл (${tileX}, ${tileY})${roomLabel ? ` · <span class="text-info">${esc(roomLabel)}</span>` : ""}`);
+                    lines.push(roomLabel
+                        ? `<b>${esc(roomLabel)}</b> <span class="hm-muted">(${tileX}, ${tileY})</span>`
+                        : `(${tileX}, ${tileY})`);
                     if (totRounds > 0) {
                         const pctCls = estCalm >= 95 ? "text-success" : (estCalm >= 80 ? "text-warning" : "text-danger");
                         const lbl = isExactZone ? "Тихих смен в зоне" : "Оценка тихой смены";
-                        lines.push(`${lbl}: <b class="${pctCls}">${estCalm}%</b>`);
+                        lines.push(`${lbl}: <b class="${pctCls}">${fmtPct(estCalm)}</b>`);
                     }
                     lines.push(`В радиусе R=5: смертей <b>${fmtNum(dNear)}</b> · взрывов <b>${fmtNum(eNear)}</b> · ЭМИ <b>${fmtNum(mNear)}</b>`);
                 }
@@ -3939,16 +4207,23 @@
                 }
 
                 const targetPt = exactPt || bestPt;
+                const roomLabel = ctxInfo.layer
+                    ? resolveNearestAreaName(ctxInfo.layer, targetPt ? targetPt.x : tileX, targetPt ? targetPt.y : tileY, null)
+                    : "";
                 if (targetPt) {
                     const header = exactPt
-                        ? `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`
-                        : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`;
+                        ? (roomLabel
+                            ? `<b>${esc(roomLabel)}</b> · <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit} <span class="hm-muted">(${targetPt.x}, ${targetPt.y})</span>`
+                            : `Тайл (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`)
+                        : (roomLabel
+                            ? `<b>${esc(roomLabel)}</b> · <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit} <span class="hm-muted">рядом (${targetPt.x}, ${targetPt.y})</span>`
+                            : `Рядом с (${tileX}, ${tileY}) → (${targetPt.x}, ${targetPt.y}): <b>${fmtNum(targetPt.count)}</b> ${ctxInfo.unit}`);
                     lines.push(header);
                     if (nearSum > targetPt.count) {
                         lines.push(`В зоне 5×5 рядом: <b>${fmtNum(nearSum)}</b>`);
                     }
                     if (targetPt.top_role) {
-                        lines.push(`Роль: <span class="text-info">${esc(targetPt.top_role)}</span>`);
+                        lines.push(`Роль: <span class="text-info">${esc(translateBanJob(targetPt.top_role))}</span>`);
                     }
                     if (targetPt.max_range > 0) {
                         lines.push(`Макс. радиус: <b>${targetPt.max_range}</b> тайл.`);
@@ -3960,10 +4235,12 @@
                         lines.push(`Раунд: <span class="text-warning">#${targetPt.round_id}</span>`);
                     }
                     if (targetPt.last_phrase) {
-                        lines.push(`<span class="fst-italic text-muted">«${esc(targetPt.last_phrase)}»</span>`);
+                        lines.push(`<span class="fst-italic hm-muted">«${esc(targetPt.last_phrase)}»</span>`);
                     }
                 } else {
-                    lines.push(`Тайл (${tileX}, ${tileY}) — пусто`);
+                    lines.push(roomLabel
+                        ? `<b>${esc(roomLabel)}</b> <span class="hm-muted">(${tileX}, ${tileY})</span> — пусто`
+                        : `Тайл (${tileX}, ${tileY}) — пусто`);
                 }
             }
 
@@ -4114,6 +4391,228 @@
         $("#plr-case-medbay").toggleClass("d-none", !medical && !hasMap && !deaths.last_phrases?.length);
     }
 
+    function resetPlayerAnnouncesState() {
+        const pa = state.playerAnnounces;
+        pa.reqSeq++;
+        pa.expanded = false;
+        pa.kind = "all";
+        pa.items = [];
+        pa.offset = 0;
+        pa.total = 0;
+        pa.announcesCount = 0;
+        pa.faxesCount = 0;
+        pa.hasMore = false;
+        pa.loading = false;
+        pa.error = "";
+    }
+
+    function renderAnnounceCard(s, { showAuthor = false, showDate = false } = {}) {
+        const hasFull = Boolean(s.full_text && s.full_text !== s.text);
+        let typeTag = "";
+        if (s.extra_info === "fax-station") {
+            typeTag = `<span class="announces-type-tag is-fax">Факс</span>`;
+        } else if (s.extra_info === "station") {
+            typeTag = `<span class="announces-type-tag">Указ</span>`;
+        }
+        const metaParts = [esc(s.role || "Сообщение")];
+        if (showAuthor && s.author) metaParts.push(esc(s.author));
+        if (showDate && s.date) metaParts.push(esc(s.date));
+        metaParts.push(`<a class="wrapped-link" href="/round/${Number(s.round_id) || 0}">#${Number(s.round_id) || 0}</a>`);
+        return `<div class="col-md-6"><div class="quote-card h-100 mb-0">
+            <div class="quote-card-meta mb-1">${voteFor("announcement", s)}${typeTag}${metaParts.join(" · ")}</div>
+            <div class="quote-card-reason announce-preview">«${esc(s.text)}»</div>
+            ${hasFull ? `<div class="quote-card-reason announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(s.full_text)}»</div>
+            <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
+        </div></div>`;
+    }
+
+    function renderPlayerAnnouncesPreview(d) {
+        const samples = d?.crew?.announce_samples || [];
+        const totalComms = (d?.crew?.announces_count || 0) + (d?.crew?.faxes_count || 0);
+        const $wrapper = $("#plr-announces-wrapper");
+        const $box = $("#plr-announces-box");
+        const $controls = $("#plr-announces-controls");
+        const $footer = $("#plr-announces-footer");
+        const $meta = $("#plr-announces-meta");
+        const $btn = $("#btn-plr-announces-expand");
+
+        $controls.addClass("d-none").empty();
+        $footer.addClass("d-none").empty();
+
+        if (!samples.length) {
+            $wrapper.addClass("d-none");
+            $box.empty();
+            $btn.addClass("d-none").attr("aria-expanded", "false");
+            return;
+        }
+
+        const showAuthor = (d?.characters || []).length > 1;
+        $wrapper.removeClass("d-none");
+        $meta.text("избранные сообщения");
+        $box.html(samples.slice(0, 2).map(s => renderAnnounceCard(s, { showAuthor, showDate: false })).join(""));
+
+        const canExpand = totalComms > Math.min(samples.length, 2) || samples.length > 2;
+        if (canExpand) {
+            const countLabel = fmtNum(Math.max(totalComms, samples.length));
+            $btn.removeClass("d-none")
+                .attr("aria-expanded", "false")
+                .text(`Раскрыть все (${countLabel})`);
+        } else {
+            $btn.addClass("d-none").attr("aria-expanded", "false").text("");
+        }
+    }
+
+    function renderPlayerAnnouncesControls() {
+        const pa = state.playerAnnounces;
+        const $controls = $("#plr-announces-controls");
+        const hasBoth = pa.faxesCount > 0 && pa.announcesCount > 0;
+        if (!hasBoth && pa.kind === "all") {
+            $controls.addClass("d-none").empty();
+            return;
+        }
+        const allCount = pa.announcesCount + pa.faxesCount;
+        const tabs = [
+            { kind: "all", label: `Все (${fmtNum(allCount)})` },
+            { kind: "fax", label: `Факсы (${fmtNum(pa.faxesCount)})` },
+            { kind: "station", label: `Указы (${fmtNum(pa.announcesCount)})` },
+        ];
+        $controls.html(tabs.map(t =>
+            `<button type="button" class="announces-filter-btn${pa.kind === t.kind ? " active" : ""}" data-kind="${t.kind}" aria-pressed="${pa.kind === t.kind}">${t.label}</button>`
+        ).join("")).removeClass("d-none");
+    }
+
+    function renderPlayerAnnouncesFooter() {
+        const pa = state.playerAnnounces;
+        const $footer = $("#plr-announces-footer");
+        if (pa.loading) {
+            $footer.html(`<span class="announces-footer-note">Загрузка сообщений…</span>`).removeClass("d-none");
+            return;
+        }
+        if (pa.error) {
+            $footer.html(
+                `<span class="announces-footer-note text-danger">${esc(pa.error)}</span>` +
+                `<button type="button" class="btn btn-sm btn-dossier-outline" id="btn-plr-announces-more">Повторить</button>`
+            ).removeClass("d-none");
+            return;
+        }
+        if (pa.hasMore) {
+            const remaining = Math.max(0, pa.total - pa.items.length);
+            const label = remaining > 0
+                ? `Показать ещё (осталось ${fmtNum(remaining)})`
+                : "Показать ещё";
+            $footer.html(`<button type="button" class="btn btn-sm btn-dossier-outline" id="btn-plr-announces-more">${label}</button>`).removeClass("d-none");
+            return;
+        }
+        $footer.addClass("d-none").empty();
+    }
+
+    async function loadPlayerAnnounces({ kind = "all", append = false } = {}) {
+        const d = state.playerData;
+        if (!d) return;
+        const year = state.year;
+        const pa = state.playerAnnounces;
+        const seq = ++pa.reqSeq;
+        const offset = append ? pa.offset : 0;
+        const limit = 50;
+
+        pa.expanded = true;
+        pa.kind = kind;
+        pa.loading = true;
+        pa.error = "";
+        if (!append) {
+            pa.items = [];
+            pa.offset = 0;
+            pa.hasMore = false;
+            $("#plr-announces-box").empty();
+        }
+
+        $("#btn-plr-announces-expand")
+            .removeClass("d-none")
+            .attr("aria-expanded", "true")
+            .text("Свернуть");
+        $("#plr-announces-meta").text("загрузка…");
+        renderPlayerAnnouncesControls();
+        renderPlayerAnnouncesFooter();
+
+        try {
+            const res = await postJSON("/api/wrapped/player/announces", {
+                year,
+                ckey: d.ckey || "",
+                chars: (d.ckey && isDefaultCkeySelection()) ? [] : (Array.isArray(d.characters) ? d.characters : []),
+                kind,
+                offset,
+                limit,
+            });
+            if (seq !== pa.reqSeq || state.playerData !== d || state.year !== year || !pa.expanded) return;
+
+            const newItems = Array.isArray(res.items) ? res.items : [];
+            pa.items = append ? pa.items.concat(newItems) : newItems;
+            pa.offset = offset + newItems.length;
+            pa.total = Number(res.total || 0);
+            pa.announcesCount = Number(res.announces_count || 0);
+            pa.faxesCount = Number(res.faxes_count || 0);
+            pa.hasMore = Boolean(res.has_more);
+            pa.loading = false;
+            pa.error = "";
+
+            const showAuthor = (d.characters || []).length > 1;
+            const html = newItems.map(s => renderAnnounceCard(s, { showAuthor, showDate: true })).join("");
+            const $box = $("#plr-announces-box");
+            if (append) {
+                $box.append(html);
+            } else if (newItems.length > 0) {
+                $box.html(html);
+            } else {
+                $box.html(`<div class="col-12"><div class="sheet-note">Сообщений выбранного типа не найдено.</div></div>`);
+            }
+
+            $("#plr-announces-meta").text(`показано ${fmtNum(pa.items.length)} из ${fmtNum(pa.total)}`);
+            renderPlayerAnnouncesControls();
+            renderPlayerAnnouncesFooter();
+        } catch (xhr) {
+            if (seq !== pa.reqSeq || state.playerData !== d || state.year !== year || !pa.expanded) return;
+            pa.loading = false;
+            pa.error = xhr?.responseJSON?.error || "Не удалось загрузить сообщения.";
+            $("#plr-announces-meta").text("ошибка загрузки");
+            renderPlayerAnnouncesFooter();
+        }
+    }
+
+    let bioOverflowRafId = 0;
+
+    function syncBioFlavorOverflow() {
+        const $box = $("#plr-bio-box");
+        if (!$box.length || $box.hasClass("d-none")) return;
+        const $quote = $box.find(".bio-quote");
+        const $btn = $box.find(".bio-toggle-btn");
+        if (!$quote.length || !$btn.length) return;
+        const el = $quote[0];
+        if (!el || el.offsetParent === null) return;
+
+        const wasExpanded = $quote.hasClass("is-collapsible") && !$quote.hasClass("is-collapsed");
+        $quote.addClass("is-collapsed");
+        const overflows = el.scrollHeight - el.clientHeight > 1;
+        if (!overflows) {
+            $quote.removeClass("is-collapsible is-collapsed").removeAttr("title");
+            $btn.addClass("d-none").attr("aria-expanded", "false").text("Показать полностью");
+            return;
+        }
+        $quote.addClass("is-collapsible")
+            .toggleClass("is-collapsed", !wasExpanded)
+            .attr("title", wasExpanded ? "Нажмите, чтобы свернуть" : "Нажмите, чтобы развернуть");
+        $btn.removeClass("d-none")
+            .attr("aria-expanded", String(wasExpanded))
+            .text(wasExpanded ? "Свернуть" : "Показать полностью");
+    }
+
+    function scheduleBioFlavorOverflowSync() {
+        if (bioOverflowRafId) return;
+        bioOverflowRafId = window.requestAnimationFrame(() => {
+            bioOverflowRafId = 0;
+            syncBioFlavorOverflow();
+        });
+    }
+
     function renderPlayerDashboard(d) {
         const arch = d.archetype;
         showPersonnelPortrait(portrait, d.ckey || d.characters?.[0], d, document.getElementById("wrapped-poster-canvas"));
@@ -4123,7 +4622,7 @@
         $("#plr-character-names").text(names.slice(0, 4).join(" · ") + (names.length > 4 ? "…" : ""))
             .toggleClass("d-none", names.length === 0);
         $("#plr-archetype-title").text(arch.title);
-        $("#plr-archetype-sub").text(arch.subtitle);
+        $("#plr-archetype-sub").text(fmtRuDecimals(arch.subtitle));
         $("#plr-archetype-desc").text(arch.description);
         $("#plr-edition").text(d.year);
 
@@ -4139,19 +4638,22 @@
 
         // Character Bio Card
         const bio = d.crew.favorite_bio;
-        if (bio && bio.name && (bio.flavor_preview || bio.species || bio.age > 0)) {
+        const flavor = bio?.flavor_preview || "";
+        if (bio && bio.name && (flavor || bio.species || bio.age > 0)) {
             const attrs = [];
             if (bio.species) attrs.push(bio.species);
             if (bio.gender) attrs.push(bio.gender);
             if (bio.age > 0) attrs.push(`${bio.age} лет`);
             $("#plr-bio-box").html(`
-                ${bio.flavor_preview ? voteFor("flavor", bio) : ""}
+                ${flavor ? voteFor("flavor", bio) : ""}
                 <div class="d-flex flex-wrap align-items-baseline gap-2 gap-md-3">
                     <span class="bio-hand-name">${esc(bio.name)}</span>
                     <span class="bio-attrs">${esc(attrs.join(" · ") || "сотрудник")}</span>
                 </div>
-                ${bio.flavor_preview ? `<div class="bio-quote">«${esc(bio.flavor_preview)}»</div>` : ""}
+                ${flavor ? `<div class="bio-quote is-collapsed">«${esc(flavor)}»</div>` : ""}
+                ${flavor ? `<button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link bio-toggle-btn d-none" aria-expanded="false">Показать полностью</button>` : ""}
             `).removeClass("d-none");
+            syncBioFlavorOverflow();
         } else {
             $("#plr-bio-box").addClass("d-none");
         }
@@ -4159,17 +4661,25 @@
         renderPlayerNumbers(d);
 
         // Monthly chart
+        const plrMonthlyLabels = d.crew.monthly.map(m => MONTHS_RU[m.month - 1]);
+        const plrMonthlyDatasets = [
+            { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts), backgroundColor: ARCHIVAL_INK.blue },
+        ];
+        if (!d.disputed_name && d.crew.monthly.some(m => m.antag_rounds > 0)) {
+            plrMonthlyDatasets.push({ label: "Роли антагониста", data: d.crew.monthly.map(m => m.antag_rounds), backgroundColor: ARCHIVAL_INK.amber });
+        }
+        plrMonthlyDatasets.push({ label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: ARCHIVAL_INK.stamp });
+        $("#chart-plr-monthly").attr(
+            "aria-label",
+            d.crew.monthly.map((m, i) => `${plrMonthlyLabels[i]}: смен ${m.crew_shifts}${d.disputed_name ? "" : `, ролей ${m.antag_rounds}`}, смертей ${m.deaths}`).join(", ")
+        );
         makeChart("chart-plr-monthly", {
             type: "bar",
             data: {
-                labels: d.crew.monthly.map(m => MONTHS_RU[m.month - 1]),
-                datasets: [
-                    { label: "Смены за экипаж", data: d.crew.monthly.map(m => m.crew_shifts) },
-                    { label: "Роли антагониста", data: d.crew.monthly.map(m => d.disputed_name ? null : m.antag_rounds), backgroundColor: "#916023" },
-                    { label: "Смерти", data: d.crew.monthly.map(m => m.deaths), type: "line", borderColor: "#435b42", backgroundColor: "rgba(67, 91, 66, 0.15)", tension: 0.25 },
-                ]
+                labels: plrMonthlyLabels,
+                datasets: plrMonthlyDatasets,
             },
-            options: paperSingleChartOptions(),
+            options: paperSingleChartOptions({ showLegend: true, integer: true }),
         });
 
         // Departments & Jobs
@@ -4189,13 +4699,18 @@
             habitRows.push(dottedRow("Анонсы / факсы", `${fmtNum(d.crew.announces_count)} / ${fmtNum(d.crew.faxes_count)}`));
         }
 
+        const otherLeaves = Math.max(0, (lp.total_leaves || 0) - ((lp.cryopod || 0) + (lp.ghosted_in_cryo || 0) + (lp.ghosted || 0) + (lp.disconnected || 0)));
         const leaveItems = [
             { label: "До конца смены", count: lp.stayed_until_end || 0, tone: "leave-tone-end", order: 0 },
             { label: "Криокапсула", count: lp.cryopod || 0, tone: "leave-tone-cryo", order: 1 },
             { label: "Гост в крио", count: lp.ghosted_in_cryo || 0, tone: "leave-tone-ghost-cryo", order: 2 },
             { label: "Вышел в госта", count: lp.ghosted || 0, tone: "leave-tone-ghost", order: 3 },
             { label: "Дисконнект", count: lp.disconnected || 0, tone: "leave-tone-dc", order: 4 },
-        ].sort((a, b) => (b.count - a.count) || (a.order - b.order));
+        ];
+        if (otherLeaves > 0) {
+            leaveItems.push({ label: "Прочий выход", count: otherLeaves, tone: "seg-steel", order: 5 });
+        }
+        leaveItems.sort((a, b) => (b.count - a.count) || (a.order - b.order));
         const leaveTotal = leaveItems.reduce((acc, it) => acc + it.count, 0);
         const formatLeavePct = (count) => {
             if (count <= 0 || leaveTotal <= 0) return "0%";
@@ -4206,7 +4721,7 @@
             ? `<div class="leave-blocks-bar" role="img" aria-label="Структура завершения смен">${
                 leaveItems.filter(it => it.count > 0).map(it => {
                     const pctLabel = formatLeavePct(it.count);
-                    return `<div class="leave-block-seg ${it.tone}" style="flex:${it.count} 1 0%" title="${esc(it.label)}: ${fmtNum(it.count)} (${esc(pctLabel)})"></div>`;
+                    return `<div class="leave-block-seg stacked-pencil-seg ${it.tone}" style="flex:${it.count} 1 0%" title="${esc(it.label)}: ${fmtNum(it.count)} (${esc(pctLabel)})"></div>`;
                 }).join("")
             }</div>`
             : "";
@@ -4231,31 +4746,15 @@
         $("#plr-habits-box").html(`
             <div class="dotted-ledger mb-2">${habitRows.join("")}</div>
             ${leaveTotal ? `<hr class="sheet-divider">
-            <div class="sheet-sublabel">Как заканчивались смены</div>
+            <div class="sheet-sublabel">Финал смен</div>
             ${leaveBarHtml}
             <div class="dotted-ledger">${leaveRowsHtml}</div>
             <div class="dotted-ledger leave-early-ledger">${earlyRowHtml}</div>` : ""}
             ${extRecords.length ? `<hr class="sheet-divider"><div class="dotted-ledger">${extRecords.join("")}</div>` : ""}
         `);
 
-        const samples = d.crew.announce_samples || [];
-        if (samples.length > 0) {
-            $("#plr-announces-wrapper").removeClass("d-none");
-            $("#plr-announces-box").html(
-                samples.slice(0, 2).map(s => {
-                    const hasFull = Boolean(s.full_text && s.full_text !== s.text);
-                    return `<div class="col-md-6"><div class="quote-card h-100 mb-0">
-                        <div class="quote-card-meta mb-1">${voteFor("announcement", s)}${esc(s.role || "Сообщение")} · <a class="wrapped-link" href="/round/${s.round_id}">#${s.round_id}</a></div>
-                        <div class="quote-card-reason announce-preview">«${esc(s.text)}»</div>
-                        ${hasFull ? `<div class="quote-card-reason announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(s.full_text)}»</div>
-                        <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
-                    </div></div>`;
-                }).join("")
-            );
-        } else {
-            $("#plr-announces-wrapper").addClass("d-none");
-            $("#plr-announces-box").empty();
-        }
+        resetPlayerAnnouncesState();
+        renderPlayerAnnouncesPreview(d);
 
         // Targeted & Awards
         let taHtml = "";
@@ -4289,17 +4788,23 @@
         // Damage Breakdown & Timing
         const dmg = d.deaths.damage;
         $("#plr-main-cause").text(`главная причина: ${d.deaths.main_cause}`);
+        const dmgLabels = ["Brute", "Fire", "Toxin", "Oxy", "Brain", "Clone"];
+        const dmgValues = [dmg.brute, dmg.fire, dmg.toxin, dmg.oxy, dmg.brain, dmg.clone];
+        $("#chart-plr-damage").attr(
+            "aria-label",
+            dmgLabels.map((lbl, i) => `${lbl}: ${fmtNum(dmgValues[i])}`).join(", ")
+        );
         makeChart("chart-plr-damage", {
             type: "bar",
             data: {
-                labels: ["Brute", "Fire", "Toxin", "Oxy", "Brain", "Clone"],
+                labels: dmgLabels,
                 datasets: [{
                     label: "Суммарный урон",
-                    data: [dmg.brute, dmg.fire, dmg.toxin, dmg.oxy, dmg.brain, dmg.clone],
-                    backgroundColor: ["#d32539", "#ee7300", "#19934a", "#0074ce", "#9336c5", "#008981"],
+                    data: dmgValues,
+                    backgroundColor: DAMAGE_INK,
                 }]
             },
-            options: Object.assign(paperSingleChartOptions(), { indexAxis: "y" }),
+            options: paperSingleChartOptions({ indexAxis: "y", showLegend: false, integer: true }),
         });
 
         const timingRows = [];
@@ -4321,7 +4826,7 @@
         const dRooms = d.deaths.top_death_rooms || [];
         if (dRooms.length > 0) {
             $("#plr-death-rooms").html(
-                `<div class="sheet-sublabel mt-0">Твои бермудские отсеки</div><div class="dotted-ledger">${
+                `<div class="sheet-sublabel mt-0">Опасные отсеки</div><div class="dotted-ledger">${
                     dRooms.map(rm => dottedRow(esc(rm.name), fmtNum(rm.count))).join("")
                 }</div>`
             ).removeClass("d-none");
@@ -4339,10 +4844,11 @@
         const activePlrMap = getActivePlayerDeathMap(d.deaths);
         const hasMap = !!activePlrMap.points?.length;
         if (hasMap) {
+            const activePlrHotspots = getPlayerDeathMapHotspots(activePlrMap);
             plrCam.setMap(activePlrMap.map_key, true);
             $("#plr-deathmap-title").text(activePlrMap.title);
             renderPlayerDeathMapControls(d.deaths, activePlrMap);
-            renderPlayerDeathMap(activePlrMap.points, activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key);
+            renderPlayerDeathMap(activePlrMap.points, activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key, activePlrHotspots);
         }
 
         // Personal EORG Deathmatch Arena
@@ -4352,7 +4858,7 @@
             const arRows = [
                 crtKvRow("Фрагов на арене", `${fmtNum(ar.kills)} ${rankBadge}`, " text-warning"),
                 crtKvRow(`Смертей${ar.self_kills > 0 ? ` (самоподр.: ${ar.self_kills})` : ""}`, fmtNum(ar.deaths)),
-                crtKvRow("Коэффициент K/D", Number(ar.kd_ratio || 0).toFixed(2), " text-warning"),
+                crtKvRow("Коэффициент K/D", fmtDec(ar.kd_ratio, 2), " text-warning"),
             ];
             $("#plr-arena-summary").html(`<div class="crt-kv-list">${arRows.join("")}</div>`);
             renderSimpleRankTable("#plr-arena-nemesis", ["Соперник (ckey)", "Раз"], ar.top_nemesis || [], "ckey");
@@ -4366,11 +4872,14 @@
         if (d.has_antag_data) {
             const a = d.antag;
             const sign = a.year_mmr_delta >= 0 ? "+" : "";
+            const winsText = a.scored_rounds > 0 && a.scored_rounds !== a.antag_rounds
+                ? `${fmtNum(a.wins)} / ${fmtNum(a.scored_rounds)}`
+                : fmtNum(a.wins);
             const synRows = [
                 crtKvRow("Раундов", fmtNum(a.antag_rounds)),
-                crtKvRow(`Побед (WR ${a.winrate}%)`, fmtNum(a.wins), " text-warning"),
+                crtKvRow(`Побед (WR ${fmtPct(a.winrate)})`, winsText, " text-warning"),
                 crtKvRow("Δ MMR за год", `${sign}${a.year_mmr_delta}`, a.year_mmr_delta >= 0 ? " text-success" : " text-danger"),
-                crtKvRow(`Целей (${a.objective_rate}%)`, `${a.completed_objectives} / ${a.total_objectives}`),
+                crtKvRow(`Целей (${fmtPct(a.objective_rate)})`, `${a.completed_objectives} / ${a.total_objectives}`),
                 crtKvRow("Траты в аплинке", `${fmtNum(a.total_tc_spent)} TC`, " text-danger"),
             ];
             if (a.ling_victims > 0) {
@@ -4382,7 +4891,7 @@
             let gearHtml = "";
             if (a.top_uplink_items && a.top_uplink_items.length > 0) {
                 gearHtml += `<div class="sheet-sublabel text-muted mt-0">Аплинк</div><div class="crt-kv-list mb-2">`;
-                gearHtml += a.top_uplink_items.map(u => crtKvRow(esc(u.name), `${u.count}× (${u.winrate}%)`)).join("");
+                gearHtml += a.top_uplink_items.map(u => crtKvRow(esc(u.name), `${u.count}× (${fmtPct(u.winrate)})`)).join("");
                 gearHtml += `</div>`;
             }
             if (a.top_ling_powers && a.top_ling_powers.length > 0) {
@@ -4411,10 +4920,11 @@
 
         const medalCls = rank <= 3 ? `rank-${rank}` : "rank-top";
         const tied = sharedWith > 0 ? fmtNum(sharedWith + 1) : "";
-        const title = `№ ${rank} из ${fmtNum(totalPeers)} · Топ-${topPct}%` +
+        const topPctLabel = fmtPct(topPct);
+        const title = `№ ${rank} из ${fmtNum(totalPeers)} · Топ-${topPctLabel}` +
             (tied ? ` · место делят ${tied}` : "");
         if (isInline) {
-            const text = rank <= 10 ? `#${rank}` : `Топ-${topPct}%`;
+            const text = rank <= 10 ? `#${rank}` : `Топ-${topPctLabel}`;
             return `<span class="inline-rank-badge rank-medal ${medalCls}" title="${esc(title)}">${esc(text)}${tied ? " · ещё " + fmtNum(sharedWith) : ""}</span>`;
         }
         return `<span class="rank-position" title="${esc(title)}">
@@ -4480,7 +4990,7 @@
         }
         const panel = $("#plr-special-mentions").toggleClass("d-none", !items.length);
         if (!items.length) return panel.empty();
-        panel.html(`<h6 class="sheet-col-title mt-3">Особые отметки</h6>
+        panel.html(`<h4 class="sheet-col-title mt-3">Особые отметки</h4>
             <div class="case-marks">${items.map(item => `<div class="case-mark">
                 ${markSketch(item)}
                 <div><strong>${esc(item.title)}</strong><span>${esc(item.unit)} · <b>${fmtNum(item.value)}</b></span></div>
@@ -4518,13 +5028,13 @@
                         <div class="rank-card-head">
                             <div class="rank-card-title">${esc(r.title)}</div>
                             ${formatRankBadge(r.rank, r.total_peers, r.top_pct, false, r.shared_with)}
-                            <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(r.value_label)}</div>
+                            <div class="rank-card-val"><i class="fa-solid ${esc(r.icon || "fa-award")}" aria-hidden="true"></i>${esc(fmtRuDecimals(r.value_label))}</div>
                         </div>
-                        <div class="progress wrapped-progress my-1" style="height:6px;">
+                        <div class="progress wrapped-progress wrapped-progress-sm my-1">
                             <div class="progress-bar ${barTone}" style="width:${fillPct}%"></div>
                         </div>
                         <div class="rank-card-foot">
-                            Обошёл ${r.beat_pct}% ${peerWord} · ${esc(r.leader_label)}
+                            Обошёл ${fmtPct(r.beat_pct)} ${peerWord} · ${esc(fmtRuDecimals(r.leader_label))}
                         </div>
                         ${r.citation && r.citation !== d.archetype?.description ? `<div class="rank-card-citation">${esc(r.citation)}</div>` : ""}
                     </div>
@@ -4539,22 +5049,22 @@
             let bHtml = "";
             for (const b of benchmarks) {
                 const maxScale = Math.max(b.leader_val || 0, b.player_val || 0, b.avg_val || 0, 1);
-                const playerPct = Math.max(0, Math.min(100, (b.player_val / maxScale) * 100));
+                const playerPct = b.player_val > 0 ? Math.max(1.5, Math.min(100, (b.player_val / maxScale) * 100)) : 0;
                 const avgPct = Math.max(0, Math.min(100, (b.avg_val / maxScale) * 100));
                 const diffCls = b.player_val === b.avg_val ? "delta-flat" : (b.is_above_avg ? "delta-up" : "delta-down");
-                const fillCls = b.is_above_avg ? "" : "below-avg";
+                const fillCls = b.player_val === b.avg_val ? "at-avg" : (b.is_above_avg ? "above-avg" : "below-avg");
                 bHtml += `<div class="benchmark-row">
                     <div class="benchmark-head">
                         <span class="benchmark-label">${esc(b.label)}</span>
-                        <span><span class="benchmark-player-val">${esc(b.player_text)}</span> <span class="delta-pill ${diffCls} ms-1">${esc(b.diff_from_avg)}</span></span>
+                        <span><span class="benchmark-player-val">${esc(fmtRuDecimals(b.player_text))}</span><span class="delta-pill ${diffCls}">${esc(fmtRuDecimals(b.diff_from_avg))}</span></span>
                     </div>
                     <div class="benchmark-track">
                         <div class="benchmark-fill ${fillCls}" style="width:${playerPct}%"></div>
-                        <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(b.avg_text)}"></div>
+                        <div class="benchmark-avg-marker" style="left:${avgPct}%" title="Среднее по станции: ${esc(fmtRuDecimals(b.avg_text))}"></div>
                     </div>
                     <div class="benchmark-foot">
-                        <span>Среднее по станции: <b>${esc(b.avg_text)}</b></span>
-                        <span>Рекорд #1: <b>${esc(b.leader_text)}</b></span>
+                        <span><span class="benchmark-marker-key" aria-hidden="true"></span>Среднее по станции: <b>${esc(fmtRuDecimals(b.avg_text))}</b></span>
+                        <span>Рекорд #1: <b>${esc(fmtRuDecimals(b.leader_text))}</b></span>
                     </div>
                 </div>`;
             }
@@ -4568,6 +5078,24 @@
         renderQuoteBatch("plr", state.playerData?.deaths?.last_phrases || [], state.playerPhraseDeck, animate);
     }
 
+    function isInformativeHeatmapRole(role) {
+        const clean = String(role || "").trim().toLowerCase();
+        return clean !== "" && clean !== "mode" && clean !== "default" && clean !== "unknown";
+    }
+
+    function getPlayerDeathMapHotspots(activeMap) {
+        if (!activeMap) return [];
+        if (activeMap.hotspots?.length > 0) return activeMap.hotspots;
+        const pts = activeMap.points || [];
+        if (pts.length === 0) return [];
+        const total = activeMap.total_deaths || pts.reduce((sum, p) => sum + (p.count || 0), 0);
+        const srvLayer = (state.serverData?.heatmap?.maps || []).find(m => m.map_key === activeMap.map_key);
+        return computeClientHotspots(pts, total).map(h => ({
+            ...h,
+            area_name: srvLayer ? resolveNearestAreaName(srvLayer, h.x, h.y, null) : "",
+        }));
+    }
+
     function getActivePlayerDeathMap(deaths) {
         const maps = (deaths?.death_maps || []).filter(m => m.points?.length);
         if (maps.length > 0) {
@@ -4579,6 +5107,7 @@
             image_url: (deaths && deaths.death_map_image) || "/web/static/images/nanomap_exodus_1.png",
             total_deaths: (deaths && deaths.total_deaths) || 0,
             points: (deaths && deaths.death_points) || [],
+            hotspots: [],
         };
     }
 
@@ -4598,27 +5127,41 @@
         }
 
         const pts = activeMap.points || [];
+        const hotspots = getPlayerDeathMapHotspots(activeMap);
         $("#plr-hm-legend").toggleClass("d-none", pts.length === 0);
-        if (pts.length === 0) {
-            $("#plr-hm-topspots").text("На этой карте нет отметок о гибели на Z=2.");
+        if (pts.length === 0 || hotspots.length === 0) {
+            $("#plr-hm-topspots").html('<div class="hm-empty-note">На этой карте нет отметок о гибели на Z=2.</div>');
             return;
         }
-        const top = pts.slice(0, 4);
-        let spotsHtml = `<div class="text-muted" style="font-size:0.7rem;">Частые точки гибели (клик — приблизить):</div>`;
-        for (const p of top) {
-            const extra = [];
-            if (p.top_role) extra.push(esc(p.top_role));
-            if (p.last_killer) extra.push(`от ${esc(p.last_killer)}`);
-            if (p.round_id) extra.push(`#${p.round_id}`);
-            spotsHtml += `<button type="button" class="hm-personal-spot-btn" data-x="${p.x}" data-y="${p.y}">
-                <span class="text-truncate">(${p.x}, ${p.y})${extra.length ? ` · ${extra.join(" · ")}` : ""}</span>
-                <span class="text-danger fw-bold text-nowrap">${p.count}×</span>
+        const maxZoneCount = Math.max(...hotspots.map(item => item.zone_count || 0), 1);
+        let spotsHtml = `<div class="hm-sidebar-title hm-personal-hotspots-title">
+            <span><i class="fa-solid fa-bullseye hm-title-icon me-1" aria-hidden="true"></i>Частые очаги гибели</span>
+            <span class="hm-sidebar-hint">клик — приблизить</span>
+        </div><div class="hm-hotspots-list">`;
+        hotspots.slice(0, 5).forEach((h, idx) => {
+            const active = idx === state.playerHeatmapActiveHotspot ? "active" : "";
+            const areaLabel = h.area_name || `Сектор (${h.x}, ${h.y})`;
+            const barPct = Math.max(8, Math.round(((h.zone_count || 0) / maxZoneCount) * 100));
+            const inlineTags = [];
+            if (isInformativeHeatmapRole(h.top_role)) {
+                inlineTags.push(`<span class="hm-chip hm-chip-role" title="Самая частая профессия погибших в этом очаге">${esc(translateBanJob(h.top_role))}</span>`);
+            }
+            if (h.peak_count > 1 && h.peak_count < h.zone_count) {
+                inlineTags.push(`<span class="hm-chip hm-chip-peak" title="Максимум смертей на одной клетке очага">пик ${fmtNum(h.peak_count)}</span>`);
+            }
+            spotsHtml += `<button type="button" class="hm-hotspot-card hm-mode-deaths plr-hm-hotspot-card ${active}" data-plr-hotspot-idx="${idx}" title="Приблизить к очагу (${h.x}, ${h.y})">
+                <div class="hm-hotspot-head">
+                    <span class="hm-hotspot-title"><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span><span class="hm-hotspot-area">${esc(areaLabel)}</span>${inlineTags.join("")}</span>
+                    <span class="hm-hotspot-stat"><strong class="hm-hotspot-share">${fmtPct(h.share_pct)}</strong><span class="hm-hotspot-count">${fmtNum(h.zone_count)}×</span></span>
+                </div>
+                <div class="hm-hotspot-bar" aria-hidden="true"><span style="width:${barPct}%"></span></div>
             </button>`;
-        }
+        });
+        spotsHtml += `</div>`;
         $("#plr-hm-topspots").html(spotsHtml);
     }
 
-    function drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey) {
+    function drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey, hotspots) {
         const canvas = document.getElementById("plr-deathmap-canvas");
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
@@ -4672,15 +5215,16 @@
             }
 
             drawHoverTileHighlight(ctx, plrCam);
+            drawHotspotPins(ctx, plrCam, hotspots, "deaths", state.playerHeatmapActiveHotspot, 1.45);
             plrCam.syncUI();
         });
     }
 
-    function renderPlayerDeathMap(pts, imgUrl, mapTitle, mapKey) {
+    function renderPlayerDeathMap(pts, imgUrl, mapTitle, mapKey, hotspots) {
         if (mapKey && plrCam.mapKey !== mapKey) {
             plrCam.setMap(mapKey, true);
         }
-        drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey);
+        drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey, hotspots);
     }
 
     // ==================== POSTER CANVAS (1200x630) ====================
@@ -4709,7 +5253,7 @@
         ["Работяга года (смены)", ["Прописка на станции", "За койку в дорме уже приходит квартплата.", "%s за год"]],
         ["Посещаемость (дни)", ["Без выходных", "Вы на станции чаще, чем шаттл снабжения.", "%s на станции"]],
         ["Индекс выживаемости", ["Вне очереди на шаттл", "В клонерке вас даже в лицо не помнят.", "Выживаемость · %s"]],
-        ["Награды и ачивки года", ["Ёлка Центкома", "Китель уже тяжелее скафандра.", "%s за год"]],
+        ["Медали и ачивки года", ["Ёлка Центкома", "Китель уже тяжелее скафандра.", "%s за год"]],
         ["Винрейт антагониста", ["Гроза отчётности СБ", "СБ просит перенести вас на другую смену.", "Победы антага · %s"]],
         ["Глобальный рейтинг MMR", ["Ревизор матчмейкинга", "После вашего входа баланс ушёл в крио.", "Рейтинг · %s"]],
         ["Прирост MMR за год", ["Карьерный шаттл", "Рейтинг летит вверх быстрее шаттла в красном коде.", "%s за год"]],
@@ -5077,6 +5621,11 @@
         </div>`).join("") || '<span class="sheet-note">Нет смен</span>');
     }
 
+    function barWidthPct(value, max) {
+        const v = Number(value) || 0;
+        return v > 0 ? Math.max(1.5, (v * 100) / Math.max(Number(max) || 1, 1)) : 0;
+    }
+
     function renderProgressList(sel, rows, barColorClass, unitSuffix, denominator, limit = 6) {
         if (!rows || rows.length === 0) {
             $(sel).html('<div class="sheet-note">Нет данных</div>');
@@ -5089,14 +5638,14 @@
         let html = "";
         for (const r of top) {
             const sharePct = percentShare(r.count, total);
-            const barPct = (r.count * 100) / maxCnt;
+            const barPct = barWidthPct(r.count, maxCnt);
             const department = sel === "#plr-depts-bars" || sel === "#srv-depts-bars"
                 ? ` data-department="${esc(r.name)}"` : "";
             const rankBadge = formatRankBadge(r.rank, r.peers, r.top_pct, true, r.shared_with);
-            html += `<div class="mb-2">
-                <div class="d-flex justify-content-between small">
-                    <span class="me-2 text-break">${esc(r.name)}${rankBadge}</span>
-                    <span class="text-nowrap"><b>${sharePct}</b> <span class="sheet-meta">(${fmtNum(r.count)}${esc(unit)})</span></span>
+            html += `<div class="bar-item">
+                <div class="bar-item-head">
+                    <span class="bar-item-name">${esc(r.name)}${rankBadge}</span>
+                    <span class="bar-item-val"><b>${sharePct}</b> <span class="bar-item-sub">(${fmtNum(r.count)}${esc(unit)})</span></span>
                 </div>
                 <div class="progress wrapped-progress"${department}>
                     <div class="progress-bar ${barColorClass || ""}" style="width:${barPct}%"></div>
@@ -5144,7 +5693,7 @@
                 <td>${nameHtml}${rankBadge}</td>
                 <td class="text-end">${fmtNum(r.count)}</td>
                 <td class="text-end">${fmtNum(r.wins)}</td>
-                <td class="text-end fw-bold ${cls}">${r.winrate}%</td>
+                <td class="text-end fw-bold ${cls}">${fmtPct(r.winrate)}</td>
             </tr>`;
         }
         html += "</tbody>";
@@ -5158,7 +5707,7 @@
         }
         let html = `<thead><tr><th>${esc(colName)}</th><th class="text-end">Раундов</th><th class="text-end">WR</th></tr></thead><tbody>`;
         for (const r of rows) {
-            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.count)}</td><td class="text-end text-warning">${r.winrate}%</td></tr>`;
+            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.count)}</td><td class="text-end text-warning">${fmtPct(r.winrate)}</td></tr>`;
         }
         html += "</tbody>";
         $(sel).html(html);
@@ -5172,7 +5721,7 @@
         let html = `<thead><tr><th>Цель</th><th class="text-end">Заказов</th><th class="text-end">Успех</th></tr></thead><tbody>`;
         for (const r of rows) {
             const cls = r.success_rate >= 45 ? "text-success" : (r.success_rate < 30 ? "text-danger" : "text-warning");
-            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.attempts)}</td><td class="text-end fw-bold ${cls}">${r.success_rate}%</td></tr>`;
+            html += `<tr><td>${esc(r.name)}</td><td class="text-end">${fmtNum(r.attempts)}</td><td class="text-end fw-bold ${cls}">${fmtPct(r.success_rate)}</td></tr>`;
         }
         html += "</tbody>";
         $(sel).html(html);
@@ -5183,7 +5732,7 @@
             $(sel).html('<tbody><tr><td class="text-muted">Нет данных</td></tr></tbody>');
             return;
         }
-        const limit = isSafe ? 5 : 6;
+        const limit = 6;
         const rateHeader = isSafe ? "Выжив." : "Смертн.";
         const rateCls = isSafe ? "text-success" : "text-danger";
         let html = `<thead><tr><th>Должность</th><th class="text-end">${rateHeader}</th></tr></thead><tbody>`;
@@ -5192,48 +5741,174 @@
             const tip = `${fmtNum(r.deaths)} смертей из ${fmtNum(r.shifts)} смен`;
             html += `<tr title="${esc(tip)}">
                 <td>${esc(r.job)} <span class="text-muted">(${fmtNum(r.shifts)})</span></td>
-                <td class="text-end fw-bold ${rateCls}">${rateVal}%</td>
+                <td class="text-end fw-bold ${rateCls}">${fmtPct(rateVal)}</td>
             </tr>`;
         }
         html += "</tbody>";
         $(sel).html(html);
     }
 
-    function paperSingleChartOptions() {
+    const chartFloatFmt = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+    const legendSpacingPlugin = {
+        id: "legendSpacing",
+        beforeInit(chart) {
+            const fit = chart.legend?.fit;
+            if (!fit) return;
+            chart.legend.fit = function () {
+                fit.call(this);
+                if (this.options.display) {
+                    this.height += 10;
+                }
+            };
+        },
+    };
+
+    function formatChartTick(v) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return String(v);
+        return Number.isInteger(n) ? fmtNum(n) : chartFloatFmt.format(n);
+    }
+
+    function paperChartBase({ indexAxis = "x", showLegend = true, afterBody = null } = {}) {
         const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const tooltipCallbacks = {
+            label(ctx) {
+                const raw = indexAxis === "y" ? ctx.parsed.x : ctx.parsed.y;
+                if (raw === null || raw === undefined) return "";
+                const prefix = ctx.dataset.label ? `${ctx.dataset.label}: ` : "";
+                return `${prefix}${formatChartTick(raw)}`;
+            },
+        };
+        if (afterBody) tooltipCallbacks.afterBody = afterBody;
         return {
             responsive: true,
             maintainAspectRatio: false,
             animation: { duration: reduced ? 0 : 250 },
-            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
-            scales: {
-                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
-                y: { beginAtZero: true, ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
-            }
+            interaction: { mode: indexAxis === "y" ? "y" : "index", intersect: false },
+            plugins: {
+                legend: {
+                    display: showLegend,
+                    align: "start",
+                    labels: {
+                        color: "#1d2732",
+                        boxWidth: 14,
+                        boxHeight: 10,
+                        padding: 14,
+                        font: { family: MONO_FONT, size: 11, weight: "600" },
+                        sort: (a, b) => (a.datasetIndex ?? 0) - (b.datasetIndex ?? 0),
+                    },
+                },
+                tooltip: {
+                    backgroundColor: "#12243c",
+                    borderColor: "rgba(90, 110, 125, 0.75)",
+                    borderWidth: 1,
+                    titleColor: "#e5f1fc",
+                    bodyColor: "#dbeafe",
+                    titleFont: { family: MONO_FONT, size: 12, weight: "700" },
+                    bodyFont: { family: MONO_FONT, size: 11 },
+                    cornerRadius: 2,
+                    padding: 10,
+                    boxPadding: 5,
+                    callbacks: tooltipCallbacks,
+                },
+            },
         };
     }
 
-    function paperDualAxisChartOptions(yLabel, y1Label) {
-        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        return {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: { duration: reduced ? 0 : 250 },
-            plugins: { legend: { labels: { color: "#1d2732", font: { weight: "600" } } } },
+    function paperSingleChartOptions({ indexAxis = "x", showLegend = true, integer = false, xTicks = {}, yTicks = {} } = {}) {
+        const isHorizontal = indexAxis === "y";
+        const base = paperChartBase({ indexAxis, showLegend });
+        const catAxis = {
+            grid: { display: false },
+            border: { color: "rgba(79, 104, 126, 0.45)" },
+            ticks: Object.assign(
+                {
+                    color: isHorizontal ? "#1d2732" : "#4c5d6a",
+                    font: { family: MONO_FONT, size: 11, weight: isHorizontal ? "700" : "400" },
+                    maxRotation: 0,
+                },
+                isHorizontal ? yTicks : xTicks
+            ),
+        };
+        const valAxis = {
+            beginAtZero: true,
+            grace: "10%",
+            border: { display: false },
+            grid: { color: "rgba(57, 91, 116, 0.16)" },
+            ticks: Object.assign(
+                {
+                    color: "#4c5d6a",
+                    font: { family: MONO_FONT, size: 11 },
+                    maxTicksLimit: 7,
+                    precision: integer ? 0 : undefined,
+                    callback: formatChartTick,
+                },
+                isHorizontal ? xTicks : yTicks
+            ),
+        };
+        return Object.assign(base, {
+            indexAxis,
+            scales: isHorizontal ? { x: valAxis, y: catAxis } : { x: catAxis, y: valAxis },
+        });
+    }
+
+    function paperDualAxisChartOptions(yLabel, y1Label, {
+        yColor = ARCHIVAL_INK.blue,
+        y1Color = ARCHIVAL_INK.stamp,
+        yInteger = false,
+        y1Integer = false,
+        yGrace = "12%",
+        y1Grace = "10%",
+        afterBody = null,
+    } = {}) {
+        const base = paperChartBase({ showLegend: true, afterBody });
+        const showAxisTitles = !(window.matchMedia && window.matchMedia("(max-width: 575.98px)").matches);
+        return Object.assign(base, {
             scales: {
-                x: { ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" } },
+                x: {
+                    grid: { display: false },
+                    border: { color: "rgba(79, 104, 126, 0.45)" },
+                    ticks: {
+                        color: "#4c5d6a",
+                        font: { family: MONO_FONT, size: 11 },
+                        maxRotation: 0,
+                        autoSkipPadding: 8,
+                    },
+                },
                 y: {
-                    type: "linear", position: "left", beginAtZero: true,
-                    title: { display: true, text: yLabel, color: "#104f7b" },
-                    ticks: { color: "#4c5d6a" }, grid: { color: "rgba(57, 91, 116, 0.22)" },
+                    type: "linear",
+                    position: "left",
+                    beginAtZero: true,
+                    grace: yGrace,
+                    border: { display: false },
+                    title: { display: showAxisTitles, text: yLabel, color: yColor, font: { family: MONO_FONT, size: 11, weight: "700" } },
+                    ticks: {
+                        color: yColor,
+                        font: { family: MONO_FONT, size: 11 },
+                        maxTicksLimit: 7,
+                        precision: yInteger ? 0 : undefined,
+                        callback: formatChartTick,
+                    },
+                    grid: { color: "rgba(57, 91, 116, 0.16)" },
                 },
                 y1: {
-                    type: "linear", position: "right", beginAtZero: true,
-                    title: { display: true, text: y1Label, color: "#903e4c" },
-                    ticks: { color: "#903e4c" }, grid: { drawOnChartArea: false },
-                }
-            }
-        };
+                    type: "linear",
+                    position: "right",
+                    beginAtZero: true,
+                    grace: y1Grace,
+                    border: { display: false },
+                    title: { display: showAxisTitles, text: y1Label, color: y1Color, font: { family: MONO_FONT, size: 11, weight: "700" } },
+                    ticks: {
+                        color: y1Color,
+                        font: { family: MONO_FONT, size: 11 },
+                        maxTicksLimit: 7,
+                        precision: y1Integer ? 0 : undefined,
+                        callback: formatChartTick,
+                    },
+                    grid: { drawOnChartArea: false },
+                },
+            },
+        });
     }
 
     $(document).ready(init);

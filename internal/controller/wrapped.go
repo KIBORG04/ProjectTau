@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	maxWrappedBodyBytes     = 16 << 10
+	maxWrappedBodyBytes     = 32 << 10
 	maxWrappedChars         = 25
+	maxWrappedCkeyChars     = 250
 	maxWrappedCkeyRunes     = 64
 	maxWrappedQueryRunes    = 128
 	maxWrappedCharNameRunes = 128
@@ -92,6 +93,53 @@ type wrappedPlayerRequest struct {
 	Year  int      `json:"year"`
 	Ckey  string   `json:"ckey"`
 	Chars []string `json:"chars"`
+}
+
+type wrappedPlayerAnnouncesRequest struct {
+	Year   int      `json:"year"`
+	Ckey   string   `json:"ckey"`
+	Chars  []string `json:"chars"`
+	Kind   string   `json:"kind"`
+	Offset int      `json:"offset"`
+	Limit  int      `json:"limit"`
+}
+
+func validateWrappedPlayerIdentity(rawCkey string, rawChars []string) (string, []string, string) {
+	ckey := strings.TrimSpace(rawCkey)
+	if utf8.RuneCountInString(ckey) > maxWrappedCkeyRunes {
+		return "", nil, "слишком длинный ckey"
+	}
+
+	maxChars := maxWrappedChars
+	if ckey != "" {
+		maxChars = maxWrappedCkeyChars
+	}
+
+	seenChars := make(map[string]struct{}, len(rawChars))
+	var explicitChars []string
+	for _, item := range rawChars {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if utf8.RuneCountInString(item) > maxWrappedCharNameRunes {
+			return "", nil, "слишком длинное имя персонажа"
+		}
+		key := strings.ToLower(item)
+		if _, dup := seenChars[key]; dup {
+			continue
+		}
+		seenChars[key] = struct{}{}
+		explicitChars = append(explicitChars, item)
+		if len(explicitChars) > maxChars {
+			return "", nil, "слишком много персонажей в запросе"
+		}
+	}
+
+	if ckey == "" && len(explicitChars) == 0 {
+		return "", nil, "укажите ckey или имя персонажа"
+	}
+	return ckey, explicitChars, ""
 }
 
 func WrappedGET(c *gin.Context) (int, string, gin.H) {
@@ -243,37 +291,9 @@ func WrappedPlayerAPIPOST(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
 		return
 	}
-	rawCkey := strings.TrimSpace(req.Ckey)
-	if utf8.RuneCountInString(rawCkey) > maxWrappedCkeyRunes {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинный ckey"})
-		return
-	}
-
-	seenChars := make(map[string]struct{}, len(req.Chars))
-	var explicitChars []string
-	for _, item := range req.Chars {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		if utf8.RuneCountInString(item) > maxWrappedCharNameRunes {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинное имя персонажа"})
-			return
-		}
-		key := strings.ToLower(item)
-		if _, dup := seenChars[key]; dup {
-			continue
-		}
-		seenChars[key] = struct{}{}
-		explicitChars = append(explicitChars, item)
-		if len(explicitChars) > maxWrappedChars {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "слишком много персонажей в запросе"})
-			return
-		}
-	}
-
-	if rawCkey == "" && len(explicitChars) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "укажите ckey или имя персонажа"})
+	rawCkey, explicitChars, errMsg := validateWrappedPlayerIdentity(req.Ckey, req.Chars)
+	if errMsg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
 		return
 	}
 
@@ -303,6 +323,40 @@ func WrappedPlayerAPIPOST(c *gin.Context) {
 		}
 		return wrapped.PlayerWithPreview(year, rawCkey, explicitChars, progress, preview)
 	})
+}
+
+func WrappedPlayerAnnouncesAPIPOST(c *gin.Context) {
+	var req wrappedPlayerAnnouncesRequest
+	if !bindWrappedJSON(c, &req, false) {
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
+		return
+	}
+	rawCkey, explicitChars, errMsg := validateWrappedPlayerIdentity(req.Ckey, req.Chars)
+	if errMsg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
+		return
+	}
+	kind, ok := wrapped.NormalizeAnnounceKind(req.Kind)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный тип сообщений"})
+		return
+	}
+	if req.Offset < 0 || req.Limit < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректная пагинация"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), wrappedSearchTimeout)
+	defer cancel()
+	res, err := wrapped.PlayerAnnouncesContext(ctx, year, rawCkey, explicitChars, kind, req.Offset, req.Limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("player/announces", err)})
+		return
+	}
+	c.JSON(http.StatusOK, res)
 }
 
 // Streaming is opt-in. Validation happens before the first flush, so malformed
