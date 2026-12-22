@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	maxWrappedBodyBytes     = 16 << 10
+	maxWrappedBodyBytes     = 32 << 10
 	maxWrappedChars         = 25
+	maxWrappedCkeyChars     = 250
 	maxWrappedCkeyRunes     = 64
 	maxWrappedQueryRunes    = 128
 	maxWrappedCharNameRunes = 128
@@ -109,6 +110,11 @@ func validateWrappedPlayerIdentity(rawCkey string, rawChars []string) (string, [
 		return "", nil, "слишком длинный ckey"
 	}
 
+	maxChars := maxWrappedChars
+	if ckey != "" {
+		maxChars = maxWrappedCkeyChars
+	}
+
 	seenChars := make(map[string]struct{}, len(rawChars))
 	var explicitChars []string
 	for _, item := range rawChars {
@@ -125,7 +131,7 @@ func validateWrappedPlayerIdentity(rawCkey string, rawChars []string) (string, [
 		}
 		seenChars[key] = struct{}{}
 		explicitChars = append(explicitChars, item)
-		if len(explicitChars) > maxWrappedChars {
+		if len(explicitChars) > maxChars {
 			return "", nil, "слишком много персонажей в запросе"
 		}
 	}

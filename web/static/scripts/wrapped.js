@@ -1240,10 +1240,14 @@
         }, 450);
     }
 
+    function isDefaultCkeySelection() {
+        return Boolean(state.ckey) && state.discoveredChars.every(ch => Boolean(ch.active) === Boolean(ch.defaultActive));
+    }
+
     async function applySelectedChars() {
         const chosen = state.discoveredChars.filter(c => c.active).map(c => c.name);
         state.chars = chosen;
-        await loadPlayerWrapped(state.ckey, chosen);
+        await loadPlayerWrapped(state.ckey, isDefaultCkeySelection() ? [] : chosen);
         $("#chars-sync-status").text("✓ Обновлено");
         setTimeout(() => {
             if ($("#chars-sync-status").text() === "✓ Обновлено") {
@@ -1272,16 +1276,20 @@
 
         const presetSet = new Set((presetChars || []).map(s => s.toLowerCase()));
         const hasPreset = presetSet.size > 0;
-        state.discoveredChars = (disc.characters || []).map(ch => ({
-            name: ch.name,
-            shifts: ch.shifts_in_year,
-            totalShifts: ch.total_shifts,
-            active: hasPreset ? presetSet.has(ch.name.toLowerCase()) : Boolean(ch.selected_by_default && ch.shifts_in_year > 0),
-        }));
+        state.discoveredChars = (disc.characters || []).map(ch => {
+            const defaultActive = Boolean(ch.selected_by_default && ch.shifts_in_year > 0);
+            return {
+                name: ch.name,
+                shifts: ch.shifts_in_year,
+                totalShifts: ch.total_shifts,
+                defaultActive,
+                active: hasPreset ? presetSet.has(ch.name.toLowerCase()) : defaultActive,
+            };
+        });
 
         for (const p of (presetChars || [])) {
             if (!state.discoveredChars.some(c => c.name.toLowerCase() === p.toLowerCase())) {
-                state.discoveredChars.unshift({ name: p, shifts: null, active: true, custom: true });
+                state.discoveredChars.unshift({ name: p, shifts: null, defaultActive: false, active: true, custom: true });
             }
         }
 
@@ -1289,7 +1297,7 @@
         renderCharChips();
         $("#chars-bar-title").html(`Персонажи <b>${esc(state.ckey)}</b>:`);
         $("#player-chars-bar").removeClass("d-none");
-        await loadPlayerWrapped(state.ckey, state.chars);
+        await loadPlayerWrapped(state.ckey, isDefaultCkeySelection() ? [] : state.chars);
     }
 
     function renderCharChips() {
@@ -4508,7 +4516,7 @@
             const res = await postJSON("/api/wrapped/player/announces", {
                 year,
                 ckey: d.ckey || "",
-                chars: Array.isArray(d.characters) ? d.characters : [],
+                chars: (d.ckey && isDefaultCkeySelection()) ? [] : (Array.isArray(d.characters) ? d.characters : []),
                 kind,
                 offset,
                 limit,
