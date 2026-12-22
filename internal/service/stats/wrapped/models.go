@@ -745,11 +745,12 @@ type DamageBreakdown struct {
 
 // PlayerDeathMapLayer holds Z=2 personal death points for a single station map.
 type PlayerDeathMapLayer struct {
-	MapKey      string      `json:"map_key"`
-	Title       string      `json:"title"`
-	ImageURL    string      `json:"image_url"`
-	TotalDeaths int         `json:"total_deaths"`
-	Points      []HeatPoint `json:"points"`
+	MapKey      string        `json:"map_key"`
+	Title       string        `json:"title"`
+	ImageURL    string        `json:"image_url"`
+	TotalDeaths int           `json:"total_deaths"`
+	Points      []HeatPoint   `json:"points"`
+	Hotspots    []HotspotZone `json:"hotspots"`
 }
 
 // PlayerDeathDossier holds personal death & Nemesis stats.
