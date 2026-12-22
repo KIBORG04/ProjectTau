@@ -8,10 +8,14 @@
 
 ```sh
 go test -count=1 -skip Integration ./internal/controller ./internal/errodb ./internal/service/stats/wrapped
+go test -count=1 -run "TestMapTiles" ./internal/controller
 go build ./internal/controller ./internal/service/stats/wrapped
+node --check web/static/scripts/map-tiles.js
 node --check web/static/scripts/wrapped.js
 node --check web/static/scripts/personnel.js
-node --test web/tests/personnel.test.cjs
+node --test web/tests/map-tiles.test.cjs web/tests/personnel.test.cjs
+python -m py_compile scripts/generate_map_tiles.py
+docker compose config --quiet
 git diff --check
 ```
 

@@ -3,6 +3,7 @@ version: "3.7"
 volumes:
   stats_data:
   online_stats_state:
+  map_tiles_data:
 
 services:
   db:
@@ -37,7 +38,17 @@ services:
     volumes:
       - stats_data:/usr/src/taustats/web/static/data
       - ./config:/usr/src/taustats/config:ro
+      - map_tiles_data:/usr/src/taustats/data/map_tiles:ro
     restart: always
+
+  map_tiles_generator:
+    build:
+      context: .
+      target: map_tiles_generator
+    container_name: map_tiles_generator
+    volumes:
+      - map_tiles_data:/usr/src/taustats/data/map_tiles
+    restart: "no"
 
   online_stats_worker:
     build: .

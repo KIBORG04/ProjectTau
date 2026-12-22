@@ -162,6 +162,8 @@ func initializeRoutes() {
 		base.GET("/player/:name", GET(PlayerStatisticGET))
 
 		base.GET("/wrapped", GET(WrappedGET))
+
+		base.GET("/map-tiles/*filepath", serveMapTile)
 	}
 
 	apiRoute := base.Group("/api")

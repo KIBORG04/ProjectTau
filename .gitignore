@@ -17,3 +17,6 @@ config/erro_stats/
 
 # Local raw ERRO CSV dumps for offline/dev testing
 config/erro_csv/
+
+# Offline-rendered station map tiles
+data/map_tiles/

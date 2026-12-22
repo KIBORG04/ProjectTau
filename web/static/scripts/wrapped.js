@@ -34,6 +34,7 @@
         playerHeatmapActiveHotspot: -1,
         charts: {},
         nanomapCache: {},
+        mapTilesManifest: null,
         phraseDeck: [],
         srvAwardsFilter: "all",
         srvAwardsQuery: "",
@@ -65,6 +66,111 @@
 
     const srvCam = createHeatmapCam("srv");
     const plrCam = createHeatmapCam("plr");
+    const mapTileCache = typeof createTileImageCache === "function" ? createTileImageCache(96) : null;
+    let srvRedrawRaf = 0;
+    let plrRedrawRaf = 0;
+
+    function activeTileMap(mapKey, year) {
+        if (typeof resolveTileMapFromManifest !== "function" || !state.mapTilesManifest) return null;
+        return resolveTileMapFromManifest(state.mapTilesManifest, mapKey, year);
+    }
+
+    function activeProjection(tileMap) {
+        if (typeof createMapProjection === "function") {
+            return createMapProjection(!!tileMap);
+        }
+        return {
+            isTiled: false,
+            tileLeft: tx => tx * 4 - 5,
+            tileTop: ty => 1025 - ty * 4,
+            tileCenterX: tx => tx * 4 - 3,
+            tileCenterY: ty => 1027 - ty * 4,
+            toTileX: mx => Math.max(1, Math.min(255, Math.floor((mx + 5) / 4))),
+            toTileY: my => Math.max(1, Math.min(255, Math.floor((1029 - my - 1e-6) / 4))),
+            blastX: tx => tx - 0.75,
+            blastY: ty => 256.75 - ty,
+        };
+    }
+
+    function scheduleSrvMapRedraw() {
+        if (srvRedrawRaf) return;
+        srvRedrawRaf = requestAnimationFrame(() => {
+            srvRedrawRaf = 0;
+            if (state.serverData?.heatmap) {
+                drawServerHeatmapFrame(getServerHeatmapViewData(state.serverData.heatmap));
+            }
+        });
+    }
+
+    function schedulePlrMapRedraw() {
+        if (plrRedrawRaf) return;
+        plrRedrawRaf = requestAnimationFrame(() => {
+            plrRedrawRaf = 0;
+            if (state.playerData?.deaths) {
+                const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                if (pm.points?.length) {
+                    drawPlayerDeathMapFrame(pm.points, pm.image_url, pm.title, pm.map_key, getPlayerDeathMapHotspots(pm));
+                }
+            }
+        });
+    }
+
+    function formatTileMapMeta(tileMap) {
+        if (!tileMap) return "";
+        const parts = ["Рендер из исходников TauCetiClassic"];
+        if (tileMap.date) parts.push(tileMap.date);
+        if (tileMap.commit) parts.push(`#${tileMap.commit}`);
+        return parts.join(" · ");
+    }
+
+    function drawBaseMapLayer(ctx, cam, img, tileMap, onTileLoaded) {
+        ctx.fillStyle = "#050a10";
+        ctx.fillRect(0, 0, 1024, 1024);
+
+        ctx.save();
+        ctx.imageSmoothingEnabled = !!tileMap && cam.viewSize > 512;
+        ctx.drawImage(img, cam.viewX, cam.viewY, cam.viewSize, cam.viewSize, 0, 0, 1024, 1024);
+        ctx.restore();
+
+        if (!tileMap || !mapTileCache || typeof chooseTileZoomLevel !== "function" || typeof visibleTileRange !== "function") {
+            return;
+        }
+        const targetZ = chooseTileZoomLevel(cam.viewSize, tileMap.maxZoom);
+        if (targetZ < 1) return;
+
+        const scale = 1024 / cam.viewSize;
+        const drawZoomLevel = (z, requestMissing) => {
+            const range = visibleTileRange(cam.viewX, cam.viewY, cam.viewSize, z);
+            for (let ty = range.ty0; ty <= range.ty1; ty++) {
+                for (let tx = range.tx0; tx <= range.tx1; tx++) {
+                    if (!tileMap.hasTile(z, tx, ty)) continue;
+                    const url = tileMap.tileUrl(z, tx, ty);
+                    const ready = mapTileCache.getReady(url);
+                    if (ready) {
+                        const x0 = Math.round((tx * range.span - cam.viewX) * scale);
+                        const y0 = Math.round((ty * range.span - cam.viewY) * scale);
+                        const x1 = Math.round(((tx + 1) * range.span - cam.viewX) * scale);
+                        const y1 = Math.round(((ty + 1) * range.span - cam.viewY) * scale);
+                        const dw = x1 - x0;
+                        const dh = y1 - y0;
+                        if (dw <= 0 || dh <= 0) continue;
+                        ctx.save();
+                        ctx.imageSmoothingEnabled = dw < tileMap.tileSize;
+                        ctx.drawImage(ready, x0, y0, dw, dh);
+                        ctx.restore();
+                    } else if (requestMissing) {
+                        mapTileCache.request(url, onTileLoaded);
+                    }
+                }
+            }
+        };
+
+        // Progressive LOD: paint cached parent tiles first so zooming never flashes blurry z=0.
+        if (targetZ > 1) {
+            drawZoomLevel(targetZ - 1, false);
+        }
+        drawZoomLevel(targetZ, true);
+    }
 
     const rootEl = document.getElementById("wrapped-app");
     if (!rootEl) return;
@@ -268,10 +374,14 @@
         const capped = canCap && preferCap;
         const radius = (blast, key, limit) => capped ? Math.min(blast[key], limit) : blast[key];
         const mapped = !!b.image_url;
+        const mapKey = mapped && typeof mapKeyFromMapName === "function" ? mapKeyFromMapName(b.map) : "";
+        const tileMap = mapped && mapKey ? activeTileMap(mapKey, state.serverData?.year || state.year) : null;
+        const proj = activeProjection(tileMap);
+        const blastImgUrl = tileMap ? tileMap.overviewUrl : b.image_url;
         const outer = Math.max(...zones.map(([, key,, limit]) => radius(b, key, limit)), 1);
         const span = Math.max(20, outer * 2.18);
-        const x = mapped ? b.x - .75 : 128;
-        const y = mapped ? 256.75 - b.y : 128;
+        const x = mapped ? proj.blastX(b.x) : 128;
+        const y = mapped ? proj.blastY(b.y) : 128;
         // The inner, more destructive zone wins when multiple circles coincide.
         const rings = new Map();
         for (const [, key, color, limit] of [...zones].reverse()) {
@@ -305,7 +415,7 @@
         <div class="blast-layout">
             <div class="blast-map">
                 <svg viewBox="${fit ? whole : view}" role="img" aria-label="Эпицентр и радиусы ${capped ? "со стандартным лимитом" : "из журнала"}">
-                    ${mapped ? `<image href="${esc(b.image_url)}" width="256" height="256"/>` : ""}
+                    ${mapped ? `<image href="${esc(blastImgUrl)}" width="256" height="256"/>` : ""}
                     ${circles}
                     <g transform="translate(${x} ${y}) scale(${fit ? 1 : span / 256})" stroke="white" fill="none">
                         <circle r="4" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
@@ -394,8 +504,9 @@
         return state.charts[id];
     }
 
-    function loadNanomap(url, cb) {
-        const target = url || "/web/static/images/nanomap_exodus_1.png";
+    function loadNanomap(url, cb, fallbackUrl) {
+        const defaultUrl = "/web/static/images/nanomap_exodus_1.png";
+        const target = url || fallbackUrl || defaultUrl;
         const cached = state.nanomapCache[target];
         if (cached && cached.complete && cached.naturalWidth > 0) {
             cb(cached);
@@ -407,11 +518,44 @@
             cb(img);
         };
         img.onerror = function () {
-            if (target !== "/web/static/images/nanomap_exodus_1.png") {
-                loadNanomap("/web/static/images/nanomap_exodus_1.png", cb);
+            const next = fallbackUrl && fallbackUrl !== target ? fallbackUrl : defaultUrl;
+            if (target !== next) {
+                loadNanomap(next, cb, next === defaultUrl ? "" : defaultUrl);
             }
         };
         img.src = target;
+    }
+
+    async function loadMapTilesManifest() {
+        try {
+            const manifest = await $.getJSON("/map-tiles/manifest.json");
+            if (manifest && typeof manifest === "object" && manifest.maps && Object.keys(manifest.maps).length > 0) {
+                state.mapTilesManifest = manifest;
+                if (state.serverData?.heatmap) {
+                    const srvLayer = getActiveHeatmapLayer(state.serverData.heatmap);
+                    const srvTileMap = activeTileMap(srvLayer.map_key, state.serverData.year || state.year);
+                    if (srvTileMap) {
+                        const atBase = srvCam.viewSize >= srvCam.baseSize - 1;
+                        srvCam.setMap(srvLayer.map_key, atBase, srvTileMap);
+                    }
+                    renderServerHeatmap(state.serverData.heatmap);
+                    if (state.serverData.chaos_economy) renderBlast(state.serverData.chaos_economy);
+                }
+                if (state.playerData?.deaths) {
+                    const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                    if (pm.points?.length) {
+                        const plrTileMap = activeTileMap(pm.map_key, state.playerData.year || state.year);
+                        if (plrTileMap) {
+                            const atBase = plrCam.viewSize >= plrCam.baseSize - 1;
+                            plrCam.setMap(pm.map_key, atBase, plrTileMap);
+                        }
+                        renderPlayerDeathMap(pm.points, pm.image_url, pm.title, pm.map_key, getPlayerDeathMapHotspots(pm));
+                    }
+                }
+            }
+        } catch (e) {
+            // Silent fallback to static nanomap PNGs.
+        }
     }
 
     const LOADING_PHRASE_INTERVAL_MS = 3500;
@@ -635,6 +779,7 @@
         }
 
         bindEvents();
+        loadMapTilesManifest();
         await loadYears();
         syncModeButtons();
 
@@ -889,7 +1034,8 @@
             if (!key || key === state.heatmapMapKey) return;
             state.heatmapMapKey = key;
             state.heatmapActiveHotspot = -1;
-            srvCam.setMap(key, true);
+            const srvTileMap = activeTileMap(key, state.serverData?.year || state.year);
+            srvCam.setMap(key, true, srvTileMap);
             if (state.serverData) {
                 renderServerHeatmap(state.serverData.heatmap);
                 renderServerSurvivalBriefing(state.serverData);
@@ -907,8 +1053,9 @@
             const zones = layer?.safety?.safe_zones || [];
             setHeatmapLayer("safety");
             if (zones.length > 0) {
+                const srvTileMap = activeTileMap(layer.map_key, state.serverData.year || state.year);
                 state.heatmapActiveHotspot = 0;
-                srvCam.zoomToTile(zones[0].x, zones[0].y, 240);
+                srvCam.zoomToTile(zones[0].x, zones[0].y, srvTileMap ? 160 : 240, srvTileMap);
                 renderServerHeatmap(state.serverData.heatmap);
             }
             const consoleEl = document.querySelector(".heatmap-console");
@@ -920,11 +1067,13 @@
             const y = parseInt($(this).data("y"), 10);
             const sf = $(this).data("subfilter") || "all";
             if (!x || !y || !state.serverData) return;
+            const layer = getActiveHeatmapLayer(state.serverData.heatmap);
+            const srvTileMap = activeTileMap(layer.map_key, state.serverData.year || state.year);
             state.heatmapMode = "safety";
             state.heatmapSubFilter = sf;
             state.heatmapActiveHotspot = -1;
             syncHeatmapLayerButtons("safety");
-            srvCam.zoomToTile(x, y, 220);
+            srvCam.zoomToTile(x, y, srvTileMap ? 160 : 220, srvTileMap);
             renderServerHeatmap(state.serverData.heatmap);
             const consoleEl = document.querySelector(".heatmap-console");
             if (consoleEl) consoleEl.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -952,8 +1101,9 @@
             const ctxData = getServerHeatmapViewData(state.serverData.heatmap);
             const h = ctxData.hotspots[idx];
             if (!h) return;
+            const srvTileMap = activeTileMap(ctxData.layer.map_key, state.serverData.year || state.year);
             state.heatmapActiveHotspot = idx;
-            srvCam.zoomToTile(h.x, h.y, 240);
+            srvCam.zoomToTile(h.x, h.y, srvTileMap ? 160 : 240, srvTileMap);
             renderServerHeatmap(state.serverData.heatmap);
         });
 
@@ -962,7 +1112,8 @@
             if (!key || key === state.playerHeatmapMapKey) return;
             state.playerHeatmapMapKey = key;
             state.playerHeatmapActiveHotspot = -1;
-            plrCam.setMap(key, true);
+            const plrTileMap = activeTileMap(key, state.playerData?.year || state.year);
+            plrCam.setMap(key, true, plrTileMap);
             if (state.playerData) {
                 const pm = getActivePlayerDeathMap(state.playerData.deaths);
                 const hotspots = getPlayerDeathMapHotspots(pm);
@@ -979,8 +1130,9 @@
             const hotspots = getPlayerDeathMapHotspots(pm);
             const h = hotspots[idx];
             if (!h) return;
+            const plrTileMap = activeTileMap(pm.map_key, state.playerData.year || state.year);
             state.playerHeatmapActiveHotspot = idx;
-            plrCam.zoomToTile(h.x, h.y, 240);
+            plrCam.zoomToTile(h.x, h.y, plrTileMap ? 160 : 240, plrTileMap);
             renderPlayerDeathMapControls(state.playerData.deaths, pm);
             renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
         });
@@ -1000,11 +1152,14 @@
         bindHeatmapCanvasInteraction("#srv-heatmap-canvas", "#srv-hm-wrap", "#srv-hm-tooltip", srvCam, () => {
             if (!state.serverData) return { pts: [], unit: "смертей", redraw: null };
             const view = getServerHeatmapViewData(state.serverData.heatmap);
+            const tileMap = activeTileMap(view.layer.map_key, state.serverData.year || state.year);
             return {
                 pts: view.pts,
                 unit: view.unit,
                 mode: view.mode,
                 layer: view.layer,
+                tileMap,
+                hullKey: tileMap ? `${view.layer.map_key}:${tileMap.revId}` : view.layer.map_key,
                 redraw: () => drawServerHeatmapFrame(view),
             };
         });
@@ -1014,10 +1169,13 @@
             const pm = getActivePlayerDeathMap(state.playerData.deaths);
             const pmHotspots = getPlayerDeathMapHotspots(pm);
             const srvMapLayer = (state.serverData?.heatmap?.maps || []).find(m => m.map_key === pm.map_key);
+            const tileMap = activeTileMap(pm.map_key, state.playerData.year || state.year);
             return {
                 pts: pm.points || [],
                 unit: "смертей",
                 isPersonal: true,
+                tileMap,
+                hullKey: tileMap ? `${pm.map_key}:${tileMap.revId}` : pm.map_key,
                 layer: {
                     hotspots: pmHotspots,
                     death_hotspots: srvMapLayer?.death_hotspots,
@@ -1723,7 +1881,7 @@
         "Revolutionary": "Революционер",
         "Abductor": "Абдуктор",
         "Blob": "Блоб",
-        "Shadowling": "Тенеморф",
+        "Shadowling": "Тенелинг",
         "Ninja": "Ниндзя",
         "Operative": "Ядерный оперативник",
         "Raider": "Рейдер Воксов",
@@ -2876,34 +3034,40 @@
     const stationHullMaskCache = {};
     const safetyOverlayCache = new WeakMap();
 
-    function getStationHullMask(img, mapKey) {
-        if (!img || !mapKey) return null;
-        if (stationHullMaskCache[mapKey]) return stationHullMaskCache[mapKey];
+    function getStationHullMask(img, cacheKey, isTiled) {
+        if (!img || !cacheKey) return null;
+        if (stationHullMaskCache[cacheKey]) return stationHullMaskCache[cacheKey];
         try {
+            const proj = activeProjection(isTiled);
             const off = document.createElement("canvas");
             off.width = 1024;
             off.height = 1024;
             const octx = off.getContext("2d");
             octx.drawImage(img, 0, 0, 1024, 1024);
             const data = octx.getImageData(0, 0, 1024, 1024).data;
-            const bgR = data[0], bgG = data[1], bgB = data[2];
+            const bgR = data[0], bgG = data[1], bgB = data[2], bgA = data[3];
+            const useAlpha = bgA < 20;
 
             const raw = new Uint8Array(256 * 256);
             for (let tx = 1; tx <= 255; tx++) {
-                const pxBase = tx * 4 - 5;
+                const pxBase = proj.tileLeft(tx);
                 for (let ty = 1; ty <= 255; ty++) {
-                    const pyBase = 1025 - ty * 4;
+                    const pyBase = proj.tileTop(ty);
                     let nonBg = 0;
                     for (let dx = 0; dx < 4; dx++) {
                         const px = Math.max(0, Math.min(1023, pxBase + dx));
                         for (let dy = 0; dy < 4; dy++) {
                             const py = Math.max(0, Math.min(1023, pyBase + dy));
                             const idx = (py * 1024 + px) * 4;
-                            const diff = Math.abs(data[idx] - bgR) + Math.abs(data[idx + 1] - bgG) + Math.abs(data[idx + 2] - bgB);
-                            if (diff > 12) nonBg++;
+                            if (useAlpha) {
+                                if (data[idx + 3] > 20) nonBg++;
+                            } else {
+                                const diff = Math.abs(data[idx] - bgR) + Math.abs(data[idx + 1] - bgG) + Math.abs(data[idx + 2] - bgB);
+                                if (diff > 12) nonBg++;
+                            }
                         }
                     }
-                    if (nonBg >= 8) raw[(tx << 8) | ty] = 1;
+                    if (nonBg >= (useAlpha ? 6 : 8)) raw[(tx << 8) | ty] = 1;
                 }
             }
 
@@ -2934,20 +3098,22 @@
 
             const mainHull = new Uint8Array(256 * 256);
             for (let i = 0; i < bestComp.length; i++) mainHull[bestComp[i]] = 1;
-            stationHullMaskCache[mapKey] = mainHull;
+            stationHullMaskCache[cacheKey] = mainHull;
             return mainHull;
         } catch (e) {
             return null;
         }
     }
 
-    function getOrBuildSafetyOverlay(img, layer, subFilter, style) {
+    function getOrBuildSafetyOverlay(img, layer, subFilter, style, tileMap) {
         if (!img || !layer) return null;
-        const hull = getStationHullMask(img, layer.map_key);
+        const hullKey = tileMap ? `${layer.map_key}:${tileMap.revId}` : layer.map_key;
+        const proj = activeProjection(tileMap);
+        const hull = getStationHullMask(img, hullKey, !!tileMap);
         if (!hull) return null;
 
         let byKey = safetyOverlayCache.get(layer);
-        const cacheKey = `${subFilter}:${style}`;
+        const cacheKey = `${subFilter}:${style}:${tileMap ? tileMap.revId : "nano"}`;
         if (byKey && byKey[cacheKey]) return byKey[cacheKey];
         if (!byKey) {
             byKey = {};
@@ -3005,7 +3171,7 @@
         const octx = off.getContext("2d");
 
         for (let tx = 1; tx <= 255; tx++) {
-            const rx = tx * 4 - 5;
+            const rx = proj.tileLeft(tx);
             for (let ty = 1; ty <= 255; ty++) {
                 const k = (tx << 8) | ty;
                 if (!hull[k]) continue;
@@ -3026,7 +3192,7 @@
                 }
                 if (fill) {
                     octx.fillStyle = fill;
-                    octx.fillRect(rx, 1025 - ty * 4, 4, 4);
+                    octx.fillRect(rx, proj.tileTop(ty), 4, 4);
                 }
             }
         }
@@ -3041,6 +3207,9 @@
             prefix,
             frameMode: "station",
             mapKey: "box",
+            revId: "",
+            crop: null,
+            minViewSize: 128,
             viewX: 44,
             viewY: 176,
             viewSize: 780,
@@ -3048,17 +3217,23 @@
             hoverTile: null,
             dragging: false,
             dragMoved: false,
-            getBaseCrop(mapKey) {
+            getBaseCrop(mapKey, tileMap) {
+                if (tileMap && tileMap.crop) return tileMap.crop;
+                if (this.crop && this.mapKey === mapKey) return this.crop;
                 return STATION_CROP_BOUNDS[mapKey] || { x: 0, y: 0, size: 1024 };
             },
             clamp() {
-                this.viewSize = Math.max(128, Math.min(1024, this.viewSize));
+                const minSz = this.minViewSize || 128;
+                this.viewSize = Math.max(minSz, Math.min(1024, this.viewSize));
                 this.viewX = Math.max(0, Math.min(1024 - this.viewSize, this.viewX));
                 this.viewY = Math.max(0, Math.min(1024 - this.viewSize, this.viewY));
             },
-            setMap(mapKey, resetView) {
+            setMap(mapKey, resetView, tileMap) {
                 this.mapKey = mapKey || "box";
-                const crop = this.getBaseCrop(this.mapKey);
+                this.revId = tileMap ? tileMap.revId : "";
+                this.crop = tileMap && tileMap.crop ? tileMap.crop : null;
+                this.minViewSize = tileMap ? 48 : 128;
+                const crop = this.getBaseCrop(this.mapKey, tileMap);
                 this.baseSize = this.frameMode === "full" ? 1024 : crop.size;
                 if (resetView) {
                     if (this.frameMode === "full") {
@@ -3072,23 +3247,28 @@
                     }
                     this.hoverTile = null;
                     this.syncUI();
+                } else {
+                    this.clamp();
                 }
             },
             setFrameMode(mode) {
                 this.frameMode = mode;
-                this.setMap(this.mapKey, true);
+                this.setMap(this.mapKey, true, this.revId ? { revId: this.revId, crop: this.crop } : null);
             },
-            zoomToTile(tileX, tileY, targetSize) {
-                const cx = tileX * 4 - 3;
-                const cy = 1027 - tileY * 4;
-                this.viewSize = Math.max(128, Math.min(1024, targetSize || 240));
+            zoomToTile(tileX, tileY, targetSize, tileMap) {
+                const proj = activeProjection(tileMap !== undefined ? tileMap : !!this.revId);
+                const cx = proj.tileCenterX(tileX);
+                const cy = proj.tileCenterY(tileY);
+                const minSz = this.minViewSize || 128;
+                this.viewSize = Math.max(minSz, Math.min(1024, targetSize || (this.revId ? 160 : 240)));
                 this.viewX = cx - this.viewSize / 2;
                 this.viewY = cy - this.viewSize / 2;
                 this.clamp();
                 this.syncUI();
             },
             zoomAt(normX, normY, factor) {
-                const nextSize = Math.max(128, Math.min(1024, this.viewSize * factor));
+                const minSz = this.minViewSize || 128;
+                const nextSize = Math.max(minSz, Math.min(1024, this.viewSize * factor));
                 const anchorX = this.viewX + normX * this.viewSize;
                 const anchorY = this.viewY + normY * this.viewSize;
                 this.viewSize = nextSize;
@@ -3135,10 +3315,11 @@
         });
     }
 
-    function getOrBuildHeatmapOverlay(pts, mode, style) {
+    function getOrBuildHeatmapOverlay(pts, mode, style, isTiled) {
         if (!pts || pts.length === 0) return null;
+        const proj = activeProjection(isTiled);
         let byStyle = heatmapOverlayCache.get(pts);
-        const cacheKey = `${mode}:${style}`;
+        const cacheKey = `${mode}:${style}:${isTiled ? "dmm" : "nano"}`;
         if (byStyle && byStyle[cacheKey]) {
             return byStyle[cacheKey];
         }
@@ -3171,7 +3352,7 @@
                 }
                 const idx = Math.max(1, Math.min(255, Math.round(t * 255))) * 4;
                 octx.fillStyle = `rgba(${lut[idx]}, ${lut[idx + 1]}, ${lut[idx + 2]}, ${(lut[idx + 3] / 255).toFixed(3)})`;
-                octx.fillRect(p.x * 4 - 5, 1025 - p.y * 4, 4, 4);
+                octx.fillRect(proj.tileLeft(p.x), proj.tileTop(p.y), 4, 4);
             }
             const res = { canvas: off };
             byStyle[cacheKey] = res;
@@ -3187,8 +3368,8 @@
         for (let i = 0; i < pts.length; i++) {
             const p = pts[i];
             if (p.x < 1 || p.x > 255 || p.y < 1 || p.y > 255 || p.count <= 0) continue;
-            const cx = p.x * 4 - 3;
-            const cy = 1027 - p.y * 4;
+            const cx = proj.tileCenterX(p.x);
+            const cy = proj.tileCenterY(p.y);
             const w = Math.log2(1 + p.count);
 
             const x0 = Math.max(0, cx - R);
@@ -3207,8 +3388,8 @@
             }
 
             // Crisp tile core boost so exact corridors and doorways stay legible
-            const tx0 = Math.max(0, p.x * 4 - 5);
-            const ty0 = Math.max(0, 1025 - p.y * 4);
+            const tx0 = Math.max(0, proj.tileLeft(p.x));
+            const ty0 = Math.max(0, proj.tileTop(p.y));
             const tx1 = Math.min(1023, tx0 + 3);
             const ty1 = Math.min(1023, ty0 + 3);
             const coreBoost = 0.38 * w;
@@ -3387,16 +3568,17 @@
         return chosen;
     }
 
-    function drawTacticalGrid(ctx, cam) {
+    function drawTacticalGrid(ctx, cam, proj) {
+        const p = proj || activeProjection(false);
         const scale = 1024 / cam.viewSize;
         ctx.save();
         ctx.strokeStyle = "rgba(119, 205, 255, 0.10)";
         ctx.lineWidth = 1;
         ctx.fillStyle = "rgba(147, 197, 253, 0.45)";
         ctx.font = "600 13px Consolas, monospace";
-        const step = cam.viewSize <= 360 ? 10 : 25;
+        const step = cam.viewSize <= 140 ? 5 : (cam.viewSize <= 360 ? 10 : 25);
         for (let t = step; t <= 250; t += step) {
-            const mx = t * 4 - 3;
+            const mx = p.tileCenterX(t);
             const sx = (mx - cam.viewX) * scale;
             if (sx >= 0 && sx <= 1024) {
                 ctx.beginPath();
@@ -3406,7 +3588,7 @@
                 ctx.textAlign = "center";
                 ctx.fillText(String(t), sx, 16);
             }
-            const my = 1027 - t * 4;
+            const my = p.tileCenterY(t);
             const sy = (my - cam.viewY) * scale;
             if (sy >= 0 && sy <= 1024) {
                 ctx.beginPath();
@@ -3420,15 +3602,16 @@
         ctx.restore();
     }
 
-    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx, pinScale = 1) {
+    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx, pinScale = 1, proj = null) {
         if (!hotspots || hotspots.length === 0) return;
+        const p = proj || activeProjection(false);
         const scale = 1024 / cam.viewSize;
         const s = pinScale || 1;
         const accent = mode === "safety" ? "#34d399" : (mode === "explosions" ? "#fbbf24" : (mode === "emps" ? "#38bdf8" : "#f87171"));
         ctx.save();
         hotspots.forEach((h, idx) => {
-            const mx = h.x * 4 - 3;
-            const my = 1027 - h.y * 4;
+            const mx = p.tileCenterX(h.x);
+            const my = p.tileCenterY(h.y);
             const sx = (mx - cam.viewX) * scale;
             const sy = (my - cam.viewY) * scale;
             const margin = Math.round(30 * s);
@@ -3478,11 +3661,12 @@
         ctx.restore();
     }
 
-    function drawHoverTileHighlight(ctx, cam) {
+    function drawHoverTileHighlight(ctx, cam, proj) {
         if (!cam.hoverTile) return;
+        const p = proj || activeProjection(false);
         const scale = 1024 / cam.viewSize;
-        const tx = (cam.hoverTile.x * 4 - 5 - cam.viewX) * scale;
-        const ty = (1025 - cam.hoverTile.y * 4 - cam.viewY) * scale;
+        const tx = (p.tileLeft(cam.hoverTile.x) - cam.viewX) * scale;
+        const ty = (p.tileTop(cam.hoverTile.y) - cam.viewY) * scale;
         const size = Math.max(4, 4 * scale);
         ctx.save();
         ctx.strokeStyle = "#38bdf8";
@@ -3877,32 +4061,42 @@
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
         const { layer, mode, subFilter, pts, hotspots } = view;
+        const activeYear = state.serverData?.year || state.year;
+        const tileMap = activeTileMap(layer.map_key, activeYear);
+        const proj = activeProjection(tileMap);
+        const imgUrl = tileMap ? tileMap.overviewUrl : layer.image_url;
+        const nextRevId = tileMap ? tileMap.revId : "";
 
-        loadNanomap(layer.image_url, img => {
-            ctx.fillStyle = "#050a10";
+        if (srvCam.mapKey !== layer.map_key || srvCam.revId !== nextRevId) {
+            const atBase = srvCam.mapKey !== layer.map_key || srvCam.viewSize >= srvCam.baseSize - 1;
+            srvCam.setMap(layer.map_key, atBase, tileMap);
+        }
+
+        const meta = formatTileMapMeta(tileMap);
+        if (meta) $("#hm-map-title").attr("title", meta);
+        else $("#hm-map-title").removeAttr("title");
+
+        loadNanomap(imgUrl, img => {
+            const usedTileMap = tileMap && img.src.includes(tileMap.overviewUrl) ? tileMap : null;
+            const usedProj = activeProjection(usedTileMap);
+            drawBaseMapLayer(ctx, srvCam, img, usedTileMap, scheduleSrvMapRedraw);
+
+            ctx.fillStyle = usedTileMap && srvCam.viewSize <= 384 ? "rgba(4, 9, 16, 0.14)" : "rgba(4, 9, 16, 0.24)";
             ctx.fillRect(0, 0, 1024, 1024);
 
-            ctx.save();
-            ctx.imageSmoothingEnabled = false;
-            ctx.drawImage(img, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
-            ctx.restore();
-
-            ctx.fillStyle = "rgba(4, 9, 16, 0.24)";
-            ctx.fillRect(0, 0, 1024, 1024);
-
-            drawTacticalGrid(ctx, srvCam);
+            drawTacticalGrid(ctx, srvCam, usedProj);
 
             if (mode === "safety") {
-                const safetyOverlay = getOrBuildSafetyOverlay(img, layer, subFilter, state.heatmapStyle);
+                const safetyOverlay = getOrBuildSafetyOverlay(img, layer, subFilter, state.heatmapStyle, usedTileMap);
                 if (safetyOverlay) {
                     ctx.save();
                     ctx.imageSmoothingEnabled = state.heatmapStyle === "heat";
                     ctx.drawImage(safetyOverlay.canvas, srvCam.viewX, srvCam.viewY, srvCam.viewSize, srvCam.viewSize, 0, 0, 1024, 1024);
                     ctx.restore();
                 }
-                drawHoverTileHighlight(ctx, srvCam);
+                drawHoverTileHighlight(ctx, srvCam, usedProj);
                 if (state.heatmapShowPins) {
-                    drawHotspotPins(ctx, srvCam, hotspots, "safety", state.heatmapActiveHotspot);
+                    drawHotspotPins(ctx, srvCam, hotspots, "safety", state.heatmapActiveHotspot, 1, usedProj);
                 }
                 srvCam.syncUI();
                 return;
@@ -3917,7 +4111,7 @@
                 return;
             }
 
-            const overlay = getOrBuildHeatmapOverlay(pts, mode, state.heatmapStyle);
+            const overlay = getOrBuildHeatmapOverlay(pts, mode, state.heatmapStyle, !!usedTileMap);
             if (overlay) {
                 ctx.save();
                 ctx.imageSmoothingEnabled = state.heatmapStyle === "heat";
@@ -3925,12 +4119,12 @@
                 ctx.restore();
             }
 
-            drawHoverTileHighlight(ctx, srvCam);
+            drawHoverTileHighlight(ctx, srvCam, usedProj);
             if (state.heatmapShowPins) {
-                drawHotspotPins(ctx, srvCam, hotspots, mode, state.heatmapActiveHotspot);
+                drawHotspotPins(ctx, srvCam, hotspots, mode, state.heatmapActiveHotspot, 1, usedProj);
             }
             srvCam.syncUI();
-        });
+        }, layer.image_url);
     }
 
     function renderServerHeatmap(hm) {
@@ -4115,11 +4309,12 @@
             const normY = (e.clientY - rect.top) / rect.height;
             const mx = cam.viewX + normX * cam.viewSize;
             const my = cam.viewY + normY * cam.viewSize;
-            const tileX = Math.max(1, Math.min(255, Math.floor((mx + 5) / 4)));
-            const tileY = Math.max(1, Math.min(255, Math.floor((1029 - my - 1e-6) / 4)));
+            const ctxInfo = getContextFn();
+            const proj = activeProjection(ctxInfo.tileMap);
+            const tileX = proj.toTileX(mx);
+            const tileY = proj.toTileY(my);
 
             const prevTile = cam.hoverTile;
-            const ctxInfo = getContextFn();
             if (!prevTile || prevTile.x !== tileX || prevTile.y !== tileY) {
                 cam.hoverTile = { x: tileX, y: tileY };
                 if (ctxInfo.redraw) ctxInfo.redraw();
@@ -4128,7 +4323,7 @@
             const lines = [];
             if (ctxInfo.mode === "safety" && ctxInfo.layer) {
                 const layer = ctxInfo.layer;
-                const hull = stationHullMaskCache[layer.map_key];
+                const hull = stationHullMaskCache[ctxInfo.hullKey || layer.map_key];
                 const inStation = !hull || hull[(tileX << 8) | tileY] === 1;
                 if (!inStation) {
                     lines.push(`(${tileX}, ${tileY}) — <span class="hm-muted">открытый космос</span>`);
@@ -4313,14 +4508,15 @@
         canvas.addEventListener("dblclick", function (e) {
             const rect = canvas.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) return;
-            if (cam.viewSize <= 220) {
+            const ctxInfo = getContextFn();
+            const resetThresh = ctxInfo.tileMap ? 96 : 220;
+            if (cam.viewSize <= resetThresh) {
                 cam.setFrameMode("station");
             } else {
                 const normX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                 const normY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
                 cam.zoomAt(normX, normY, 0.55);
             }
-            const ctxInfo = getContextFn();
             if (ctxInfo.redraw) ctxInfo.redraw();
         });
 
@@ -4845,7 +5041,8 @@
         const hasMap = !!activePlrMap.points?.length;
         if (hasMap) {
             const activePlrHotspots = getPlayerDeathMapHotspots(activePlrMap);
-            plrCam.setMap(activePlrMap.map_key, true);
+            const plrTileMap = activeTileMap(activePlrMap.map_key, d.year || state.year);
+            plrCam.setMap(activePlrMap.map_key, true, plrTileMap);
             $("#plr-deathmap-title").text(activePlrMap.title);
             renderPlayerDeathMapControls(d.deaths, activePlrMap);
             renderPlayerDeathMap(activePlrMap.points, activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key, activePlrHotspots);
@@ -5165,20 +5362,24 @@
         const canvas = document.getElementById("plr-deathmap-canvas");
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
-        loadNanomap(imgUrl, img => {
+        const activeYear = state.playerData?.year || state.year;
+        const tileMap = activeTileMap(mapKey, activeYear);
+        const targetUrl = tileMap ? tileMap.overviewUrl : imgUrl;
+
+        const meta = formatTileMapMeta(tileMap);
+        if (meta) $("#plr-deathmap-title").attr("title", meta);
+        else $("#plr-deathmap-title").removeAttr("title");
+
+        loadNanomap(targetUrl, img => {
             if (mapKey && mapKey !== state.playerHeatmapMapKey) return;
-            ctx.fillStyle = "#050a10";
+            const usedTileMap = tileMap && img.src.includes(tileMap.overviewUrl) ? tileMap : null;
+            const usedProj = activeProjection(usedTileMap);
+            drawBaseMapLayer(ctx, plrCam, img, usedTileMap, schedulePlrMapRedraw);
+
+            ctx.fillStyle = usedTileMap && plrCam.viewSize <= 384 ? "rgba(4, 9, 16, 0.16)" : "rgba(4, 9, 16, 0.28)";
             ctx.fillRect(0, 0, 1024, 1024);
 
-            ctx.save();
-            ctx.imageSmoothingEnabled = false;
-            ctx.drawImage(img, plrCam.viewX, plrCam.viewY, plrCam.viewSize, plrCam.viewSize, 0, 0, 1024, 1024);
-            ctx.restore();
-
-            ctx.fillStyle = "rgba(4, 9, 16, 0.28)";
-            ctx.fillRect(0, 0, 1024, 1024);
-
-            drawTacticalGrid(ctx, plrCam);
+            drawTacticalGrid(ctx, plrCam, usedProj);
 
             if (!pts || pts.length === 0) {
                 ctx.fillStyle = "rgba(255,255,255,0.85)";
@@ -5189,7 +5390,7 @@
                 return;
             }
 
-            const overlay = getOrBuildHeatmapOverlay(pts, "deaths", "heat");
+            const overlay = getOrBuildHeatmapOverlay(pts, "deaths", "heat", !!usedTileMap);
             if (overlay) {
                 ctx.save();
                 ctx.imageSmoothingEnabled = true;
@@ -5201,8 +5402,8 @@
             const scale = 1024 / plrCam.viewSize;
             const sortedAsc = pts.slice().sort((a, b) => a.count - b.count);
             for (const p of sortedAsc) {
-                const sx = (p.x * 4 - 3 - plrCam.viewX) * scale;
-                const sy = (1027 - p.y * 4 - plrCam.viewY) * scale;
+                const sx = (usedProj.tileCenterX(p.x) - plrCam.viewX) * scale;
+                const sy = (usedProj.tileCenterY(p.y) - plrCam.viewY) * scale;
                 if (sx < -20 || sx > 1044 || sy < -20 || sy > 1044) continue;
                 const r = Math.max(5.5, Math.min(13, 4.5 + Math.min(p.count, 6) * 0.95 + Math.sqrt(scale) * 1.1));
                 ctx.fillStyle = p.count > 1 ? "rgba(251, 191, 36, 0.92)" : "rgba(239, 68, 68, 0.86)";
@@ -5214,15 +5415,18 @@
                 ctx.stroke();
             }
 
-            drawHoverTileHighlight(ctx, plrCam);
-            drawHotspotPins(ctx, plrCam, hotspots, "deaths", state.playerHeatmapActiveHotspot, 1.45);
+            drawHoverTileHighlight(ctx, plrCam, usedProj);
+            drawHotspotPins(ctx, plrCam, hotspots, "deaths", state.playerHeatmapActiveHotspot, 1.45, usedProj);
             plrCam.syncUI();
-        });
+        }, imgUrl);
     }
 
     function renderPlayerDeathMap(pts, imgUrl, mapTitle, mapKey, hotspots) {
-        if (mapKey && plrCam.mapKey !== mapKey) {
-            plrCam.setMap(mapKey, true);
+        const tileMap = activeTileMap(mapKey, state.playerData?.year || state.year);
+        const nextRevId = tileMap ? tileMap.revId : "";
+        if (mapKey && (plrCam.mapKey !== mapKey || plrCam.revId !== nextRevId)) {
+            const atBase = plrCam.mapKey !== mapKey || plrCam.viewSize >= plrCam.baseSize - 1;
+            plrCam.setMap(mapKey, atBase, tileMap);
         }
         drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey, hotspots);
     }
