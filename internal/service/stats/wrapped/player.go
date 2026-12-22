@@ -2335,6 +2335,7 @@ func fillPlayerDeaths(db *gorm.DB, resp *PlayerWrappedResponse, variants []strin
 			ImageURL:    mImg,
 			TotalDeaths: totByMap[norm],
 			Points:      pts,
+			Hotspots:    buildPlayerDeathHotspots(mKey, pts, totByMap[norm], nil),
 		})
 	}
 	sort.Slice(deathMaps, func(i, j int) bool {
@@ -3420,12 +3421,42 @@ func fillPlayerRankingsAndBenchmarksScoped(year int, resp *PlayerWrappedResponse
 	}
 }
 
+func buildPlayerDeathHotspots(mapKey string, pts []HeatPoint, total int, erroCoords []ErroCoordLabel) []HotspotZone {
+	zones := BuildHotspotZones(pts, total, nil, nil)
+	if len(zones) == 0 {
+		return zones
+	}
+	mask := LoadStationMask(mapKey)
+	for i := range zones {
+		zones[i].AreaName = ResolveZoneLabel(mapKey, zones[i].X, zones[i].Y, erroCoords, mask)
+	}
+	return zones
+}
+
 func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 	if eb == nil {
 		return
 	}
 
-	// 1. Personal favorite station death rooms (excluding Deathmatch Arena)
+	// 1. Upgrade personal death map hotspot labels with live ERRO room coordinates when available
+	if len(eb.MapRoomCoords) > 0 && len(resp.Deaths.DeathMaps) > 0 {
+		for i := range resp.Deaths.DeathMaps {
+			dm := &resp.Deaths.DeathMaps[i]
+			if len(dm.Hotspots) == 0 {
+				continue
+			}
+			erroCoords := eb.MapRoomCoords[dm.Title]
+			if len(erroCoords) == 0 {
+				continue
+			}
+			mask := LoadStationMask(dm.MapKey)
+			for j := range dm.Hotspots {
+				dm.Hotspots[j].AreaName = ResolveZoneLabel(dm.MapKey, dm.Hotspots[j].X, dm.Hotspots[j].Y, erroCoords, mask)
+			}
+		}
+	}
+
+	// 2. Personal favorite station death rooms (excluding Deathmatch Arena)
 	if len(resp.Characters) > 0 && len(eb.CharDeathRooms) > 0 {
 		roomTotals := make(map[string]int)
 		seenChar := make(map[string]struct{}, len(resp.Characters))
@@ -3445,7 +3476,7 @@ func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 		resp.Deaths.TopDeathRooms = topMapCounts(roomTotals, 6)
 	}
 
-	// 2. Personal EORG Deathmatch Arena stats (matched by canonical ckey)
+	// 3. Personal EORG Deathmatch Arena stats (matched by canonical ckey)
 	if resp.Ckey != "" {
 		ck := NormalizeCkey(resp.Ckey)
 		if ap, ok := eb.ArenaPlayers[ck]; ok && (ap.Kills > 0 || ap.Deaths > 0) {

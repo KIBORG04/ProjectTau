@@ -3545,7 +3545,9 @@
     font-size: 0.69rem;
     line-height: 1.25;
     border: 1px solid transparent;
-    white-space: nowrap;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .hm-chip-peak {
@@ -3614,30 +3616,53 @@
 .hm-personal-spots {
     display: flex;
     flex-direction: column;
-    gap: 0.32rem;
     font-size: 0.74rem;
 }
 
-.hm-personal-spot-btn {
+.hm-personal-hotspots-title {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
-    align-items: center;
-    gap: 0.4rem;
-    width: 100%;
-    text-align: left;
-    background: rgba(13, 28, 45, 0.82);
-    border: 1px solid #2d4963;
-    border-radius: 2px;
-    padding: 0.28rem 0.5rem;
-    color: #dbeafe;
-    font-family: var(--archive-mono);
-    font-size: var(--fs-meta);
-    cursor: pointer;
+    align-items: baseline;
+    gap: 0.25rem 0.5rem;
+    margin-top: 0.25rem;
+    margin-bottom: 0.45rem;
 }
 
-.hm-personal-spot-btn:hover {
-    border-color: #38bdf8;
-    background: rgba(23, 47, 74, 0.95);
+.hm-sidebar-hint {
+    font-family: var(--archive-mono);
+    font-size: 0.68rem;
+    text-transform: none;
+    letter-spacing: 0;
+    color: #8fa9c2;
+}
+
+.hm-personal-spots .hm-hotspots-list {
+    gap: 0.34rem;
+}
+
+.hm-personal-spots .hm-hotspot-card {
+    padding: 0.38rem 0.54rem;
+}
+
+.hm-personal-spots .hm-hotspot-title {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.22rem 0.35rem;
+}
+
+.hm-personal-spots .hm-hotspot-stat {
+    align-self: flex-start;
+}
+
+.hm-personal-spots .hm-hotspot-bar {
+    margin-top: 0.3rem;
+}
+
+.hm-personal-spots .hm-chip {
+    padding: 0.06rem 0.32rem;
+    font-size: 0.67rem;
+    line-height: 1.2;
 }
 
 .hm-tooltip {

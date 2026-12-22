@@ -31,6 +31,7 @@
         heatmapShowPins: true,
         heatmapActiveHotspot: -1,
         playerHeatmapMapKey: "",
+        playerHeatmapActiveHotspot: -1,
         charts: {},
         nanomapCache: {},
         phraseDeck: [],
@@ -945,7 +946,7 @@
             if (state.serverData) renderServerHeatmap(state.serverData.heatmap);
         });
 
-        $(document).on("click", ".hm-hotspot-card", function () {
+        $(document).on("click", "#srv-hm-hotspots .hm-hotspot-card", function () {
             const idx = parseInt($(this).data("hotspot-idx"), 10);
             if (isNaN(idx) || !state.serverData) return;
             const ctxData = getServerHeatmapViewData(state.serverData.heatmap);
@@ -960,22 +961,28 @@
             const key = $(this).data("map-key");
             if (!key || key === state.playerHeatmapMapKey) return;
             state.playerHeatmapMapKey = key;
+            state.playerHeatmapActiveHotspot = -1;
             plrCam.setMap(key, true);
             if (state.playerData) {
                 const pm = getActivePlayerDeathMap(state.playerData.deaths);
+                const hotspots = getPlayerDeathMapHotspots(pm);
                 $("#plr-deathmap-title").text(pm.title || "Box Station");
                 renderPlayerDeathMapControls(state.playerData.deaths, pm);
-                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
             }
         });
 
-        $(document).on("click", ".hm-personal-spot-btn", function () {
-            const x = parseInt($(this).data("x"), 10);
-            const y = parseInt($(this).data("y"), 10);
-            if (!x || !y || !state.playerData) return;
-            plrCam.zoomToTile(x, y, 220);
+        $(document).on("click", "#plr-hm-topspots .plr-hm-hotspot-card", function () {
+            const idx = parseInt($(this).data("plr-hotspot-idx"), 10);
+            if (isNaN(idx) || !state.playerData) return;
             const pm = getActivePlayerDeathMap(state.playerData.deaths);
-            renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+            const hotspots = getPlayerDeathMapHotspots(pm);
+            const h = hotspots[idx];
+            if (!h) return;
+            state.playerHeatmapActiveHotspot = idx;
+            plrCam.zoomToTile(h.x, h.y, 240);
+            renderPlayerDeathMapControls(state.playerData.deaths, pm);
+            renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
         });
 
         bindHeatmapCameraControls("srv", srvCam, () => {
@@ -984,7 +991,9 @@
         bindHeatmapCameraControls("plr", plrCam, () => {
             if (state.playerData) {
                 const pm = getActivePlayerDeathMap(state.playerData.deaths);
-                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key);
+                const hotspots = getPlayerDeathMapHotspots(pm);
+                renderPlayerDeathMapControls(state.playerData.deaths, pm);
+                renderPlayerDeathMap(pm.points || [], pm.image_url, pm.title, pm.map_key, hotspots);
             }
         });
 
@@ -1003,11 +1012,18 @@
         bindHeatmapCanvasInteraction("#plr-deathmap-canvas", "#plr-hm-wrap", "#plr-hm-tooltip", plrCam, () => {
             if (!state.playerData) return { pts: [], unit: "смертей", redraw: null };
             const pm = getActivePlayerDeathMap(state.playerData.deaths);
+            const pmHotspots = getPlayerDeathMapHotspots(pm);
+            const srvMapLayer = (state.serverData?.heatmap?.maps || []).find(m => m.map_key === pm.map_key);
             return {
                 pts: pm.points || [],
                 unit: "смертей",
                 isPersonal: true,
-                redraw: () => drawPlayerDeathMapFrame(pm.points || [], pm.image_url, pm.title, pm.map_key),
+                layer: {
+                    hotspots: pmHotspots,
+                    death_hotspots: srvMapLayer?.death_hotspots,
+                    safety: srvMapLayer?.safety,
+                },
+                redraw: () => drawPlayerDeathMapFrame(pm.points || [], pm.image_url, pm.title, pm.map_key, pmHotspots),
             };
         });
 
@@ -1357,6 +1373,7 @@
             state.playerPhraseDeck = [];
             resetPlayerAnnouncesState();
             state.playerHeatmapMapKey = (data.deaths?.death_maps && data.deaths.death_maps[0]) ? data.deaths.death_maps[0].map_key : "box";
+            state.playerHeatmapActiveHotspot = -1;
             renderPlayerDashboard(data);
             setLoading(false);
             $("#player-dashboard").removeClass("d-none");
@@ -3106,11 +3123,13 @@
         });
         $(`#btn-${prefix}-hm-focus`).on("click", () => {
             if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            if (prefix === "plr") state.playerHeatmapActiveHotspot = -1;
             cam.setFrameMode("station");
             onRedraw();
         });
         $(`#btn-${prefix}-hm-full`).on("click", () => {
             if (prefix === "srv") state.heatmapActiveHotspot = -1;
+            if (prefix === "plr") state.playerHeatmapActiveHotspot = -1;
             cam.setFrameMode("full");
             onRedraw();
         });
@@ -3401,9 +3420,10 @@
         ctx.restore();
     }
 
-    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx) {
+    function drawHotspotPins(ctx, cam, hotspots, mode, activeIdx, pinScale = 1) {
         if (!hotspots || hotspots.length === 0) return;
         const scale = 1024 / cam.viewSize;
+        const s = pinScale || 1;
         const accent = mode === "safety" ? "#34d399" : (mode === "explosions" ? "#fbbf24" : (mode === "emps" ? "#38bdf8" : "#f87171"));
         ctx.save();
         hotspots.forEach((h, idx) => {
@@ -3411,45 +3431,46 @@
             const my = 1027 - h.y * 4;
             const sx = (mx - cam.viewX) * scale;
             const sy = (my - cam.viewY) * scale;
-            if (sx < -30 || sx > 1054 || sy < -30 || sy > 1054) return;
+            const margin = Math.round(30 * s);
+            if (sx < -margin || sx > 1024 + margin || sy < -margin || sy > 1024 + margin) return;
 
             const isActive = idx === activeIdx;
-            const ringR = isActive ? 22 : 16;
+            const ringR = (isActive ? 22 : 16) * s;
 
             if (mode === "safety") {
                 ctx.fillStyle = isActive ? "rgba(52, 211, 153, 0.24)" : "rgba(16, 185, 129, 0.14)";
                 ctx.beginPath();
-                ctx.arc(sx, sy, ringR + 4, 0, Math.PI * 2);
+                ctx.arc(sx, sy, ringR + 4 * s, 0, Math.PI * 2);
                 ctx.fill();
             }
 
             ctx.strokeStyle = isActive ? "#ffffff" : accent;
-            ctx.lineWidth = isActive ? 3 : 2;
+            ctx.lineWidth = (isActive ? 3 : 2) * s;
             ctx.beginPath();
             ctx.arc(sx, sy, ringR, 0, Math.PI * 2);
             ctx.stroke();
 
             // Crosshair ticks
             ctx.beginPath();
-            ctx.moveTo(sx - ringR - 5, sy); ctx.lineTo(sx - ringR + 4, sy);
-            ctx.moveTo(sx + ringR - 4, sy); ctx.lineTo(sx + ringR + 5, sy);
-            ctx.moveTo(sx, sy - ringR - 5); ctx.lineTo(sx, sy - ringR + 4);
-            ctx.moveTo(sx, sy + ringR - 4); ctx.lineTo(sx, sy + ringR + 5);
+            ctx.moveTo(sx - ringR - 5 * s, sy); ctx.lineTo(sx - ringR + 4 * s, sy);
+            ctx.moveTo(sx + ringR - 4 * s, sy); ctx.lineTo(sx + ringR + 5 * s, sy);
+            ctx.moveTo(sx, sy - ringR - 5 * s); ctx.lineTo(sx, sy - ringR + 4 * s);
+            ctx.moveTo(sx, sy + ringR - 4 * s); ctx.lineTo(sx, sy + ringR + 5 * s);
             ctx.stroke();
 
             // Badge pill with rank number
-            const bx = sx + ringR - 2;
-            const by = sy - ringR - 14;
-            const bw = 24;
-            const bh = 20;
+            const bx = sx + ringR - 2 * s;
+            const by = sy - ringR - 14 * s;
+            const bw = 24 * s;
+            const bh = 20 * s;
             ctx.fillStyle = isActive ? accent : "rgba(6, 14, 24, 0.92)";
             ctx.fillRect(bx, by, bw, bh);
             ctx.strokeStyle = isActive ? "#ffffff" : accent;
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.5 * s;
             ctx.strokeRect(bx, by, bw, bh);
 
             ctx.fillStyle = isActive ? "#050a10" : "#ffffff";
-            ctx.font = "bold 13px Consolas, monospace";
+            ctx.font = `bold ${Math.round(13 * s)}px Consolas, monospace`;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.fillText(String(h.rank || idx + 1), bx + bw / 2, by + bh / 2 + 0.5);
@@ -3493,6 +3514,7 @@
         if (!layer) return "";
         const lists = [
             preferredHotspots,
+            layer.hotspots,
             layer.death_hotspots,
             layer.explosion_hotspots,
             layer.emp_hotspots,
@@ -4822,10 +4844,11 @@
         const activePlrMap = getActivePlayerDeathMap(d.deaths);
         const hasMap = !!activePlrMap.points?.length;
         if (hasMap) {
+            const activePlrHotspots = getPlayerDeathMapHotspots(activePlrMap);
             plrCam.setMap(activePlrMap.map_key, true);
             $("#plr-deathmap-title").text(activePlrMap.title);
             renderPlayerDeathMapControls(d.deaths, activePlrMap);
-            renderPlayerDeathMap(activePlrMap.points, activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key);
+            renderPlayerDeathMap(activePlrMap.points, activePlrMap.image_url, activePlrMap.title, activePlrMap.map_key, activePlrHotspots);
         }
 
         // Personal EORG Deathmatch Arena
@@ -5055,6 +5078,24 @@
         renderQuoteBatch("plr", state.playerData?.deaths?.last_phrases || [], state.playerPhraseDeck, animate);
     }
 
+    function isInformativeHeatmapRole(role) {
+        const clean = String(role || "").trim().toLowerCase();
+        return clean !== "" && clean !== "mode" && clean !== "default" && clean !== "unknown";
+    }
+
+    function getPlayerDeathMapHotspots(activeMap) {
+        if (!activeMap) return [];
+        if (activeMap.hotspots?.length > 0) return activeMap.hotspots;
+        const pts = activeMap.points || [];
+        if (pts.length === 0) return [];
+        const total = activeMap.total_deaths || pts.reduce((sum, p) => sum + (p.count || 0), 0);
+        const srvLayer = (state.serverData?.heatmap?.maps || []).find(m => m.map_key === activeMap.map_key);
+        return computeClientHotspots(pts, total).map(h => ({
+            ...h,
+            area_name: srvLayer ? resolveNearestAreaName(srvLayer, h.x, h.y, null) : "",
+        }));
+    }
+
     function getActivePlayerDeathMap(deaths) {
         const maps = (deaths?.death_maps || []).filter(m => m.points?.length);
         if (maps.length > 0) {
@@ -5066,6 +5107,7 @@
             image_url: (deaths && deaths.death_map_image) || "/web/static/images/nanomap_exodus_1.png",
             total_deaths: (deaths && deaths.total_deaths) || 0,
             points: (deaths && deaths.death_points) || [],
+            hotspots: [],
         };
     }
 
@@ -5085,27 +5127,41 @@
         }
 
         const pts = activeMap.points || [];
+        const hotspots = getPlayerDeathMapHotspots(activeMap);
         $("#plr-hm-legend").toggleClass("d-none", pts.length === 0);
-        if (pts.length === 0) {
-            $("#plr-hm-topspots").text("На этой карте нет отметок о гибели на Z=2.");
+        if (pts.length === 0 || hotspots.length === 0) {
+            $("#plr-hm-topspots").html('<div class="hm-empty-note">На этой карте нет отметок о гибели на Z=2.</div>');
             return;
         }
-        const top = pts.slice(0, 4);
-        let spotsHtml = `<div class="text-muted" style="font-size:0.7rem;">Частые точки гибели (клик — приблизить):</div>`;
-        for (const p of top) {
-            const extra = [];
-            if (p.top_role) extra.push(esc(p.top_role));
-            if (p.last_killer) extra.push(`от ${esc(p.last_killer)}`);
-            if (p.round_id) extra.push(`#${p.round_id}`);
-            spotsHtml += `<button type="button" class="hm-personal-spot-btn" data-x="${p.x}" data-y="${p.y}">
-                <span class="text-truncate">(${p.x}, ${p.y})${extra.length ? ` · ${extra.join(" · ")}` : ""}</span>
-                <span class="text-danger fw-bold text-nowrap">${p.count}×</span>
+        const maxZoneCount = Math.max(...hotspots.map(item => item.zone_count || 0), 1);
+        let spotsHtml = `<div class="hm-sidebar-title hm-personal-hotspots-title">
+            <span><i class="fa-solid fa-bullseye hm-title-icon me-1" aria-hidden="true"></i>Частые очаги гибели</span>
+            <span class="hm-sidebar-hint">клик — приблизить</span>
+        </div><div class="hm-hotspots-list">`;
+        hotspots.slice(0, 5).forEach((h, idx) => {
+            const active = idx === state.playerHeatmapActiveHotspot ? "active" : "";
+            const areaLabel = h.area_name || `Сектор (${h.x}, ${h.y})`;
+            const barPct = Math.max(8, Math.round(((h.zone_count || 0) / maxZoneCount) * 100));
+            const inlineTags = [];
+            if (isInformativeHeatmapRole(h.top_role)) {
+                inlineTags.push(`<span class="hm-chip hm-chip-role" title="Самая частая профессия погибших в этом очаге">${esc(translateBanJob(h.top_role))}</span>`);
+            }
+            if (h.peak_count > 1 && h.peak_count < h.zone_count) {
+                inlineTags.push(`<span class="hm-chip hm-chip-peak" title="Максимум смертей на одной клетке очага">пик ${fmtNum(h.peak_count)}</span>`);
+            }
+            spotsHtml += `<button type="button" class="hm-hotspot-card hm-mode-deaths plr-hm-hotspot-card ${active}" data-plr-hotspot-idx="${idx}" title="Приблизить к очагу (${h.x}, ${h.y})">
+                <div class="hm-hotspot-head">
+                    <span class="hm-hotspot-title"><span class="hm-hotspot-rank">#${h.rank || idx + 1}</span><span class="hm-hotspot-area">${esc(areaLabel)}</span>${inlineTags.join("")}</span>
+                    <span class="hm-hotspot-stat"><strong class="hm-hotspot-share">${fmtPct(h.share_pct)}</strong><span class="hm-hotspot-count">${fmtNum(h.zone_count)}×</span></span>
+                </div>
+                <div class="hm-hotspot-bar" aria-hidden="true"><span style="width:${barPct}%"></span></div>
             </button>`;
-        }
+        });
+        spotsHtml += `</div>`;
         $("#plr-hm-topspots").html(spotsHtml);
     }
 
-    function drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey) {
+    function drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey, hotspots) {
         const canvas = document.getElementById("plr-deathmap-canvas");
         if (!canvas) return;
         const ctx = canvas.getContext("2d");
@@ -5159,15 +5215,16 @@
             }
 
             drawHoverTileHighlight(ctx, plrCam);
+            drawHotspotPins(ctx, plrCam, hotspots, "deaths", state.playerHeatmapActiveHotspot, 1.45);
             plrCam.syncUI();
         });
     }
 
-    function renderPlayerDeathMap(pts, imgUrl, mapTitle, mapKey) {
+    function renderPlayerDeathMap(pts, imgUrl, mapTitle, mapKey, hotspots) {
         if (mapKey && plrCam.mapKey !== mapKey) {
             plrCam.setMap(mapKey, true);
         }
-        drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey);
+        drawPlayerDeathMapFrame(pts, imgUrl, mapTitle, mapKey, hotspots);
     }
 
     // ==================== POSTER CANVAS (1200x630) ====================
