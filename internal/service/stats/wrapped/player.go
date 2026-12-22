@@ -3085,6 +3085,7 @@ func fillPlayerRankingsAndBenchmarksScoped(year int, resp *PlayerWrappedResponse
 			RawValue:     val,
 			SubKey:       subKey,
 			IsSoleLeader: allowCrown && d.IsSoleLeaderInt(val),
+			AllowCrown:   allowCrown,
 		}
 	}
 	addFloatRank := func(cat, title, shortTitle, icon, theme, valLabel string, val float64, tieVal int, d *RankedFloatDist, allowCrown bool, fmtLeader func(float64) string) *PlayerRankingItem {
@@ -3115,6 +3116,7 @@ func fillPlayerRankingsAndBenchmarksScoped(year int, resp *PlayerWrappedResponse
 			Score:        prestigeScore(rank, total, topPct),
 			RawValue:     int(math.Round(val)),
 			IsSoleLeader: allowCrown && d.IsSoleLeaderFloat(val, tieVal),
+			AllowCrown:   allowCrown,
 		}
 	}
 
@@ -3267,6 +3269,9 @@ func fillPlayerRankingsAndBenchmarksScoped(year int, resp *PlayerWrappedResponse
 			ruRole, icon := TranslateAntagRoleMeta(ar.Name)
 			valLbl := PluralRu(ar.Count, "игра", "игры", "игр")
 			if item := addIntRank("antag", fmt.Sprintf("Роль: %s", ruRole), ruRole, icon, "syndicate", valLbl, ar.Count, 2, antagDists.AntagRoleCounts[ar.Name], ar.Name, true); item != nil {
+				if item.Rank == 1 {
+					item.Citation = antagRoleCitation(ar.Name)
+				}
 				antagRoleCards = append(antagRoleCards, *item)
 			}
 		}
@@ -3459,213 +3464,5 @@ func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 				TopVictims: topMapCounts(ap.Victims, 5),
 			}
 		}
-	}
-}
-
-func computeArchetype(resp *PlayerWrappedResponse) PlayerArchetype {
-	if !resp.HasCrewData && !resp.HasAntagData && !resp.HasArenaData {
-		return PlayerArchetype{
-			Title:       "Призрак Станции",
-			Subtitle:    "Данных за этот год не обнаружено",
-			Description: "За этот год вы не засветились в сводках — возможно, летали гостом, или стоит поискать досье по имени конкретного персонажа.",
-			Theme:       "nt",
-			Icon:        "fa-ghost",
-		}
-	}
-
-	peerNoun := "игроков"
-	if resp.Ckey == "" && len(resp.Characters) == 1 {
-		peerNoun = "персонажей"
-	}
-
-	// Crown #1 archetypes for absolute sole server leaders
-	for _, rnk := range resp.Rankings {
-		if rnk.Rank != 1 || !rnk.IsSoleLeader {
-			continue
-		}
-		if rnk.Title == "Работяга года (смены)" && rnk.TotalPeers >= 10 && rnk.RawValue >= 20 {
-			return PlayerArchetype{
-				Title:       "Главный Трудоголик Сектора (#1)",
-				Subtitle:    fmt.Sprintf("Абсолютный лидер года: %s среди %d %s", rnk.ValueLabel, rnk.TotalPeers, peerNoun),
-				Description: "Манифест «Исхода» без вашего имени уже выглядит неполным. Пока остальные уходили в крио, вы тащили смену за сменой.",
-				Theme:       "gold",
-				Icon:        "fa-trophy",
-			}
-		}
-		if rnk.Title == "Активность на рольках" && rnk.TotalPeers >= 8 && resp.Antag.AntagRounds >= 10 {
-			return PlayerArchetype{
-				Title:       "Легенда Синдиката (#1 в году)",
-				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Ваша папка на ЦК распухла от ориентировок, а СБ начинает искать вас в техах ещё на зелёном коде.",
-				Theme:       "syndicate",
-				Icon:        "fa-crown",
-			}
-		}
-		if rnk.Title == "Винрейт антагониста" && rnk.TotalPeers >= 8 && resp.Antag.ScoredRounds >= 8 {
-			return PlayerArchetype{
-				Title:       "Непобедимый Агент Синдиката (#1 по винрейту)",
-				Subtitle:    fmt.Sprintf("#1 на сервере: %s (среди %d агентов)", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Сплошной гринтекст весь год: цели закрыты, улики в космосе, а на шаттле ЦК вы сидите с самым невинным видом.",
-				Theme:       "syndicate",
-				Icon:        "fa-trophy",
-			}
-		}
-		if rnk.Title == "Гладиатор Арены (EORG)" && rnk.RawValue >= 15 {
-			return PlayerArchetype{
-				Title:       "Чемпион Арены EORG (#1)",
-				Subtitle:    fmt.Sprintf("Абсолютный лидер послераундовой арены: %s среди %d бойцов", rnk.ValueLabel, rnk.TotalPeers),
-				Description: "Шаттл пристыковался к ЦК, раунд окончен — и тут начинается ваша настоящая смена на послераундовой арене.",
-				Theme:       "syndicate",
-				Icon:        "fa-burst",
-			}
-		}
-	}
-	for _, rnk := range resp.Rankings {
-		if rnk.Rank == 1 && rnk.IsSoleLeader && rnk.Category == "job" && rnk.TotalPeers >= 8 && rnk.RawValue >= 10 && rnk.SubKey != "CaptainFinish" {
-			if rnk.SubKey == "Assistant" {
-				return PlayerArchetype{
-					Title:       "Король Грейтайда (#1 в году)",
-					Subtitle:    fmt.Sprintf("Абсолютный лидер года среди %d коллег (%s)", rnk.TotalPeers, rnk.ValueLabel),
-					Description: jobCitation("Assistant"),
-					Theme:       "gold",
-					Icon:        "fa-toolbox",
-				}
-			}
-			ruJob, icon, theme := TranslateJobMeta(rnk.SubKey)
-			return PlayerArchetype{
-				Title:       fmt.Sprintf("%s года (#1)", ruJob),
-				Subtitle:    fmt.Sprintf("Абсолютный лидер года среди %d коллег (%s)", rnk.TotalPeers, rnk.ValueLabel),
-				Description: jobCitation(rnk.SubKey),
-				Theme:       theme,
-				Icon:        icon,
-			}
-		}
-	}
-	if resp.Antag.ScoredRounds >= 15 && resp.Antag.Winrate >= 55 {
-		sub := fmt.Sprintf("%.1f%% винрейт за %d раундов на рольке", resp.Antag.Winrate, resp.Antag.ScoredRounds)
-		if resp.Antag.ScoredRounds != resp.Antag.AntagRounds {
-			sub = fmt.Sprintf("%.1f%% винрейт за %d рейтинговых раундов", resp.Antag.Winrate, resp.Antag.ScoredRounds)
-		}
-		return PlayerArchetype{
-			Title:       "Элитный Оперативник Синдиката",
-			Subtitle:    sub,
-			Description: "Емаг в кармане, ТК потрачены с умом, а криминалист до сих пор гадает, чей КПК лежал в мусорке у брига.",
-			Theme:       "syndicate",
-			Icon:        "fa-user-secret",
-		}
-	}
-	if resp.Targeted.TimesTargeted >= 10 && resp.Targeted.SurvivalPct >= 65 {
-		return PlayerArchetype{
-			Title:       "Неуязвимая Мишень",
-			Subtitle:    fmt.Sprintf("Пережито %.0f%% из %d покушений", resp.Targeted.SurvivalPct, resp.Targeted.TimesTargeted),
-			Description: "Агенты Синдиката раз за разом брали заказ на вашу голову — и уезжали в бриг с редтекстом, пока вы спокойно пили в баре.",
-			Theme:       "gold",
-			Icon:        "fa-shield-halved",
-		}
-	}
-	if resp.Deaths.KillsTotal >= 25 && resp.Deaths.KillsTotal > resp.Deaths.TotalDeaths*2 {
-		return PlayerArchetype{
-			Title:       "Ангел Смерти Станции",
-			Subtitle:    fmt.Sprintf("%d фрагов против %d собственных смертей", resp.Deaths.KillsTotal, resp.Deaths.TotalDeaths),
-			Description: "Когда вы в раунде, парамедики не успевают складывать каталки, а свободные лотки в морге заканчиваются к середине смены.",
-			Theme:       "syndicate",
-			Icon:        "fa-skull",
-		}
-	}
-	if resp.Crew.AnnouncesCount+resp.Crew.FaxesCount >= 25 {
-		return PlayerArchetype{
-			Title:       "Бюрократ Центкома",
-			Subtitle:    fmt.Sprintf("%d анонсов и факсов за год", resp.Crew.AnnouncesCount+resp.Crew.FaxesCount),
-			Description: "Звук станционного оповещения прочно ассоциируется с вами, а факс на ЦК печатает ваши докладные без перерыва на обед.",
-			Theme:       "gold",
-			Icon:        "fa-stamp",
-		}
-	}
-	if resp.Crew.TotalShifts >= 5 && float64(resp.Deaths.TotalDeaths)/float64(resp.Crew.TotalShifts) >= 1.1 {
-		return PlayerArchetype{
-			Title:       "Постоянный Клиент Клонерки",
-			Subtitle:    fmt.Sprintf("%d смертей за %d смен", resp.Deaths.TotalDeaths, resp.Crew.TotalShifts),
-			Description: "В медбее ваш профиль ДНК даже не стирают из сканера, а запас биомассы в клонерке держат специально под вас.",
-			Theme:       "medbay",
-			Icon:        "fa-heart-pulse",
-		}
-	}
-	if resp.Crew.TotalShifts >= 8 && float64(resp.Crew.LeaveProfile.Cryopod+resp.Crew.LeaveProfile.GhostedInCryo)/float64(resp.Crew.TotalShifts) >= 0.45 {
-		return PlayerArchetype{
-			Title:       "Хранитель Криопода",
-			Subtitle:    fmt.Sprintf("%d смен завершено в криосне", resp.Crew.LeaveProfile.Cryopod+resp.Crew.LeaveProfile.GhostedInCryo),
-			Description: "Заступили на смену, оценили обстановку в общем канале, всё поняли без слов — и спокойно легли в криопод до лучших времён.",
-			Theme:       "nt",
-			Icon:        "fa-snowflake",
-		}
-	}
-	if len(resp.Crew.Departments) > 0 && resp.Crew.TotalShifts >= 5 {
-		topDept := resp.Crew.Departments[0].Name
-		switch topDept {
-		case "СБ":
-			return PlayerArchetype{
-				Title:       "Щит Брига",
-				Subtitle:    fmt.Sprintf("%d выходов в Службе Безопасности", resp.Crew.Departments[0].Count),
-				Description: "Тазер, станбатон, стяжки на поясе и вечная охота за нарушителями по техам в красном коде.",
-				Theme:       "nt",
-				Icon:        "fa-handcuffs",
-			}
-		case "Медбей":
-			return PlayerArchetype{
-				Title:       "Спаситель Экипажа",
-				Subtitle:    fmt.Sprintf("%d смен в Медбее", resp.Crew.Departments[0].Count),
-				Description: "Пока станция горела, вы вытаскивали экипаж из крита бикаридином, дефибриллятором и криоксадоном.",
-				Theme:       "medbay",
-				Icon:        "fa-kit-medical",
-			}
-		case "Инженерия":
-			return PlayerArchetype{
-				Title:       "Укротитель Теслы и Разгермы",
-				Subtitle:    fmt.Sprintf("%d смен в Инженерии", resp.Crew.Departments[0].Count),
-				Description: "Синга не сбежала, свет есть, воздух в коридорах на месте — значит, ваша смена прошла не зря.",
-				Theme:       "gold",
-				Icon:        "fa-wrench",
-			}
-		case "Наука":
-			return PlayerArchetype{
-				Title:       "Архитектор Хаоса РнД",
-				Subtitle:    fmt.Sprintf("%d смен в Научном отделе", resp.Crew.Departments[0].Count),
-				Description: "Слаймы, артефакты, вкачанный протолат и пара канистр в токсинах «чисто для науки».",
-				Theme:       "nt",
-				Icon:        "fa-flask",
-			}
-		case "Командование":
-			return PlayerArchetype{
-				Title:       "Голос Капитанского Мостика",
-				Subtitle:    fmt.Sprintf("%d смен в Командовании", resp.Crew.Departments[0].Count),
-				Description: "Печати, директивы, красный код и ответственность за весь экипаж.",
-				Theme:       "gold",
-				Icon:        "fa-crown",
-			}
-		case "Карго":
-			return PlayerArchetype{
-				Title:       "Барон Каргонии",
-				Subtitle:    fmt.Sprintf("%d смен в Карго и Шахтах", resp.Crew.Departments[0].Count),
-				Description: "Руда течёт рекой, шаттл грузится, независимость Каргонии обеспечена.",
-				Theme:       "gold",
-				Icon:        "fa-boxes-stacked",
-			}
-		}
-	}
-	if resp.Antag.AntagRounds > resp.Crew.TotalShifts {
-		return PlayerArchetype{
-			Title:       "Агент Под Прикрытием",
-			Subtitle:    fmt.Sprintf("%d раундов на рольках в этом году", resp.Antag.AntagRounds),
-			Description: "Мирная форма на вас сидит хуже, чем красный скафандр.",
-			Theme:       "syndicate",
-			Icon:        "fa-mask",
-		}
-	}
-	return PlayerArchetype{
-		Title:       "Закалённый Космонавт Tau Ceti",
-		Subtitle:    fmt.Sprintf("%d смен и %d раундов антагонистом", resp.Crew.TotalShifts, resp.Antag.AntagRounds),
-		Description: "Смены на «Исходе», посиделки в баре, забеги до эвак-шаттла через разгерму — вы знаете жизнь в секторе Tau Ceti вдоль и поперёк.",
-		Theme:       "nt",
-		Icon:        "fa-rocket",
 	}
 }
