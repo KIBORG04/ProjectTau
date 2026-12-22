@@ -648,6 +648,7 @@ type PlayerRankingItem struct {
 	RawValue     int     `json:"-"`            // numeric value for threshold checks
 	SubKey       string  `json:"-"`            // raw job/role key if applicable
 	IsSoleLeader bool    `json:"-"`            // true iff uniquely #1 in the underlying distribution
+	AllowCrown   bool    `json:"-"`            // true iff standing is eligible for #1/#2/#3 archetypes
 	SharedWith   int     `json:"shared_with,omitempty"`
 }
 
