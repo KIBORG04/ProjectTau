@@ -1881,7 +1881,7 @@
         "Revolutionary": "Революционер",
         "Abductor": "Абдуктор",
         "Blob": "Блоб",
-        "Shadowling": "Тенеморф",
+        "Shadowling": "Тенелинг",
         "Ninja": "Ниндзя",
         "Operative": "Ядерный оперативник",
         "Raider": "Рейдер Воксов",
