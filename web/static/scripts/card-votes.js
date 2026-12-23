@@ -20,105 +20,228 @@
     }
 
     // One queue for the page. Establish the cookie before allowing any vote.
+    const FRESH_MS = 30000;
+    const MAX_CONFIRMED = 1000;
     const pending = new Map();
     const busy = new Map();
     const confirmed = new Map();
-    function remember(card, state) {
-        confirmed.set(key(card), state);
-        if (confirmed.size > 500) confirmed.delete(confirmed.keys().next().value);
-        copies(card).forEach(widget => widget.render(state));
-    }
+    const confirmedAt = new Map();
+    const inflight = new Map();
     let loading = false;
     const key = card => card.kind + ":" + card.id;
+    function validCard(card) {
+        if (!card || !Object.hasOwn(kinds, card.kind)) return null;
+        const id = Number(card.id ?? card.source_id);
+        if (!Number.isInteger(id) || id < 1) return null;
+        return {kind: card.kind, id};
+    }
+    function isFresh(k) {
+        return confirmed.has(k) && (Date.now() - (confirmedAt.get(k) || 0)) < FRESH_MS;
+    }
+    function parseDatasetScore(el) {
+        const raw = el?.dataset?.score;
+        if (raw !== undefined && raw !== "" && Number.isFinite(Number(raw))) {
+            return Number(raw);
+        }
+        return null;
+    }
+    function remember(card, state) {
+        const k = key(card);
+        confirmed.set(k, state);
+        confirmedAt.set(k, Date.now());
+        if (confirmed.size > MAX_CONFIRMED) {
+            const oldest = confirmed.keys().next().value;
+            confirmed.delete(oldest);
+            confirmedAt.delete(oldest);
+        }
+        copies(card).forEach(widget => widget.render(state, false));
+    }
     function copies(card) {
         return document.querySelectorAll(`card-vote[kind="${card.kind}"][source-id="${card.id}"]`);
+    }
+    function fetchScoresBatch(cards) {
+        const batchPromise = (async () => {
+            try {
+                const rows = await request("/api/cards/scores", {cards});
+                const scores = new Map(rows.map(row => [key(row), row]));
+                for (const card of cards) {
+                    const k = key(card);
+                    if (busy.has(k) || pending.has(k)) continue;
+                    remember(card, scores.get(k) || {score: 0});
+                }
+            } catch {
+                for (const card of cards) {
+                    const k = key(card);
+                    if (busy.has(k) || pending.has(k)) continue;
+                    copies(card).forEach(widget => widget.failed("Нет связи"));
+                }
+            } finally {
+                for (const card of cards) {
+                    const k = key(card);
+                    if (inflight.get(k) === batchPromise) inflight.delete(k);
+                }
+            }
+        })();
+        for (const card of cards) {
+            inflight.set(key(card), batchPromise);
+        }
+        return batchPromise;
     }
     function schedule(card) {
         pending.set(key(card), card);
         if (!loading) {
             loading = true;
-            setTimeout(flush, 30);
+            queueMicrotask(flush);
         }
     }
     async function flush() {
-        while (pending.size) {
-            const cards = Array.from(pending.values()).slice(0, 100);
-            cards.forEach(card => pending.delete(key(card)));
-            try {
-                const rows = await request("/api/cards/scores", {cards});
-                const scores = new Map(rows.map(row => [key(row), row]));
-                for (const card of cards) {
-                    if (busy.has(key(card)) || pending.has(key(card))) continue;
-                    remember(card, scores.get(key(card)) || {score: 0});
-                }
-            } catch {
-                for (const card of cards) {
-                    if (busy.has(key(card)) || pending.has(key(card))) continue;
-                    copies(card).forEach(widget => widget.failed("Нет связи"));
-                }
+        try {
+            while (pending.size) {
+                const cards = Array.from(pending.values()).slice(0, 100);
+                cards.forEach(card => pending.delete(key(card)));
+                await fetchScoresBatch(cards);
+            }
+        } finally {
+            loading = false;
+            if (pending.size) {
+                loading = true;
+                queueMicrotask(flush);
             }
         }
-        loading = false;
     }
+    function preload(rawCards, {force = false, timeoutMs = 1500} = {}) {
+        const unique = new Map();
+        for (const raw of rawCards || []) {
+            const card = validCard(raw);
+            if (!card) continue;
+            unique.set(key(card), card);
+        }
+        const toFetch = [];
+        const waitPromises = [];
+        const seenPromises = new Set();
+        for (const [k, card] of unique) {
+            if (busy.has(k)) continue;
+            if (!force && isFresh(k)) continue;
+            if (!force && inflight.has(k)) {
+                const p = inflight.get(k);
+                if (!seenPromises.has(p)) {
+                    seenPromises.add(p);
+                    waitPromises.push(p);
+                }
+                continue;
+            }
+            pending.delete(k);
+            toFetch.push(card);
+        }
+        for (let i = 0; i < toFetch.length; i += 100) {
+            waitPromises.push(fetchScoresBatch(toFetch.slice(i, i + 100)));
+        }
+        if (!waitPromises.length) return Promise.resolve();
+        const all = Promise.all(waitPromises).then(() => {});
+        if (!(timeoutMs > 0)) return all;
+        return new Promise(resolve => {
+            const timer = setTimeout(resolve, timeoutMs);
+            all.finally(() => {
+                clearTimeout(timer);
+                resolve();
+            });
+        });
+    }
+    globalThis.CardVotes = {
+        preload,
+        hasFresh: card => {
+            const c = validCard(card);
+            return Boolean(c && isFresh(key(c)));
+        },
+    };
     const observer = new IntersectionObserver(entries => {
         for (const {isIntersecting, target} of entries) {
             if (isIntersecting && target.isConnected) {
                 observer.unobserve(target);
-                schedule(target.card);
+                const k = key(target.card);
+                if (!isFresh(k) && !inflight.has(k)) {
+                    schedule(target.card);
+                }
             }
         }
     }, {rootMargin: "160px"});
 
     class CardVote extends HTMLElement {
         connectedCallback() {
-            const kind = this.getAttribute("kind");
-            const id = Number(this.getAttribute("source-id"));
-            if (!Object.hasOwn(kinds, kind) || !Number.isInteger(id) || id < 1) return;
-            this.card = {kind, id};
+            const card = validCard({kind: this.getAttribute("kind"), id: this.getAttribute("source-id")});
+            if (!card) return;
+            this.card = card;
             this.setAttribute("role", "group");
             this.setAttribute("aria-label", "Оценка карточки");
-            const optimistic = busy.get(key(this.card));
-            const cached = confirmed.get(key(this.card));
-            this.render(optimistic || cached || {score: this.dataset.score ?? "…"}, Boolean(optimistic || !cached));
-            observer.observe(this);
+            const k = key(card);
+            const optimistic = busy.get(k);
+            const cached = confirmed.get(k);
+            const fresh = isFresh(k);
+            if (optimistic) {
+                this.render(optimistic, true);
+            } else if (cached) {
+                this.render(cached, false);
+                if (!fresh && !inflight.has(k)) observer.observe(this);
+            } else {
+                const fallback = parseDatasetScore(this);
+                this.render({score: fallback !== null ? fallback : "–"}, true);
+                if (!inflight.has(k)) observer.observe(this);
+            }
         }
         disconnectedCallback() { observer.unobserve(this); }
         render({score = 0, mine = 0, revoked = false} = {}, waiting = false) {
+            if (!this._out || this._failed) {
+                const button = value => {
+                    const up = value === 1;
+                    const node = element("button");
+                    node.type = "button";
+                    node.dataset.value = value;
+                    node.title = (up ? "Нравится" : "Не нравится") + " · один голос без замены";
+                    node.setAttribute("aria-label", node.title);
+                    const icon = element("i");
+                    icon.className = "fa-solid fa-thumbs-" + (up ? "up" : "down");
+                    icon.setAttribute("aria-hidden", "true");
+                    node.append(icon);
+                    node.onclick = () => this.cast(value);
+                    return node;
+                };
+                this._up = button(1);
+                this._out = element("output");
+                this._down = button(-1);
+                this._failed = false;
+                this.replaceChildren(this._up, this._out, this._down);
+            }
             this.score = score;
             this.setAttribute("aria-busy", String(waiting));
-            const count = element("output", signed(score));
-            count.title = "Лайки минус дизлайки";
-            const button = value => {
-                const up = value === 1;
-                const node = element("button");
-                node.type = "button";
-                node.dataset.value = value;
-                node.disabled = Boolean(waiting || mine || revoked);
-                node.title = (up ? "Нравится" : "Не нравится") + " · один голос без замены";
-                node.setAttribute("aria-label", node.title);
-                node.setAttribute("aria-pressed", String(mine === value));
-                const icon = element("i");
-                icon.className = "fa-solid fa-thumbs-" + (up ? "up" : "down");
-                icon.setAttribute("aria-hidden", "true");
-                node.append(icon);
-                node.onclick = () => this.cast(value);
-                return node;
-            };
-            this.replaceChildren(button(1), count, button(-1));
+            this._out.textContent = typeof score === "number" ? signed(score) : String(score);
             if (revoked) {
-                count.title = "Голос снят";
-                count.setAttribute("aria-label", "Голос снят. Счёт " + score);
+                this._out.title = "Голос снят";
+                this._out.setAttribute("aria-label", "Голос снят. Счёт " + score);
+            } else {
+                this._out.title = "Лайки минус дизлайки";
+                this._out.removeAttribute("aria-label");
             }
+            const disabled = Boolean(waiting || mine || revoked);
+            this._up.disabled = disabled;
+            this._up.setAttribute("aria-pressed", String(mine === 1));
+            this._down.disabled = disabled;
+            this._down.setAttribute("aria-pressed", String(mine === -1));
         }
         failed(message) {
             const retry = element("button", "↻");
             retry.title = message + ". Обновить";
             retry.setAttribute("aria-label", retry.title);
             retry.type = "button";
-            retry.onclick = () => schedule(this.card);
+            retry.onclick = () => {
+                this.setAttribute("aria-busy", "true");
+                schedule(this.card);
+            };
             const previous = confirmed.get(key(this.card));
-            this.render(previous || {score: this.dataset.score ?? "—"}, true);
+            const fallback = parseDatasetScore(this);
+            this._failed = false;
+            this.render(previous || {score: fallback !== null ? fallback : "—"}, true);
             this.setAttribute("aria-busy", "false");
+            this._failed = true;
             const notice = element("small", message);
             notice.setAttribute("role", "status");
             this.lastElementChild.replaceWith(retry);
@@ -837,6 +960,8 @@
             }
             try {
                 const data = await request("/api/cards/ratings/" + kind);
+                if (current !== version) return;
+                await preload([...data.top, ...data.bottom].map(row => ({kind: row.kind, id: row.id})), {force: event?.type === "card-voted"});
                 if (current !== version) return;
                 mapState.rendered = [];
                 lists[0].replaceChildren(...data.top.map(row => entry(row, data.phrases)));

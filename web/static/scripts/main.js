@@ -106,12 +106,17 @@ function createDispatchLoader(id, label, describe) {
 
     async function load(replacePaper = false) {
         refresh.disabled = true;
-        header.querySelector('card-vote')?.remove();
+        header.querySelector('card-vote')?.setAttribute('inert', '');
         note.setAttribute('aria-busy', 'true');
         try {
             const response = await fetch('/api/' + id);
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const data = await response.json();
+            const kind = {random_last_phrase: 'phrase', random_announce: 'announcement',
+                random_flavor: 'flavor', random_achievement: 'achievement'}[id];
+            if (kind && data.source_id > 0 && window.CardVotes?.preload) {
+                await window.CardVotes.preload([{kind, id: data.source_id}]);
+            }
             const { title, body, source } = describe(data);
             const titleLine = document.createElement('p');
             titleLine.className = 'dispatch-title';
@@ -142,13 +147,15 @@ function createDispatchLoader(id, label, describe) {
                 if (report.childElementCount) details.append(report);
             }
             if (source) details.append(sourceLine);
-            const kind = {random_last_phrase: 'phrase', random_announce: 'announcement',
-                random_flavor: 'flavor', random_achievement: 'achievement'}[id];
+            const oldVote = header.querySelector('card-vote');
             if (kind && data.source_id > 0) {
                 const vote = document.createElement('card-vote');
                 vote.setAttribute('kind', kind);
                 vote.setAttribute('source-id', data.source_id);
-                header.insertBefore(vote, refresh);
+                if (oldVote) oldVote.replaceWith(vote);
+                else header.insertBefore(vote, refresh);
+            } else {
+                oldVote?.remove();
             }
             if (replacePaper) {
                 note.dataset.paper = dispatchPapers[paperIndex];
@@ -163,12 +170,14 @@ function createDispatchLoader(id, label, describe) {
                 }
             }
         } catch (error) {
+            header.querySelector('card-vote')?.remove();
             const message = document.createElement('p');
             message.className = 'dispatch-source';
             message.textContent = 'Не удалось загрузить запись.';
             details.replaceChildren(message);
         } finally {
             if (!header.isConnected) note.replaceChildren(header, details);
+            header.querySelector('card-vote')?.removeAttribute('inert');
             refresh.disabled = false;
             note.removeAttribute('aria-busy');
         }
