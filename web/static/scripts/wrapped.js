@@ -71,12 +71,14 @@
         srvPhrasesFeed: {
             year: 0,
             seed: "",
-            offset: 0,
+            fetchOffset: 0,
+            cursorOffset: 0,
             total: 0,
             hasMore: true,
             buffer: [],
             seenIds: new Set(),
             shownCount: 0,
+            hasPersistedState: false,
             loading: false,
             reqSeq: 0,
         },
@@ -84,7 +86,8 @@
             year: 0,
             kind: "all",              // "all" | "fax" | "centcomm" | "station"
             seed: "",
-            offset: 0,
+            fetchOffset: 0,
+            cursorOffset: 0,
             total: 0,
             allCount: 0,
             announcesCount: 0,
@@ -92,8 +95,10 @@
             centcommCount: 0,
             hasMore: true,
             buffer: [],
+            currentBatch: [],
             seenIds: new Set(),
             shownCount: 0,
+            hasPersistedState: false,
             loading: false,
             reqSeq: 0,
         },
@@ -963,8 +968,8 @@
                 syncActionButtons(false);
                 syncDossierToc();
                 redrawVisibleQuoteMaps();
-                if (state.srvAnnounces.shownCount === 0 && !state.srvAnnounces.loading && state.srvAnnounces.hasMore) {
-                    loadMoreServerAnnounces({ animate: false });
+                if (state.srvAnnounces.currentBatch.length === 0 && !state.srvAnnounces.loading && state.srvAnnounces.hasMore) {
+                    loadMoreServerAnnounces({ animate: false, persist: false });
                 }
             } else {
                 await loadServerWrapped(state.year);
@@ -1060,17 +1065,25 @@
             if (kind === state.srvAnnounces.kind) return;
             state.srvAnnounces.kind = kind;
             resetServerAnnouncesFeedKeepCounts(state.year, kind);
-            loadMoreServerAnnounces({ animate: true });
+            loadMoreServerAnnounces({ animate: true, persist: false });
         });
 
         $("#btn-shuffle-srv-announces").on("click", () => {
             if (!state.serverData) return;
-            loadMoreServerAnnounces({ animate: true });
+            loadMoreServerAnnounces({ animate: true, persist: true });
         });
 
         document.addEventListener("card-voted", e => {
             const kind = e?.detail?.kind;
+            const cardId = Number(e?.detail?.id);
             const year = state.year;
+            if (Number.isSafeInteger(cardId) && cardId > 0) {
+                if (kind === "phrase") {
+                    handleServerPhraseVoted(year, cardId);
+                } else if (kind === "announcement") {
+                    handleServerAnnounceVoted(year, cardId);
+                }
+            }
             invalidateRatingsPageCache(year, kind);
             if (state.mode === "ratings") {
                 const sections = (!kind || !RATINGS_KINDS.includes(kind))
@@ -1408,7 +1421,7 @@
         // Shuffle quotes & filter/search awards
         $("#btn-shuffle-srv-phrases").on("click", () => {
             if (!state.serverData) return;
-            nextServerRandomQuotes();
+            nextServerRandomQuotes({ animate: true, persist: true });
         });
 
         $(document).on("click", ".srv-awards-tab", function () {
@@ -3606,18 +3619,155 @@
         return picked;
     }
 
+    function getFeedStorage() {
+        try {
+            return window.localStorage || null;
+        } catch {
+            return null;
+        }
+    }
+
+    function saveServerPhrasesCache(pf) {
+        const cache = window.WrappedFeedCache;
+        if (!cache || !pf || !(pf.year > 0)) return false;
+        const ok = cache.save(getFeedStorage(), cache.phrasesKey(pf.year), {
+            seed: pf.seed,
+            offset: pf.cursorOffset,
+            seenIds: pf.seenIds,
+        });
+        if (ok) pf.hasPersistedState = true;
+        return ok;
+    }
+
+    function saveServerAnnouncesCache(sa) {
+        const cache = window.WrappedFeedCache;
+        if (!cache || !sa || !(sa.year > 0)) return false;
+        const ok = cache.save(getFeedStorage(), cache.announcesKey(sa.year, sa.kind), {
+            seed: sa.seed,
+            offset: sa.cursorOffset,
+            seenIds: sa.seenIds,
+        });
+        if (ok) sa.hasPersistedState = true;
+        return ok;
+    }
+
+    function enqueueFeedPageCompat(buffer, seenIds, items, prevOffset, nextOffset) {
+        const cache = window.WrappedFeedCache;
+        if (cache && typeof cache.enqueueFeedPage === "function") {
+            return cache.enqueueFeedPage(buffer, seenIds, items, prevOffset, nextOffset);
+        }
+        const list = Array.isArray(items) ? items : [];
+        let added = 0;
+        let skippedToOffset = null;
+        if (list.length === 0 && nextOffset > prevOffset && buffer.length === 0) {
+            skippedToOffset = nextOffset;
+        }
+        for (let i = 0; i < list.length; i++) {
+            const item = list[i];
+            const id = Number(item?.source_id || 0);
+            const afterOffset = i === list.length - 1 ? nextOffset : Math.min(nextOffset, prevOffset + i + 1);
+            if (id > 0 && seenIds.has(id)) {
+                if (buffer.length === 0) {
+                    skippedToOffset = skippedToOffset === null ? afterOffset : Math.max(skippedToOffset, afterOffset);
+                }
+                continue;
+            }
+            buffer.push({ item, afterOffset });
+            added++;
+        }
+        return { added, skippedToOffset };
+    }
+
+    function takeBatchFromBufferCompat(buffer, size) {
+        const cache = window.WrappedFeedCache;
+        if (cache && typeof cache.takeBatchFromBuffer === "function") {
+            return cache.takeBatchFromBuffer(buffer, size);
+        }
+        const entries = buffer.splice(0, Math.max(0, Number(size) || 0));
+        const last = entries[entries.length - 1];
+        return {
+            items: entries.map(e => e.item),
+            lastAfterOffset: Number.isInteger(last?.afterOffset) ? last.afterOffset : null,
+        };
+    }
+
+    function handleServerPhraseVoted(year, cardId) {
+        const pf = state.srvPhrasesFeed;
+        const currentBatch = state.renderedQuoteBatches.srv || [];
+        if (pf.year === year && currentBatch.some(q => Number(q?.source_id) === cardId)) {
+            for (const q of currentBatch) {
+                const id = Number(q?.source_id || 0);
+                if (id > 0) pf.seenIds.add(id);
+            }
+            pf.shownCount = Math.max(pf.shownCount, pf.seenIds.size);
+            saveServerPhrasesCache(pf);
+            return;
+        }
+        const cache = window.WrappedFeedCache;
+        if (cache && year > 0) {
+            cache.recordExternalSeenId(getFeedStorage(), cache.phrasesKey(year), cardId, makeFeedSeed);
+        }
+        if (pf.year === year) {
+            pf.seenIds.add(cardId);
+            pf.buffer = pf.buffer.filter(e => Number(e?.item?.source_id || 0) !== cardId);
+            pf.shownCount = Math.max(pf.shownCount, pf.seenIds.size);
+            updateSrvPhrasesCounter(pf.shownCount, pf.total);
+        }
+    }
+
+    function handleServerAnnounceVoted(year, cardId) {
+        const sa = state.srvAnnounces;
+        const currentBatch = sa.currentBatch || [];
+        if (sa.year === year && currentBatch.some(s => Number(s?.source_id) === cardId)) {
+            for (const s of currentBatch) {
+                const id = Number(s?.source_id || 0);
+                if (id > 0) sa.seenIds.add(id);
+            }
+            sa.shownCount = Math.max(sa.shownCount, sa.seenIds.size);
+            saveServerAnnouncesCache(sa);
+            return;
+        }
+        const cache = window.WrappedFeedCache;
+        if (cache && year > 0) {
+            const storage = getFeedStorage();
+            cache.recordExternalSeenId(storage, cache.announcesKey(year, "all"), cardId, makeFeedSeed);
+            for (const k of ["fax", "centcomm", "station"]) {
+                cache.recordExternalSeenId(storage, cache.announcesKey(year, k), cardId, null);
+            }
+        }
+        if (sa.year === year) {
+            sa.seenIds.add(cardId);
+            sa.buffer = sa.buffer.filter(e => Number(e?.item?.source_id || 0) !== cardId);
+            sa.shownCount = Math.max(sa.shownCount, sa.seenIds.size);
+            updateSrvAnnouncesCounter();
+        }
+    }
+
     function resetServerPhrasesFeed(year) {
         const pf = state.srvPhrasesFeed;
         pf.reqSeq++;
         pf.year = year;
-        pf.seed = makeFeedSeed();
-        pf.offset = 0;
         pf.total = 0;
         pf.hasMore = true;
         pf.buffer = [];
-        pf.seenIds = new Set();
-        pf.shownCount = 0;
         pf.loading = false;
+        const cache = window.WrappedFeedCache;
+        const saved = (year > 0 && cache) ? cache.load(getFeedStorage(), cache.phrasesKey(year)) : null;
+        if (saved) {
+            pf.seed = saved.seed;
+            pf.fetchOffset = saved.offset;
+            pf.cursorOffset = saved.offset;
+            pf.seenIds = saved.seenIds;
+            pf.shownCount = saved.seenIds.size;
+            pf.hasPersistedState = true;
+        } else {
+            pf.seed = makeFeedSeed();
+            pf.fetchOffset = 0;
+            pf.cursorOffset = 0;
+            pf.seenIds = new Set();
+            pf.shownCount = 0;
+            pf.hasPersistedState = false;
+        }
     }
 
     function updateSrvPhrasesCounter(shown, total) {
@@ -3656,18 +3806,43 @@
             state.srvPhrasesFeed.total = Math.max(state.srvPhrasesFeed.total, total);
         }
 
-        const batch = nextQuotes(localList, state.phraseDeck, 4);
         const pf = state.srvPhrasesFeed;
+        $("#btn-shuffle-srv-phrases").toggleClass("d-none", total <= 4).prop("disabled", false);
+
+        if (total > localList.length && pf.hasPersistedState && pf.cursorOffset > 0) {
+            updateSrvPhrasesCounter(pf.shownCount, pf.total);
+            $("#srv-last-phrases").html('<div class="ratings-empty-state">Загружаем последние слова…</div>');
+            nextServerRandomQuotes({ animate, persist: false });
+            return;
+        }
+
+        let unseenLocal = localList.filter(q => !(q.source_id > 0 && pf.seenIds.has(q.source_id)));
+        if (total > localList.length && unseenLocal.length < 4) {
+            updateSrvPhrasesCounter(pf.shownCount, pf.total);
+            $("#srv-last-phrases").html('<div class="ratings-empty-state">Загружаем последние слова…</div>');
+            nextServerRandomQuotes({ animate, persist: false });
+            return;
+        }
+        if (total <= localList.length && unseenLocal.length === 0) {
+            pf.seenIds.clear();
+            pf.shownCount = 0;
+            state.phraseDeck = [];
+            if (pf.hasPersistedState) {
+                saveServerPhrasesCache(pf);
+            }
+            unseenLocal = localList;
+        }
+
+        const batch = shufflePhrases(unseenLocal).slice(0, Math.min(4, unseenLocal.length));
         for (const q of batch) {
             if (q.source_id > 0) pf.seenIds.add(q.source_id);
         }
         pf.shownCount = pf.seenIds.size || batch.length;
-        $("#btn-shuffle-srv-phrases").toggleClass("d-none", total <= 4).prop("disabled", false);
         updateSrvPhrasesCounter(pf.shownCount, pf.total);
         showServerQuoteBatch(batch, animate);
     }
 
-    async function nextServerRandomQuotes() {
+    async function nextServerRandomQuotes({ animate = true, persist = true } = {}) {
         const hall = state.serverData?.hall_of_fame;
         const localList = hall?.last_phrases || [];
         const year = state.serverData?.year || state.year;
@@ -3681,17 +3856,22 @@
 
         // Small year fully fits inside the cached snapshot pool — shuffle locally without a request.
         if (pf.total <= localList.length) {
-            if (pf.shownCount >= localList.length) {
+            let unseenLocal = localList.filter(q => !(q.source_id > 0 && pf.seenIds.has(q.source_id)));
+            if (unseenLocal.length === 0) {
                 pf.seenIds.clear();
                 pf.shownCount = 0;
+                unseenLocal = localList;
             }
-            const batch = nextQuotes(localList, state.phraseDeck, 4);
+            const batch = shufflePhrases(unseenLocal).slice(0, Math.min(4, unseenLocal.length));
             for (const q of batch) {
                 if (q.source_id > 0) pf.seenIds.add(q.source_id);
             }
-            pf.shownCount = pf.seenIds.size || Math.min(localList.length, pf.shownCount + batch.length);
+            pf.shownCount = pf.seenIds.size || batch.length;
+            if (persist) {
+                saveServerPhrasesCache(pf);
+            }
             updateSrvPhrasesCounter(pf.shownCount, pf.total);
-            showServerQuoteBatch(batch, true);
+            showServerQuoteBatch(batch, animate);
             return;
         }
 
@@ -3699,27 +3879,31 @@
         const seq = ++pf.reqSeq;
         const $btn = $("#btn-shuffle-srv-phrases");
         const size = 4;
+        const maxPages = 6;
 
         const fillFromServer = async () => {
-            while (pf.buffer.length < size && pf.hasMore) {
+            let pages = 0;
+            while (pf.buffer.length < size && pf.hasMore && pages < maxPages) {
+                const limit = pages === 0 ? 24 : 40;
+                pages++;
                 const res = await postJSON("/api/wrapped/server/phrases", {
                     year,
                     seed: pf.seed,
-                    offset: pf.offset,
-                    limit: 24,
+                    offset: pf.fetchOffset,
+                    limit,
                 });
                 if (seq !== pf.reqSeq || state.mode !== "server" || state.year !== year) {
                     return false;
                 }
                 const items = Array.isArray(res?.items) ? res.items : [];
-                const prevOffset = pf.offset;
-                const nextOffset = Number(res?.next_offset ?? (Number(res?.offset ?? pf.offset) + items.length));
-                pf.offset = nextOffset;
+                const prevOffset = pf.fetchOffset;
+                const nextOffset = Number(res?.next_offset ?? (Number(res?.offset ?? pf.fetchOffset) + items.length));
+                pf.fetchOffset = nextOffset;
                 pf.total = Number(res?.total ?? pf.total);
                 pf.hasMore = Boolean(res?.has_more) && nextOffset > prevOffset;
-                for (const item of items) {
-                    if (item.source_id > 0 && pf.seenIds.has(item.source_id)) continue;
-                    pf.buffer.push(item);
+                const { skippedToOffset } = enqueueFeedPageCompat(pf.buffer, pf.seenIds, items, prevOffset, nextOffset);
+                if (skippedToOffset !== null) {
+                    pf.cursorOffset = Math.max(pf.cursorOffset, skippedToOffset);
                 }
                 if (nextOffset <= prevOffset) break;
             }
@@ -3736,29 +3920,46 @@
             // Exhausted full year cycle — restart with a fresh seed.
             if (pf.buffer.length === 0 && !pf.hasMore) {
                 pf.seed = makeFeedSeed();
-                pf.offset = 0;
+                pf.fetchOffset = 0;
+                pf.cursorOffset = 0;
                 pf.hasMore = true;
                 pf.seenIds.clear();
                 pf.shownCount = 0;
+                if (pf.hasPersistedState) {
+                    saveServerPhrasesCache(pf);
+                }
                 const ok = await fillFromServer();
                 if (!ok) return;
             }
             if (pf.buffer.length > 0) {
-                const batch = pf.buffer.splice(0, size);
-                for (const q of batch) {
+                const { items, lastAfterOffset } = takeBatchFromBufferCompat(pf.buffer, size);
+                if (lastAfterOffset !== null) {
+                    pf.cursorOffset = Math.max(pf.cursorOffset, lastAfterOffset);
+                }
+                for (const q of items) {
                     if (q.source_id > 0) pf.seenIds.add(q.source_id);
                 }
                 pf.shownCount = pf.seenIds.size;
+                if (persist) {
+                    saveServerPhrasesCache(pf);
+                }
                 updateSrvPhrasesCounter(pf.shownCount, pf.total);
-                showServerQuoteBatch(batch, true);
+                showServerQuoteBatch(items, animate);
             } else {
-                const batch = nextQuotes(localList, state.phraseDeck, size);
-                showServerQuoteBatch(batch, true);
+                if (pf.hasPersistedState && pf.cursorOffset > 0) {
+                    saveServerPhrasesCache(pf);
+                }
+                const unseenLocal = localList.filter(q => !(q.source_id > 0 && pf.seenIds.has(q.source_id)));
+                const fallbackPool = unseenLocal.length ? unseenLocal : localList;
+                const batch = nextQuotes(fallbackPool, state.phraseDeck, size);
+                showServerQuoteBatch(batch, animate);
             }
         } catch {
             if (seq !== pf.reqSeq || state.mode !== "server" || state.year !== year) return;
-            const batch = nextQuotes(localList, state.phraseDeck, size);
-            showServerQuoteBatch(batch, true);
+            const unseenLocal = localList.filter(q => !(q.source_id > 0 && pf.seenIds.has(q.source_id)));
+            const fallbackPool = unseenLocal.length ? unseenLocal : localList;
+            const batch = nextQuotes(fallbackPool, state.phraseDeck, size);
+            showServerQuoteBatch(batch, animate);
         } finally {
             if (seq === pf.reqSeq) {
                 pf.loading = false;
@@ -3865,37 +4066,46 @@
     }
 
     // ==================== SERVER TELETYPE FEED (FAXES & ANNOUNCEMENTS) ====================
-    function resetServerAnnouncesState(year) {
-        const sa = state.srvAnnounces;
+    function restoreAnnouncesStream(sa, year, kind) {
         sa.reqSeq++;
         sa.year = year;
-        sa.kind = "all";
-        sa.seed = makeFeedSeed();
-        sa.offset = 0;
+        sa.kind = kind;
+        sa.hasMore = true;
+        sa.buffer = [];
+        sa.currentBatch = [];
+        sa.loading = false;
+        const cache = window.WrappedFeedCache;
+        const saved = (year > 0 && cache) ? cache.load(getFeedStorage(), cache.announcesKey(year, kind)) : null;
+        if (saved) {
+            sa.seed = saved.seed;
+            sa.fetchOffset = saved.offset;
+            sa.cursorOffset = saved.offset;
+            sa.seenIds = saved.seenIds;
+            sa.shownCount = saved.seenIds.size;
+            sa.hasPersistedState = true;
+        } else {
+            sa.seed = makeFeedSeed();
+            sa.fetchOffset = 0;
+            sa.cursorOffset = 0;
+            sa.seenIds = new Set();
+            sa.shownCount = 0;
+            sa.hasPersistedState = false;
+        }
+    }
+
+    function resetServerAnnouncesState(year) {
+        const sa = state.srvAnnounces;
+        restoreAnnouncesStream(sa, year, "all");
         sa.total = 0;
         sa.allCount = 0;
         sa.announcesCount = 0;
         sa.faxesCount = 0;
         sa.centcommCount = 0;
-        sa.hasMore = true;
-        sa.buffer = [];
-        sa.seenIds = new Set();
-        sa.shownCount = 0;
-        sa.loading = false;
     }
 
     function resetServerAnnouncesFeedKeepCounts(year, kind) {
         const sa = state.srvAnnounces;
-        sa.reqSeq++;
-        sa.year = year;
-        sa.kind = kind;
-        sa.seed = makeFeedSeed();
-        sa.offset = 0;
-        sa.hasMore = true;
-        sa.buffer = [];
-        sa.seenIds = new Set();
-        sa.shownCount = 0;
-        sa.loading = false;
+        restoreAnnouncesStream(sa, year, kind);
         if (kind === "fax") sa.total = sa.faxesCount;
         else if (kind === "centcomm") sa.total = sa.centcommCount;
         else if (kind === "station") sa.total = sa.announcesCount;
@@ -3935,10 +4145,10 @@
             resetServerAnnouncesState(year);
         }
         renderSrvAnnouncesFilters();
-        loadMoreServerAnnounces({ animate: false });
+        loadMoreServerAnnounces({ animate: false, persist: false });
     }
 
-    async function loadMoreServerAnnounces({ animate = false } = {}) {
+    async function loadMoreServerAnnounces({ animate = false, persist = false } = {}) {
         const sa = state.srvAnnounces;
         const year = state.year;
         if (sa.year !== year) {
@@ -3948,34 +4158,38 @@
 
         const seq = ++sa.reqSeq;
         const size = 4;
+        const maxPages = 6;
         const $btn = $("#btn-shuffle-srv-announces");
         const $grid = $("#srv-announces-grid");
 
         const fillFromServer = async () => {
-            while (sa.buffer.length < size && sa.hasMore) {
+            let pages = 0;
+            while (sa.buffer.length < size && sa.hasMore && pages < maxPages) {
+                const limit = pages === 0 ? 24 : 40;
+                pages++;
                 const res = await postJSON("/api/wrapped/server/announces", {
                     year,
                     kind: sa.kind,
                     seed: sa.seed,
-                    offset: sa.offset,
-                    limit: 24,
+                    offset: sa.fetchOffset,
+                    limit,
                 });
                 if (seq !== sa.reqSeq || state.mode !== "server" || state.year !== year) {
                     return false;
                 }
                 const items = Array.isArray(res?.items) ? res.items : [];
-                const prevOffset = sa.offset;
-                const nextOffset = Number(res?.next_offset ?? (Number(res?.offset ?? sa.offset) + items.length));
-                sa.offset = nextOffset;
+                const prevOffset = sa.fetchOffset;
+                const nextOffset = Number(res?.next_offset ?? (Number(res?.offset ?? sa.fetchOffset) + items.length));
+                sa.fetchOffset = nextOffset;
                 sa.total = Number(res?.total ?? sa.total);
                 sa.allCount = Number(res?.all_count ?? sa.allCount);
                 sa.announcesCount = Number(res?.announces_count ?? sa.announcesCount);
                 sa.faxesCount = Number(res?.faxes_count ?? sa.faxesCount);
                 sa.centcommCount = Number(res?.centcomm_count ?? sa.centcommCount);
                 sa.hasMore = Boolean(res?.has_more) && nextOffset > prevOffset;
-                for (const item of items) {
-                    if (item.source_id > 0 && sa.seenIds.has(item.source_id)) continue;
-                    sa.buffer.push(item);
+                const { skippedToOffset } = enqueueFeedPageCompat(sa.buffer, sa.seenIds, items, prevOffset, nextOffset);
+                if (skippedToOffset !== null) {
+                    sa.cursorOffset = Math.max(sa.cursorOffset, skippedToOffset);
                 }
                 if (nextOffset <= prevOffset) break;
             }
@@ -3984,9 +4198,11 @@
 
         sa.loading = true;
         $btn.prop("disabled", true);
-        if (sa.shownCount === 0 && sa.buffer.length === 0) {
+        if (sa.currentBatch.length === 0 && sa.buffer.length === 0) {
             $grid.html('<div class="col-12"><div class="ratings-empty-state">Загружаем депеши…</div></div>');
-            $("#srv-announces-counter").text("");
+            if (sa.shownCount === 0) {
+                $("#srv-announces-counter").text("");
+            }
         }
         try {
             if (sa.buffer.length < size && sa.hasMore) {
@@ -3995,10 +4211,14 @@
             }
             if (sa.buffer.length === 0 && !sa.hasMore && sa.total > 0) {
                 sa.seed = makeFeedSeed();
-                sa.offset = 0;
+                sa.fetchOffset = 0;
+                sa.cursorOffset = 0;
                 sa.hasMore = true;
                 sa.seenIds.clear();
                 sa.shownCount = 0;
+                if (sa.hasPersistedState) {
+                    saveServerAnnouncesCache(sa);
+                }
                 const ok = await fillFromServer();
                 if (!ok) return;
             }
@@ -4009,14 +4229,21 @@
                 $grid.html('<div class="col-12"><div class="ratings-empty-state">Факсов и анонсов не найдено.</div></div>');
                 return;
             }
-            const batch = sa.buffer.splice(0, size);
-            for (const s of batch) {
+            const { items, lastAfterOffset } = takeBatchFromBufferCompat(sa.buffer, size);
+            sa.currentBatch = items;
+            if (lastAfterOffset !== null) {
+                sa.cursorOffset = Math.max(sa.cursorOffset, lastAfterOffset);
+            }
+            for (const s of items) {
                 if (s.source_id > 0) sa.seenIds.add(s.source_id);
             }
-            sa.shownCount = sa.seenIds.size || (sa.shownCount + batch.length);
+            sa.shownCount = sa.seenIds.size || (sa.shownCount + items.length);
+            if (persist) {
+                saveServerAnnouncesCache(sa);
+            }
             $btn.toggleClass("d-none", sa.total <= size);
             updateSrvAnnouncesCounter();
-            $grid.html(batch.map(s => renderAnnounceCard(s, { showAuthor: true, showDate: true, stationLabel: "Анонс" })).join(""));
+            $grid.html(items.map(s => renderAnnounceCard(s, { showAuthor: true, showDate: true, stationLabel: "Анонс" })).join(""));
         } catch {
             if (seq !== sa.reqSeq || state.mode !== "server" || state.year !== year) return;
             $btn.removeClass("d-none");
