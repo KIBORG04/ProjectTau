@@ -98,6 +98,8 @@
             reqSeq: 0,
         },
         renderedQuoteBatches: { srv: [], plr: [], rtg: [] },
+        lastQuoteTapes: { srv: [], plr: [], rtg: [] },
+        lastRatingsPhrasesKey: "",
         srvAwardsFilter: "all",
         srvAwardsQuery: "",
         banJobsMode: "single",
@@ -1968,6 +1970,7 @@
             </div>`;
         }
         $("#srv-chaos-grid").html(chaosHtml);
+        window.TauTape?.applyBatch(document.querySelectorAll("#server-dashboard .kpi-slip"));
 
         // Democracy, Ratings & Verdicts
         renderServerDemocracy(d.democracy || {}, d.hall_of_fame || {});
@@ -3523,7 +3526,7 @@
     }
 
     function renderQuoteSlipHtml(q, idx, scope, opts = {}) {
-        const { animate = false, rank = 0, isAntitop = false, showVotes = false } = opts;
+        const { animate = false, rank = 0, isAntitop = false, showVotes = false, tape = "" } = opts;
         const allowCharTrigger = scope === "srv" || scope === "rtg";
         const author = q.author
             ? (allowCharTrigger
@@ -3562,7 +3565,8 @@
             rank > 0 ? "is-ranked-slip" : "",
             rank > 0 && isAntitop ? "is-antitop" : "",
         ].filter(Boolean).join(" ");
-        return `<figure class="quote-slip${extraCls ? ` ${extraCls}` : ""}">
+        const tapeAttr = tape ? ` data-tape="${esc(tape)}"` : "";
+        return `<figure class="quote-slip${extraCls ? ` ${extraCls}` : ""}"${tapeAttr}>
             ${rankHead}
             <blockquote>${inlineVote}«${esc(q.text)}»</blockquote>
             ${mapShot}
@@ -3586,9 +3590,20 @@
             return;
         }
         const batch = nextQuotes(list, deck, size);
+        const tapes = pickQuoteTapes(scope, batch.length);
         state.renderedQuoteBatches[scope] = batch;
-        notes.html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, scope, { animate })).join(""));
+        notes.html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, scope, { animate, tape: tapes[idx] })).join(""));
         renderQuoteMapCanvases(scope);
+    }
+
+    function pickQuoteTapes(scope, count, preserve = false) {
+        const prev = state.lastQuoteTapes[scope] || [];
+        if (preserve && prev.length === count) return prev;
+        const picked = window.TauTape
+            ? window.TauTape.pickBatch(count, prev)
+            : Array.from({ length: count }, (_, i) => String((i % 10) + 1));
+        state.lastQuoteTapes[scope] = picked;
+        return picked;
     }
 
     function resetServerPhrasesFeed(year) {
@@ -3613,8 +3628,9 @@
     }
 
     function showServerQuoteBatch(batch, animate) {
+        const tapes = pickQuoteTapes("srv", batch.length);
         state.renderedQuoteBatches.srv = batch;
-        $("#srv-last-phrases").html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, "srv", { animate })).join(""));
+        $("#srv-last-phrases").html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, "srv", { animate, tape: tapes[idx] })).join(""));
         renderQuoteMapCanvases("srv");
     }
 
@@ -4246,7 +4262,7 @@
         };
     }
 
-    function renderRatingsPhrases() {
+    function renderRatingsPhrases({ silent = false } = {}) {
         const { cfg, offset, data, error } = getRatingsSectionData("phrases");
         const $box = $("#rtg-last-phrases");
         const $meta = $("#rtg-phrases-meta");
@@ -4281,12 +4297,17 @@
             return;
         }
         const quotes = list.map(row => rankedPhraseToQuote(row, data.phrases || {}));
+        const rtgKey = `${cfg.year}:${cfg.order}:${cfg.page}`;
+        const preserve = Boolean(silent && state.lastRatingsPhrasesKey === rtgKey);
+        state.lastRatingsPhrasesKey = rtgKey;
+        const tapes = pickQuoteTapes("rtg", quotes.length, preserve);
         state.renderedQuoteBatches.rtg = quotes;
         $meta.text(formatRatingsMetaLabel(isAntitop, actualOffset, quotes.length, total));
         $box.addClass("ratings-words-grid").html(quotes.map((q, idx) => renderQuoteSlipHtml(q, idx, "rtg", {
             rank: actualOffset + idx + 1,
             isAntitop,
             showVotes: true,
+            tape: tapes[idx],
         })).join(""));
         renderRatingsPager($pager, { section: "phrases", page: cfg.page, pageSize: RATINGS_PAGE_SIZE, total });
         renderQuoteMapCanvases("rtg");
@@ -4416,8 +4437,8 @@
         renderRatingsPager($pager, { section: "announces", page: cfg.page, pageSize: RATINGS_PAGE_SIZE, total });
     }
 
-    function renderRatingsSection(section) {
-        if (section === "phrases") renderRatingsPhrases();
+    function renderRatingsSection(section, opts = {}) {
+        if (section === "phrases") renderRatingsPhrases(opts);
         else if (section === "awards") renderRatingsAwards();
         else renderRatingsAnnounces();
     }
@@ -4449,7 +4470,7 @@
         }
         if (seq !== state.ratings.sectionReqSeq[section] || state.mode !== "ratings" || state.year !== year) return;
         syncRatingsRetryButton();
-        renderRatingsSection(section);
+        renderRatingsSection(section, { silent });
         if (scrollToTop) {
             const el = document.getElementById(`rtg-case-${section}`);
             if (el && el.getBoundingClientRect().top < 0) {
@@ -6383,12 +6404,14 @@
                 ${flavor ? `<div class="bio-quote is-collapsed">«${esc(flavor)}»</div>` : ""}
                 ${flavor ? `<button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link bio-toggle-btn d-none" aria-expanded="false">Показать полностью</button>` : ""}
             `).removeClass("d-none");
+            window.TauTape?.next(document.getElementById("plr-bio-box"));
             syncBioFlavorOverflow();
         } else {
             $("#plr-bio-box").addClass("d-none");
         }
 
         renderPlayerNumbers(d);
+        window.TauTape?.applyBatch(document.querySelectorAll("#player-dashboard .kpi-slip"));
 
         // Monthly chart
         const plrMonthlyLabels = d.crew.monthly.map(m => MONTHS_RU[m.month - 1]);

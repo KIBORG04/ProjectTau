@@ -224,6 +224,8 @@
 }
 
 .dossier-evidence-photo {
+    --tape-scale: .9;
+    --tape-h-scale: .96;
     position: relative;
     margin: 0;
     padding: 6px 6px 2px;
@@ -238,13 +240,14 @@
     content: "";
     position: absolute;
     z-index: 2;
-    top: -0.52rem;
-    left: 50%;
-    width: 4.3rem;
-    height: 1.1rem;
-    background: var(--paper-grain), #cfbb8fcd;
-    clip-path: polygon(0 6%, 98% 0, 95% 58%, 100% 94%, 1% 100%, 4% 55%);
-    transform: translateX(-50%) rotate(-9deg);
+    top: var(--tape-top, -0.52rem);
+    left: calc(36% + var(--tape-pos, 0.5) * 28%);
+    width: calc(var(--tape-w, 4.3rem) * var(--tape-scale, .9));
+    height: calc(var(--tape-h, 1.1rem) * var(--tape-h-scale, .96));
+    background: var(--tape-bg, var(--paper-grain), #cfbb8fcd);
+    clip-path: var(--tape-clip, polygon(0 6%, 98% 0, 95% 58%, 100% 94%, 1% 100%, 4% 55%));
+    transform: translateX(-50%) rotate(var(--tape-angle, -5deg));
+    filter: drop-shadow(0 1px 1.5px rgba(16, 32, 52, 0.22));
     pointer-events: none;
 }
 
@@ -1072,9 +1075,11 @@
     --metric-paper: #f3ead4;
     --metric-tape: #b69a647c;
     --metric-angle: -0.75deg;
+    --tape-scale: .68;
+    --tape-h-scale: .72;
     --tape-angle: -7deg;
     --tape-width: 3.1rem;
-    --tape-left: 19%;
+    --tape-left: 30%;
     --tape-edge: polygon(0 10%, 100% 0, 94% 48%, 100% 92%, 3% 100%, 8% 55%);
     position: relative;
     height: 100%;
@@ -1092,8 +1097,11 @@
 
 .row > :nth-child(4n+2) > .kpi-slip {
     --metric-paper: #dfe9eb;
-    --metric-tape: #819eaf99;
     --metric-angle: 0.6deg;
+}
+
+.row > :nth-child(4n+2) > .kpi-slip:not([data-tape]) {
+    --metric-tape: #819eaf99;
     --tape-angle: 8deg;
     --tape-width: 2.2rem;
     --tape-left: 59%;
@@ -1102,8 +1110,11 @@
 
 .row > :nth-child(4n+3) > .kpi-slip {
     --metric-paper: #eadbda;
-    --metric-tape: #a76e777d;
     --metric-angle: -0.9deg;
+}
+
+.row > :nth-child(4n+3) > .kpi-slip:not([data-tape]) {
+    --metric-tape: #a76e777d;
     --tape-angle: 3deg;
     --tape-width: 4rem;
     --tape-left: 28%;
@@ -1112,8 +1123,11 @@
 
 .row > :nth-child(4n) > .kpi-slip {
     --metric-paper: #e6e9d8;
-    --metric-tape: #959d6d94;
     --metric-angle: 0.95deg;
+}
+
+.row > :nth-child(4n) > .kpi-slip:not([data-tape]) {
+    --metric-tape: #959d6d94;
     --tape-angle: -12deg;
     --tape-width: 2.55rem;
     --tape-left: 45%;
@@ -1123,13 +1137,14 @@
 .kpi-slip::before {
     content: "";
     position: absolute;
-    top: -0.46rem;
-    left: var(--tape-left);
-    width: var(--tape-width);
-    height: 0.7rem;
-    background: var(--paper-grain), var(--metric-tape);
-    clip-path: var(--tape-edge);
-    transform: rotate(var(--tape-angle));
+    top: var(--tape-top, -0.46rem);
+    left: var(--tape-left, 30%);
+    width: calc(var(--tape-w, var(--tape-width, 3.1rem)) * var(--tape-scale, .68));
+    height: calc(var(--tape-h, 1rem) * var(--tape-h-scale, .72));
+    background: var(--tape-bg, var(--paper-grain), var(--metric-tape));
+    clip-path: var(--tape-clip, var(--tape-edge));
+    transform: translateX(-50%) rotate(var(--tape-angle, -7deg));
+    filter: drop-shadow(0 1px 1px rgba(16, 32, 52, 0.16));
     pointer-events: none;
 }
 
@@ -1143,6 +1158,7 @@
     background: radial-gradient(circle at 34% 26%, #c9988c, #9b645c 47%, #644742 84%);
     box-shadow: 1px 1px 2px #30201966;
     clip-path: none;
+    filter: none;
     transform: none;
 }
 
@@ -1158,6 +1174,7 @@
     background: transparent;
     box-shadow: 1px 1px 1px #161d2159, inset 2px 0 #f7faf380;
     clip-path: none;
+    filter: none;
     transform: rotate(19deg);
 }
 
@@ -2248,13 +2265,15 @@
 .bio-box::before {
     content: "";
     position: absolute;
-    top: -0.45rem;
-    right: 12%;
-    width: 4.5rem;
-    height: 1rem;
-    background: var(--paper-grain), #cfbb8fcd;
-    clip-path: polygon(0 6%, 98% 0, 95% 58%, 100% 94%, 1% 100%, 4% 55%);
-    transform: rotate(-5deg);
+    top: var(--tape-top, -0.45rem);
+    left: var(--tape-left, 76%);
+    right: auto;
+    width: calc(var(--tape-w, 4.5rem) * var(--tape-scale, 1));
+    height: calc(var(--tape-h, 1rem) * var(--tape-h-scale, 1));
+    background: var(--tape-bg, var(--paper-grain), #cfbb8fcd);
+    clip-path: var(--tape-clip, polygon(0 6%, 98% 0, 95% 58%, 100% 94%, 1% 100%, 4% 55%));
+    transform: translateX(-50%) rotate(var(--tape-angle, -5deg));
+    filter: drop-shadow(0 1px 1px rgba(16, 32, 52, 0.16));
     pointer-events: none;
 }
 
@@ -4015,7 +4034,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    padding: .65rem .4rem;
+    padding: .75rem .4rem .65rem;
     background: repeating-linear-gradient(transparent 0 26px, #37586a1f 26px 27px);
 }
 
@@ -4068,14 +4087,46 @@
 .quote-slip::before {
     content: "";
     position: absolute;
-    top: -0.38rem;
-    left: 38%;
-    width: 24%;
-    height: 1.15rem;
-    background: var(--paper-grain), var(--slip-tape);
-    clip-path: polygon(0 5%, 97% 0, 91% 42%, 100% 95%, 4% 100%, 7% 55%);
-    transform: rotate(-8deg);
+    z-index: 1;
+    top: var(--tape-top, -0.52rem);
+    left: var(--tape-left, 44%);
+    width: clamp(3rem, calc(var(--tape-w, 5rem) * var(--tape-scale, 1.16)), 32%);
+    height: calc(var(--tape-h, 1rem) * var(--tape-h-scale, 1.02));
+    background: var(--tape-bg, var(--paper-grain), var(--slip-tape));
+    clip-path: var(--tape-clip, polygon(0 5%, 97% 0, 91% 42%, 100% 95%, 4% 100%, 7% 55%));
+    transform: translateX(-50%) rotate(var(--tape-angle, -5deg));
+    filter: drop-shadow(0 1px 1.5px rgba(16, 32, 52, 0.22));
     pointer-events: none;
+}
+
+/* Keep tape clear of the vote control when a right-hand map thumbnail shifts it inward. */
+.quote-slip.has-map-shot::before {
+    left: calc(25% + var(--tape-pos, 0.5) * 20%);
+    width: clamp(2.8rem, calc(var(--tape-w, 4.8rem) * var(--tape-scale, 1.08)), 28%);
+}
+
+.quote-slip:not([data-tape]):nth-child(4n+2)::before {
+    --tape-pos: 0.82;
+    --tape-left: 56%;
+    --tape-angle: 6deg;
+    --tape-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(226, 230, 224, 0.74) 16%, rgba(244, 244, 238, 0.82) 52%, rgba(208, 214, 209, 0.72) 86%, rgba(154, 164, 160, 0.52) 100%);
+    --tape-clip: polygon(2% 0, 98% 2%, 95% 22%, 100% 40%, 95% 58%, 100% 78%, 96% 98%, 3% 100%, 0 76%, 5% 56%, 0 36%, 4% 18%);
+}
+
+.quote-slip:not([data-tape]):nth-child(4n+3)::before {
+    --tape-pos: 0.24;
+    --tape-left: 33%;
+    --tape-angle: -3deg;
+    --tape-bg: var(--paper-grain), linear-gradient(95deg, #a3a685b0, #b2b595ba 50%, #949777ad);
+    --tape-clip: polygon(1% 5%, 99% 0, 95% 32%, 86% 48%, 97% 72%, 99% 96%, 3% 100%, 0 58%, 5% 24%);
+}
+
+.quote-slip:not([data-tape]):nth-child(4n)::before {
+    --tape-pos: 0.64;
+    --tape-left: 50%;
+    --tape-angle: 7deg;
+    --tape-bg: var(--paper-grain), linear-gradient(100deg, #95a5aeb0, #a8b7bfba 60%, #86969fad);
+    --tape-clip: polygon(0 12%, 95% 0, 100% 28%, 94% 60%, 99% 92%, 4% 100%, 2% 68%, 6% 36%);
 }
 
 .quote-slip-new { animation: place-quote-slip 0.32s ease-out both; }
@@ -4092,7 +4143,7 @@
 .pinned-words-grid {
     display: grid;
     gap: 1rem;
-    padding-top: 0.4rem;
+    padding-top: 0.65rem;
 }
 
 #plr-last-phrases {
