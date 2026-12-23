@@ -29,6 +29,8 @@
     }
 
     let rounds = readBoard();
+    const tapeByRound = new Map();
+    let lastRemovedTape = '';
 
     function saveBoard() {
         try {
@@ -63,8 +65,26 @@
         board.querySelector('#round-board-key').hidden = differences.size === 0;
         cards.replaceChildren();
 
+        const activeIds = new Set(rounds.map(round => round.id));
+        for (const [id, tape] of tapeByRound) {
+            if (!activeIds.has(id)) {
+                lastRemovedTape = tape;
+                tapeByRound.delete(id);
+            }
+        }
+
         for (const round of rounds) {
             const card = cardTemplate.content.cloneNode(true);
+            const article = card.querySelector('.round-board-card');
+            if (article?.dataset) {
+                let tape = tapeByRound.get(round.id);
+                if (!tape) {
+                    const avoid = [lastRemovedTape, ...tapeByRound.values()].filter(Boolean);
+                    tape = window.TauTape ? window.TauTape.pickOne(avoid) : '1';
+                    tapeByRound.set(round.id, tape);
+                }
+                article.dataset.tape = tape;
+            }
             const link = card.querySelector('h3 a');
             link.textContent = 'Раунд № ' + round.id;
             link.href = '/round/' + round.id;

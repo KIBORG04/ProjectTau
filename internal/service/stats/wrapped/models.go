@@ -194,6 +194,11 @@ type QuoteItem struct {
 	DamageValue  float64 `json:"damage_value,omitempty"`
 	Attacker     string  `json:"attacker,omitempty"`
 	AttackerRole string  `json:"attacker_role,omitempty"`
+	MapKey       string  `json:"map_key,omitempty"`
+	MapName      string  `json:"map_name,omitempty"`
+	DeathX       int     `json:"death_x,omitempty"`
+	DeathY       int     `json:"death_y,omitempty"`
+	AreaName     string  `json:"area_name,omitempty"`
 	RoundID      int32   `json:"round_id"`
 	Date         string  `json:"date"`
 	Author       string  `json:"author"`
@@ -835,4 +840,33 @@ type PlayerWrappedResponse struct {
 	Arena        PlayerArenaDossier    `json:"arena"`
 	Targeted     PlayerTargetedDossier `json:"targeted"`
 	Antag        PlayerAntagDossier    `json:"antag"`
+}
+
+// ServerPhrasesFeedResponse returns a deterministic seeded page of all unique last words for a year.
+type ServerPhrasesFeedResponse struct {
+	Year       int         `json:"year"`
+	Seed       string      `json:"seed"`
+	Offset     int         `json:"offset"`
+	NextOffset int         `json:"next_offset"`
+	Limit      int         `json:"limit"`
+	Total      int         `json:"total"`
+	HasMore    bool        `json:"has_more"`
+	Items      []QuoteItem `json:"items"`
+}
+
+// ServerAnnouncesFeedResponse returns a deterministic seeded page of station faxes and announcements for a year.
+type ServerAnnouncesFeedResponse struct {
+	Year           int         `json:"year"`
+	Kind           string      `json:"kind"`
+	Seed           string      `json:"seed"`
+	Offset         int         `json:"offset"`
+	NextOffset     int         `json:"next_offset"`
+	Limit          int         `json:"limit"`
+	Total          int         `json:"total"`
+	AllCount       int         `json:"all_count"`
+	AnnouncesCount int         `json:"announces_count"`
+	FaxesCount     int         `json:"faxes_count"`
+	CentcommCount  int         `json:"centcomm_count"`
+	HasMore        bool        `json:"has_more"`
+	Items          []QuoteItem `json:"items"`
 }

@@ -2370,6 +2370,11 @@ type RankedPhraseContext struct {
 	X            int     `json:"-"`
 	Y            int     `json:"-"`
 	Z            int     `json:"-"`
+	MapKey       string  `json:"map_key,omitempty"`
+	MapTitle     string  `json:"map_name,omitempty"`
+	DeathX       int     `json:"death_x,omitempty"`
+	DeathY       int     `json:"death_y,omitempty"`
+	AreaName     string  `json:"area_name,omitempty"`
 	Date         string  `json:"date,omitempty"`
 	Time         string  `json:"time,omitempty"`
 	Author       string  `json:"author,omitempty"`
@@ -2410,8 +2415,10 @@ func RankedPhraseContexts(db *gorm.DB, ids []int32) (map[int32]RankedPhraseConte
 			_, suffix, _ := strings.Cut(dominantDamageLabel(row.DamageBreakdown), " (")
 			damage = strings.TrimSuffix(suffix, ")")
 		}
+		attachQuoteLocation(&q, row)
 		result[row.ID] = RankedPhraseContext{
 			MapName: row.MapName, X: row.X, Y: row.Y, Z: row.Z,
+			MapKey: q.MapKey, MapTitle: q.MapName, DeathX: q.DeathX, DeathY: q.DeathY, AreaName: q.AreaName,
 			Date: q.Date, Time: CleanText(row.TimeOfDeath), Author: q.Author, Role: role,
 			DamageType: damage, DamageValue: q.DamageValue, Attacker: q.Attacker, AttackerRole: attackerRole,
 		}
@@ -2440,8 +2447,9 @@ func lastWordsDB(db *gorm.DB, from, to string, bounds roundBounds, variants []st
 	query := `
 		WITH dedup AS (
 			SELECT DISTINCT ON (` + distinct + `)
-			       d.id, d.root_id AS round_id, r.date::text AS date, d.mind_name AS author,
-			       d.assigned_role, d.last_phrase, d.last_attacker_name AS attacker
+			       d.id, d.root_id AS round_id, r.date::text AS date,
+			       r.map AS map_name, d.death_x AS x, d.death_y AS y, d.death_z AS z,
+			       d.mind_name AS author, d.assigned_role, d.last_phrase, d.last_attacker_name AS attacker
 			FROM deaths d JOIN roots r ON r.round_id = d.root_id
 			WHERE r.date BETWEEN ? AND ? AND d.root_id BETWEEN ? AND ?
 			  AND btrim(d.last_phrase) <> '' ` + filter + `
@@ -2458,10 +2466,50 @@ func lastWordsDB(db *gorm.DB, from, to string, bounds roundBounds, variants []st
 		total = row.TotalPhrases
 		quote := row.quote()
 		if quote.Text != "" {
+			attachQuoteLocation(&quote, row)
 			out = append(out, quote)
 		}
 	}
 	return out, total
+}
+
+// attachQuoteLocation attaches validated Z=2 station map metadata and a fallback zone label.
+// Coordinates outside Z=2, unsupported maps, or outside the main station hull are skipped.
+func attachQuoteLocation(q *QuoteItem, row lastWordRow) {
+	if q == nil || row.Z != 2 || row.X < 1 || row.X > 255 || row.Y < 1 || row.Y > 255 {
+		return
+	}
+	key, title, _ := StationMapImage(NormalizeMapName(row.MapName))
+	if key == "" {
+		return
+	}
+	mask := LoadStationMask(key)
+	if mask == nil || !mask.MainHull[row.X][row.Y] {
+		return
+	}
+	q.MapKey = key
+	q.MapName = title
+	q.DeathX = row.X
+	q.DeathY = row.Y
+	q.AreaName = ResolveZoneLabel(key, row.X, row.Y, nil, mask)
+}
+
+// enrichLastPhraseAreas refines last-phrase zone labels using live ERRO room coordinates when available.
+func enrichLastPhraseAreas(phrases []QuoteItem, eb *ErroYearBundle) {
+	if eb == nil || len(eb.MapRoomCoords) == 0 || len(phrases) == 0 {
+		return
+	}
+	for i := range phrases {
+		p := &phrases[i]
+		if p.MapKey == "" || p.DeathX < 1 || p.DeathX > 255 || p.DeathY < 1 || p.DeathY > 255 {
+			continue
+		}
+		erroCoords := eb.MapRoomCoords[p.MapName]
+		if len(erroCoords) == 0 {
+			continue
+		}
+		p.AreaName = ResolveZoneLabel(p.MapKey, p.DeathX, p.DeathY, erroCoords, LoadStationMask(p.MapKey))
+	}
 }
 
 type lastWordRow struct {
@@ -3455,6 +3503,7 @@ func fillPlayerErroStats(eb *ErroYearBundle, resp *PlayerWrappedResponse) {
 			}
 		}
 	}
+	enrichLastPhraseAreas(resp.Deaths.LastPhrases, eb)
 
 	// 2. Personal favorite station death rooms (excluding Deathmatch Arena)
 	if len(resp.Characters) > 0 && len(eb.CharDeathRooms) > 0 {

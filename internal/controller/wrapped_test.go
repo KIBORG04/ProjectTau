@@ -460,3 +460,43 @@ func TestValidateWrappedPlayerIdentityCharLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestWrappedServerFeedsValidation(t *testing.T) {
+	r := setupWrappedTestRouter(t)
+	longSeed := strings.Repeat("s", maxWrappedCkeyRunes+1)
+
+	cases := []struct {
+		name     string
+		path     string
+		body     string
+		wantCode int
+	}{
+		{"phrases bad year", "/api/wrapped/server/phrases", `{"year":1999}`, http.StatusBadRequest},
+		{"phrases neg offset", "/api/wrapped/server/phrases", `{"year":2026,"offset":-1}`, http.StatusBadRequest},
+		{"phrases high limit", "/api/wrapped/server/phrases", `{"year":2026,"limit":41}`, http.StatusBadRequest},
+		{"phrases long seed", "/api/wrapped/server/phrases", `{"year":2026,"seed":"` + longSeed + `"}`, http.StatusBadRequest},
+		{"announces bad year", "/api/wrapped/server/announces", `{"year":1999}`, http.StatusBadRequest},
+		{"announces bad kind", "/api/wrapped/server/announces", `{"year":2026,"kind":"other"}`, http.StatusBadRequest},
+		{"announces neg offset", "/api/wrapped/server/announces", `{"year":2026,"offset":-1}`, http.StatusBadRequest},
+		{"announces high limit", "/api/wrapped/server/announces", `{"year":2026,"limit":41}`, http.StatusBadRequest},
+		{"announces long seed", "/api/wrapped/server/announces", `{"year":2026,"seed":"` + longSeed + `"}`, http.StatusBadRequest},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			r.ServeHTTP(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("POST %s %s = %d, want %d", tc.path, tc.body, rec.Code, tc.wantCode)
+			}
+			if got := rec.Header().Get("X-Robots-Tag"); got != "noindex, nofollow" {
+				t.Errorf("X-Robots-Tag = %q, want noindex, nofollow", got)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+				t.Errorf("Cache-Control = %q, want private, no-store", got)
+			}
+		})
+	}
+}

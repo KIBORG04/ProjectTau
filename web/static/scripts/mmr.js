@@ -39,6 +39,7 @@
 
     const search = document.getElementById('ckey_finder');
     const rows = document.getElementById('mmr-rows');
+    const ledgerSlip = rows.closest('.evidence-slip');
     const status = document.getElementById('mmr-status');
     const previous = document.getElementById('previous');
     const next = document.getElementById('next');
@@ -47,6 +48,7 @@
     let players = [];
     let matches = [];
     let offset = 0;
+    let hasRendered = false;
 
     function showPlayers(body, entries) {
         body.replaceChildren();
@@ -68,6 +70,8 @@
 
     function render() {
         showPlayers(rows, matches.slice(offset, offset + size));
+        if (hasRendered && ledgerSlip) window.TauTape?.next(ledgerSlip);
+        hasRendered = true;
         status.textContent = matches.length
             ? (offset + 1) + '–' + Math.min(offset + size, matches.length) + ' из ' + matches.length
             : 'Игроков не найдено.';

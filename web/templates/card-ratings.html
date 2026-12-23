@@ -1,6 +1,7 @@
 {{ template "header.html" . }}
-<link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261220.4">
-<script defer src="/web/static/scripts/card-votes.js?v=20261220.4"></script>
+<link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261223.3">
+<script defer src="/web/static/scripts/map-tiles.js?v=20261222.2"></script>
+<script defer src="/web/static/scripts/card-votes.js?v=20261223.2"></script>
 <section class="page-file" id="card-ratings">
     <header class="page-heading">
         <h1>Карточки экипажа</h1>
@@ -12,5 +13,26 @@
         <section><h2>Топ-10</h2><ol></ol></section>
         <section><h2>Антитоп-10</h2><ol></ol></section>
     </div>
+    <dialog id="ballot-map-dialog" class="ballot-map-dialog" aria-labelledby="bmd-title">
+        <div class="bmd-header">
+            <span class="bmd-title-wrap"><span class="bmd-led" aria-hidden="true"></span><span id="bmd-title">NANOMAP // ТОЧКА ГИБЕЛИ</span></span>
+            <span id="bmd-coords" class="bmd-coords"></span>
+            <button type="button" class="bmd-close" id="btn-bmd-close" aria-label="Закрыть"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
+        <div class="bmd-canvas-wrap">
+            <canvas id="bmd-canvas" width="1024" height="1024"></canvas>
+            <div class="bmd-cam-controls">
+                <button type="button" class="bmd-cam-btn" id="btn-bmd-zoom-in" title="Приблизить" aria-label="Приблизить"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
+                <button type="button" class="bmd-cam-btn" id="btn-bmd-zoom-out" title="Отдалить" aria-label="Отдалить"><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
+                <button type="button" class="bmd-cam-btn" id="btn-bmd-center" title="К точке гибели">Точка</button>
+                <button type="button" class="bmd-cam-btn" id="btn-bmd-full" title="Вся станция">Станция</button>
+                <span class="bmd-zoom-badge" id="bmd-zoom-label">1,0×</span>
+            </div>
+        </div>
+        <div class="bmd-footer">
+            <blockquote class="bmd-quote" id="bmd-quote"></blockquote>
+            <div class="bmd-meta" id="bmd-meta"></div>
+        </div>
+    </dialog>
 </section>
 {{ template "footer.html" . }}

@@ -153,6 +153,7 @@ function createDispatchLoader(id, label, describe) {
             if (replacePaper) {
                 note.dataset.paper = dispatchPapers[paperIndex];
                 paperIndex = (paperIndex + 1) % dispatchPapers.length;
+                window.TauTape?.next(note, note.parentElement?.querySelectorAll('.dispatch-note'));
                 placement?.cancel();
                 if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
                     placement = note.animate([

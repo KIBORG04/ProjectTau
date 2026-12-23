@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ const (
 var (
 	ballotKey          atomic.Pointer[string]
 	cardScoresLimiter  = newIPRateLimiter(120, time.Minute)
-	cardLeadersLimiter = newIPRateLimiter(60, time.Minute)
+	cardLeadersLimiter = newIPRateLimiter(120, time.Minute)
 
 	cardLeadersCacheMu sync.RWMutex
 	cardLeadersCache   = make(map[string]cachedCardLeaders)
@@ -160,16 +161,94 @@ func cardVote(c *gin.Context) {
 	c.Status(204)
 }
 
+func parseCardLeadersYear(raw string) (int, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, true
+	}
+	year, err := strconv.Atoi(trimmed)
+	if err != nil || year < 2010 || year > 2100 {
+		return 0, false
+	}
+	if ok, known := wrapped.IsAvailableYear(year); known && !ok {
+		return 0, false
+	}
+	return year, true
+}
+
+func cardLeadersCacheKey(kind string, year int) string {
+	return fmt.Sprintf("%s:%d", kind, year)
+}
+
+func cardLeadersPageCacheKey(kind string, year int, order string, offset, limit int) string {
+	return fmt.Sprintf("%s:%d:%s:%d:%d", kind, year, order, offset, limit)
+}
+
+func parseCardLeadersPageParams(c *gin.Context) (paged bool, order string, offset int, limit int, ok bool) {
+	rawOrder := strings.TrimSpace(c.Query("order"))
+	rawOffset := strings.TrimSpace(c.Query("offset"))
+	rawLimit := strings.TrimSpace(c.Query("limit"))
+	if rawOrder == "" && rawOffset == "" && rawLimit == "" {
+		return false, "", 0, 0, true
+	}
+	paged = true
+	if rawOrder == "" {
+		order = "top"
+	} else if rawOrder == "top" || rawOrder == "bottom" {
+		order = rawOrder
+	} else {
+		return true, "", 0, 0, false
+	}
+	if rawOffset == "" {
+		offset = 0
+	} else {
+		n, err := strconv.Atoi(rawOffset)
+		if err != nil || n < 0 || n > 100000 {
+			return true, "", 0, 0, false
+		}
+		offset = n
+	}
+	if rawLimit == "" {
+		limit = 10
+	} else {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n < 1 || n > 50 {
+			return true, "", 0, 0, false
+		}
+		limit = n
+	}
+	return true, order, offset, limit, true
+}
+
 func cardLeaders(c *gin.Context) {
 	kind := c.Param("kind")
-	if !votes.ValidKind(kind) {
+	paged, order, offset, limit, pageOK := parseCardLeadersPageParams(c)
+	if !pageOK {
+		c.Status(400)
+		return
+	}
+	var kinds []string
+	if paged && kind == "awards" {
+		kinds = []string{"medal", "achievement"}
+	} else if votes.ValidKind(kind) {
+		kinds = []string{kind}
+	} else {
 		c.Status(404)
 		return
+	}
+	year, ok := parseCardLeadersYear(c.Query("year"))
+	if !ok {
+		c.Status(400)
+		return
+	}
+	cacheKey := cardLeadersCacheKey(kind, year)
+	if paged {
+		cacheKey = cardLeadersPageCacheKey(kind, year, order, offset, limit)
 	}
 
 	now := time.Now()
 	cardLeadersCacheMu.RLock()
-	cached, ok := cardLeadersCache[kind]
+	cached, ok := cardLeadersCache[cacheKey]
 	cardLeadersCacheMu.RUnlock()
 	if ok && now.Before(cached.expiresAt) {
 		c.Header("Cache-Control", "no-store")
@@ -177,48 +256,92 @@ func cardLeaders(c *gin.Context) {
 		return
 	}
 
-	raw, err, _ := cardLeadersFlight.Do(kind, func() (any, error) {
+	raw, err, _ := cardLeadersFlight.Do(cacheKey, func() (any, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		db := r.Database.WithContext(ctx)
-		load := func(low bool) ([]votes.Entry, error) {
-			list, err := votes.Leaders(db, kind, low)
+		cleanEntries := func(list []votes.Entry) {
 			for i := range list {
+				list[i].Subtype = wrapped.CleanText(list[i].Subtype)
 				list[i].Title = wrapped.CleanText(list[i].Title)
 				list[i].Body = wrapped.SanitizeMarkupText(list[i].Body)
 			}
-			return list, err
 		}
-		top, err := load(false)
-		if err != nil {
-			return nil, err
-		}
-		bottom, err := load(true)
-		if err != nil {
-			return nil, err
-		}
-		response := gin.H{"top": top, "bottom": bottom}
-		if kind == "phrase" {
-			ids := make([]int32, 0, len(top)+len(bottom))
-			for _, list := range [][]votes.Entry{top, bottom} {
-				for _, item := range list {
-					ids = append(ids, item.SourceID)
-				}
-			}
-			details, err := wrapped.RankedPhraseContexts(db, ids)
+
+		var response gin.H
+		if paged {
+			items, total, err := votes.LeadersPage(db, kinds, year, order == "bottom", offset, limit)
 			if err != nil {
 				return nil, err
 			}
-			response["phrases"] = details
+			cleanEntries(items)
+			response = gin.H{
+				"items":    items,
+				"total":    total,
+				"offset":   offset,
+				"limit":    limit,
+				"has_more": offset+len(items) < total,
+			}
+			if kind == "phrase" {
+				if len(items) == 0 {
+					response["phrases"] = map[int32]wrapped.RankedPhraseContext{}
+				} else {
+					ids := make([]int32, 0, len(items))
+					for _, item := range items {
+						ids = append(ids, item.SourceID)
+					}
+					details, err := wrapped.RankedPhraseContexts(db, ids)
+					if err != nil {
+						return nil, err
+					}
+					response["phrases"] = details
+				}
+			}
+		} else {
+			load := func(low bool) ([]votes.Entry, error) {
+				list, err := votes.LeadersForYear(db, kind, year, low)
+				cleanEntries(list)
+				return list, err
+			}
+			top, err := load(false)
+			if err != nil {
+				return nil, err
+			}
+			bottom, err := load(true)
+			if err != nil {
+				return nil, err
+			}
+			response = gin.H{"top": top, "bottom": bottom}
+			if kind == "phrase" {
+				ids := make([]int32, 0, len(top)+len(bottom))
+				for _, list := range [][]votes.Entry{top, bottom} {
+					for _, item := range list {
+						ids = append(ids, item.SourceID)
+					}
+				}
+				details, err := wrapped.RankedPhraseContexts(db, ids)
+				if err != nil {
+					return nil, err
+				}
+				response["phrases"] = details
+			}
 		}
 		payload, err := json.Marshal(response)
 		if err != nil {
 			return nil, err
 		}
+		expiry := time.Now()
 		cardLeadersCacheMu.Lock()
-		cardLeadersCache[kind] = cachedCardLeaders{
+		if len(cardLeadersCache) >= 256 {
+			for k, v := range cardLeadersCache {
+				if !expiry.Before(v.expiresAt) {
+					delete(cardLeadersCache, k)
+				}
+			}
+		}
+		cardLeadersCache[cacheKey] = cachedCardLeaders{
 			data:      payload,
-			expiresAt: time.Now().Add(cardLeadersCacheTTL),
+			expiresAt: expiry.Add(cardLeadersCacheTTL),
 		}
 		cardLeadersCacheMu.Unlock()
 		return payload, nil

@@ -175,16 +175,28 @@ func TestGobSnapshotRoundTripPreservesJSONContract(t *testing.T) {
 						Leaders: []NominationLeader{{Rank: 1, Ckey: "ace", Character: "Ace", Value: "50 смен"}},
 					},
 				},
-				TopWorkaholics:   []NameCount{{Name: "Ace", Count: 40}},
-				TopVictims:       []NameCount{},
-				TopKillers:       []NameCount{},
-				BestWinrateCkey:  []AntagStat{},
-				MostActiveAntag:  []AntagStat{},
-				Species:          []NameCount{{Name: "Human", Count: 1000}},
-				Departments:      []NameCount{},
-				Medals:           []MedalShowcaseItem{},
-				Achievements:     []MedalShowcaseItem{},
-				LastPhrases:      []QuoteItem{},
+				TopWorkaholics:  []NameCount{{Name: "Ace", Count: 40}},
+				TopVictims:      []NameCount{},
+				TopKillers:      []NameCount{},
+				BestWinrateCkey: []AntagStat{},
+				MostActiveAntag: []AntagStat{},
+				Species:         []NameCount{{Name: "Human", Count: 1000}},
+				Departments:     []NameCount{},
+				Medals:          []MedalShowcaseItem{},
+				Achievements:    []MedalShowcaseItem{},
+				LastPhrases: []QuoteItem{{
+					SourceID: 42,
+					RoundID:  68001,
+					Date:     "2026-06-02",
+					Author:   "Ace",
+					Role:     "Assistant",
+					Text:     "Спасите!",
+					MapKey:   "box",
+					MapName:  "Box Station",
+					DeathX:   102,
+					DeathY:   119,
+					AreaName: "Парикмахерская",
+				}},
 				CentcommVerdicts: []NameCount{},
 				TopCaptains:      []NameCount{},
 				DeadliestJobs:    []JobDangerStat{},
@@ -622,4 +634,61 @@ func TestArchivedStationLists(t *testing.T) {
 	if archivedStationLists(2026, &snap).ArchivedAt != "" {
 		t.Fatal("not a CSV archive")
 	}
+}
+
+func TestAttachQuoteLocationAndEnrichAreas(t *testing.T) {
+	t.Run("valid Z=2 inside main hull including snowy alias", func(t *testing.T) {
+		q := QuoteItem{Text: "Ай!"}
+		attachQuoteLocation(&q, lastWordRow{MapName: "Box Station (Snowy)", X: 102, Y: 119, Z: 2})
+		if q.MapKey != "box" || q.MapName != "Box Station" {
+			t.Fatalf("unexpected map metadata: %+v", q)
+		}
+		if q.DeathX != 102 || q.DeathY != 119 {
+			t.Fatalf("unexpected death coords: %+v", q)
+		}
+		if q.AreaName != "Парикмахерская" {
+			t.Fatalf("expected Парикмахерская, got %q", q.AreaName)
+		}
+	})
+
+	t.Run("skips non-Z2, out-of-hull, out-of-bounds, and unsupported maps", func(t *testing.T) {
+		cases := []struct {
+			name string
+			row  lastWordRow
+		}{
+			{"wrong z", lastWordRow{MapName: "Box Station", X: 102, Y: 119, Z: 1}},
+			{"z=3", lastWordRow{MapName: "Box Station", X: 102, Y: 119, Z: 3}},
+			{"deep space outside hull", lastWordRow{MapName: "Box Station", X: 1, Y: 1, Z: 2}},
+			{"out of bounds", lastWordRow{MapName: "Box Station", X: 0, Y: 119, Z: 2}},
+			{"unsupported map", lastWordRow{MapName: "Delta Station", X: 102, Y: 119, Z: 2}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				q := QuoteItem{Text: "Хм"}
+				attachQuoteLocation(&q, tc.row)
+				if q.MapKey != "" || q.MapName != "" || q.DeathX != 0 || q.DeathY != 0 || q.AreaName != "" {
+					t.Fatalf("expected no map metadata for %s, got %+v", tc.name, q)
+				}
+			})
+		}
+	})
+
+	t.Run("enrichLastPhraseAreas overrides from ERRO coords only for mapped quotes", func(t *testing.T) {
+		phrases := []QuoteItem{
+			{Text: "Mapped", MapKey: "box", MapName: "Box Station", DeathX: 161, DeathY: 96, AreaName: "Fallback"},
+			{Text: "Unmapped"},
+		}
+		eb := &ErroYearBundle{
+			MapRoomCoords: map[string][]ErroCoordLabel{
+				"Box Station": {{X: 161, Y: 96, Room: "Psych Room"}},
+			},
+		}
+		enrichLastPhraseAreas(phrases, eb)
+		if phrases[0].AreaName != "Кабинет психиатра" {
+			t.Fatalf("expected ERRO override Кабинет психиатра, got %q", phrases[0].AreaName)
+		}
+		if phrases[1].AreaName != "" || phrases[1].MapKey != "" {
+			t.Fatalf("unmapped quote should stay untouched: %+v", phrases[1])
+		}
+	})
 }

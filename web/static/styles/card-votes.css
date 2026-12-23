@@ -32,7 +32,12 @@ card-vote output {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
+    column-gap: .65rem;
     font-size: .85rem;
+}
+.ballot-columns li > div:has(card-vote) > strong {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
 .vote-hotspot { position: relative; min-width: 0; }
 .vote-hotspot card-vote { position: absolute; right: .5rem; bottom: .45rem; top: auto; }
@@ -107,7 +112,7 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
     background: #19354c; color: #fff9eb;
 }
 .ballot-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem; }
-.ballot-columns ol { list-style: decimal-leading-zero; padding-left: 2rem; }
+.ballot-columns ol { list-style: decimal-leading-zero; padding-left: 2.5rem; }
 .ballot-columns li::marker { font: bold 1rem var(--archive-mono, monospace); }
 .ballot-columns li, #ballot-admin article {
     margin-bottom: .7rem;
@@ -127,7 +132,7 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
     body card-vote button { width: 30px; height: 30px; }
     .vote-hotspot:has(card-vote) .hm-hotspot-quote { padding-right: 7.2rem; }
 }
-@media (max-width: 480px) {
+@media (max-width: 920px) and (min-width: 761px), (max-width: 480px) {
     .ballot-columns li > div:has(card-vote) { grid-template-columns: minmax(0, 1fr) auto; }
     .ballot-columns card-vote { grid-column: 2; grid-row: 1 / 3; }
 }
@@ -149,4 +154,339 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
 .ballot-phrase time { font: .78rem var(--archive-mono, monospace); margin-left: auto; }
 .ballot-phrase aside { margin-top: .4rem; }
 .ballot-phrase aside strong { color: #992b35; }
-.ballot-phrase aside span { margin-left: auto; text-align: right; }
+.ballot-phrase aside strong + span { margin-left: auto; text-align: right; }
+
+.ballot-phrase-body { margin: 0; }
+.ballot-phrase.has-map-shot .ballot-phrase-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 126px;
+    grid-template-rows: 1fr auto auto;
+    grid-template-areas:
+        "quote map"
+        "foot map"
+        "report map";
+    column-gap: 0.85rem;
+    align-items: start;
+}
+.ballot-phrase.has-map-shot blockquote {
+    grid-area: quote;
+    margin: 0.15rem 0 0.6rem;
+    min-width: 0;
+}
+.ballot-phrase.has-map-shot footer {
+    grid-area: foot;
+    min-width: 0;
+    align-self: end;
+}
+.ballot-phrase.has-map-shot aside {
+    grid-area: report;
+    min-width: 0;
+}
+.ballot-phrase.has-map-shot .ballot-map-shot {
+    grid-area: map;
+    width: 126px;
+    height: 126px;
+    align-self: center;
+}
+.ballot-phrase.has-map-shot .ballot-map-xy { display: none; }
+
+.ballot-map-shot {
+    display: block;
+    padding: 3px;
+    margin: 0;
+    background: #fbf6e9;
+    border: 1px solid #b9a47e;
+    border-radius: 2px;
+    box-shadow: 0 1px 3px rgba(16, 32, 52, 0.22);
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+.ballot-map-shot:hover {
+    border-color: #3a6484;
+    box-shadow: 0 3px 9px rgba(16, 32, 52, 0.30);
+    transform: translateY(-1px);
+}
+.ballot-map-shot:focus-visible {
+    outline: 2px solid #2baaff;
+    outline-offset: 2px;
+    border-color: #2baaff;
+}
+.ballot-map-screen {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #050a10;
+    border: 1px solid #2e4a62;
+}
+.ballot-map-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+.ballot-map-expand {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 18px;
+    height: 18px;
+    display: grid;
+    place-items: center;
+    font-size: 0.58rem;
+    color: #dbeafe;
+    background: rgba(6, 14, 24, 0.72);
+    border: 1px solid rgba(119, 205, 255, 0.35);
+    border-radius: 2px;
+    opacity: 0.65;
+    pointer-events: none;
+    transition: opacity 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+.ballot-map-shot:hover .ballot-map-expand,
+.ballot-map-shot:focus-visible .ballot-map-expand {
+    opacity: 1;
+    color: #77cdff;
+    border-color: rgba(119, 205, 255, 0.8);
+}
+.ballot-map-tag {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.35rem;
+    padding: 0.85rem 0.38rem 0.24rem;
+    background: linear-gradient(transparent, rgba(5, 10, 16, 0.90) 60%);
+    font-family: var(--archive-mono, monospace);
+    font-size: 0.66rem;
+    line-height: 1.15;
+    color: #e2e8f0;
+    pointer-events: none;
+}
+.ballot-map-area {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ballot-map-xy {
+    flex-shrink: 0;
+    color: #93c5fd;
+    font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1100px) and (min-width: 761px), (max-width: 540px) {
+    .ballot-phrase.has-map-shot .ballot-phrase-body {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto auto auto;
+        grid-template-areas:
+            "quote"
+            "map"
+            "foot"
+            "report";
+        row-gap: 0.55rem;
+    }
+    .ballot-phrase.has-map-shot blockquote { margin: 0.15rem 0 0; }
+    .ballot-phrase.has-map-shot .ballot-map-shot {
+        width: 100%;
+        height: 106px;
+    }
+    .ballot-phrase.has-map-shot .ballot-map-xy { display: inline; }
+    .ballot-phrase.has-map-shot aside { margin-top: -0.15rem; }
+}
+
+.ballot-map-dialog {
+    width: min(94vw, 620px);
+    max-width: none;
+    max-height: 92vh;
+    padding: 0;
+    margin: auto;
+    border: 1px solid #466682;
+    border-radius: 3px;
+    background: linear-gradient(180deg, #102030 0%, #09131f 100%);
+    color: #dbeafe;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+}
+.ballot-map-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+.ballot-map-dialog::backdrop {
+    background: rgba(5, 10, 16, 0.72);
+    backdrop-filter: blur(2px);
+}
+.bmd-header {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.62rem 0.85rem;
+    border-bottom: 1px solid rgba(79, 104, 126, 0.5);
+    font-family: var(--archive-mono, monospace);
+    font-size: 0.8rem;
+}
+.bmd-title-wrap {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 700;
+    color: #77cdff;
+    letter-spacing: 0.04em;
+}
+.bmd-led {
+    display: inline-block;
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #22be47;
+    box-shadow: 0 0 8px #22be47;
+    margin-right: 0.45rem;
+}
+.bmd-coords {
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 0.14rem 0.42rem;
+    font-size: 0.72rem;
+    color: #fecaca;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(248, 113, 113, 0.45);
+    border-radius: 2px;
+    font-variant-numeric: tabular-nums;
+}
+.bmd-close {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(70, 102, 130, 0.75);
+    border-radius: 2px;
+    background: rgba(12, 25, 41, 0.85);
+    color: #bfd6ea;
+    cursor: pointer;
+}
+.bmd-close:hover,
+.bmd-close:focus-visible {
+    color: #ffffff;
+    border-color: var(--phosphor, #2baaff);
+    background: rgba(43, 170, 255, 0.22);
+}
+.bmd-canvas-wrap {
+    position: relative;
+    width: min(100%, 62vh, 520px);
+    aspect-ratio: 1;
+    margin: 0.65rem auto;
+    background: #050a10;
+    border: 1px solid #2e4a62;
+    overflow: hidden;
+}
+#bmd-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+}
+#bmd-canvas.is-dragging { cursor: grabbing; }
+.bmd-cam-controls {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 4px;
+    background: rgba(6, 14, 24, 0.86);
+    border: 1px solid #466682;
+    border-radius: 2px;
+    backdrop-filter: blur(4px);
+}
+.bmd-cam-btn {
+    padding: 0.16rem 0.48rem;
+    font-family: var(--archive-mono, monospace);
+    font-size: 0.74rem;
+    line-height: 1.25;
+    color: #cde3f7;
+    background: rgba(16, 34, 54, 0.85);
+    border: 1px solid #35526c;
+    border-radius: 2px;
+    cursor: pointer;
+}
+.bmd-cam-btn:hover,
+.bmd-cam-btn:focus-visible {
+    color: #ffffff;
+    border-color: #38bdf8;
+    background: rgba(43, 170, 255, 0.24);
+}
+.bmd-cam-btn.active {
+    color: #ffffff;
+    border-color: #38bdf8;
+    background: rgba(14, 116, 178, 0.55);
+}
+.bmd-zoom-badge {
+    font-family: var(--archive-mono, monospace);
+    font-size: 0.74rem;
+    color: #77cdff;
+    padding: 0 0.35rem;
+    min-width: 2.6rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.bmd-footer {
+    padding: 0.65rem 0.85rem 0.8rem;
+    border-top: 1px solid rgba(79, 104, 126, 0.45);
+    background: rgba(6, 13, 22, 0.7);
+}
+.bmd-quote {
+    margin: 0 0 0.42rem;
+    font: italic 600 clamp(0.95rem, 1.35vw, 1.08rem)/1.32 Georgia, serif;
+    color: #f8fafc;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+}
+.bmd-meta {
+    font-size: 0.78rem;
+    color: #bfd6ea;
+    overflow-wrap: anywhere;
+}
+.bmd-damage { color: #fca5a5; }
+.bmd-meta a {
+    color: #77cdff;
+    text-decoration-color: rgba(119, 205, 255, 0.5);
+}
+.bmd-meta a:hover {
+    color: #ffffff;
+    text-decoration: underline solid #ffffff;
+}
+
+@media (max-width: 520px) {
+    .bmd-header {
+        flex-wrap: wrap;
+        gap: 0.4rem 0.5rem;
+    }
+    .bmd-coords {
+        margin-left: 0;
+        order: 3;
+    }
+    .bmd-close { margin-left: auto; }
+    .bmd-canvas-wrap {
+        width: calc(100% - 1rem);
+        margin: 0.5rem auto;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ballot-map-shot,
+    .ballot-map-expand {
+        transition: none;
+    }
+    .ballot-map-shot:hover { transform: none; }
+}
