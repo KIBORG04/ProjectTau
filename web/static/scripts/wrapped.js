@@ -3191,8 +3191,8 @@
         const rect = canvas.getBoundingClientRect();
         const fallbackW = scope === "plr" ? 320 : 126;
         const fallbackH = scope === "plr" ? 108 : 126;
-        const cssW = rect.width > 10 ? rect.width : fallbackW;
-        const cssH = rect.height > 10 ? rect.height : fallbackH;
+        const cssW = canvas.clientWidth > 10 ? canvas.clientWidth : (rect.width > 10 ? rect.width : fallbackW);
+        const cssH = canvas.clientHeight > 10 ? canvas.clientHeight : (rect.height > 10 ? rect.height : fallbackH);
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const targetW = Math.max(64, Math.round(cssW * dpr));
         const targetH = Math.max(64, Math.round(cssH * dpr));
