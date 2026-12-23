@@ -32,7 +32,12 @@ card-vote output {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
+    column-gap: .65rem;
     font-size: .85rem;
+}
+.ballot-columns li > div:has(card-vote) > strong {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
 }
 .vote-hotspot { position: relative; min-width: 0; }
 .vote-hotspot card-vote { position: absolute; right: .5rem; bottom: .45rem; top: auto; }
@@ -107,7 +112,7 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
     background: #19354c; color: #fff9eb;
 }
 .ballot-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem; }
-.ballot-columns ol { list-style: decimal-leading-zero; padding-left: 2rem; }
+.ballot-columns ol { list-style: decimal-leading-zero; padding-left: 2.5rem; }
 .ballot-columns li::marker { font: bold 1rem var(--archive-mono, monospace); }
 .ballot-columns li, #ballot-admin article {
     margin-bottom: .7rem;
@@ -127,7 +132,7 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
     body card-vote button { width: 30px; height: 30px; }
     .vote-hotspot:has(card-vote) .hm-hotspot-quote { padding-right: 7.2rem; }
 }
-@media (max-width: 480px) {
+@media (max-width: 920px) and (min-width: 761px), (max-width: 480px) {
     .ballot-columns li > div:has(card-vote) { grid-template-columns: minmax(0, 1fr) auto; }
     .ballot-columns card-vote { grid-column: 2; grid-row: 1 / 3; }
 }
@@ -149,7 +154,7 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
 .ballot-phrase time { font: .78rem var(--archive-mono, monospace); margin-left: auto; }
 .ballot-phrase aside { margin-top: .4rem; }
 .ballot-phrase aside strong { color: #992b35; }
-.ballot-phrase aside span { margin-left: auto; text-align: right; }
+.ballot-phrase aside strong + span { margin-left: auto; text-align: right; }
 
 .ballot-phrase-body { margin: 0; }
 .ballot-phrase.has-map-shot .ballot-phrase-body {
