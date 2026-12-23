@@ -4118,7 +4118,7 @@
     font-size: 0.88rem;
 }
 
-.quote-slip button {
+.quote-slip figcaption button {
     padding: 0;
     border: none;
     background: transparent;

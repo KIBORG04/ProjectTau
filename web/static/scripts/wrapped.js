@@ -110,6 +110,7 @@
         banJobsMode: "single",
         libBooksTab: "featured",
         playerPhraseDeck: [],
+        playerPhraseReqSeq: 0,
         ratings: {
             pageCache: new Map(),     // key: `${year}:${apiKind}:${order}:${offset}:${limit}` -> response JSON
             pageInflight: new Map(),  // key: `${year}:${apiKind}:${order}:${offset}:${limit}` -> Promise
@@ -3069,6 +3070,22 @@
         return `<card-vote kind="${kind}" source-id="${id}"${scoreAttr}></card-vote>`;
     }
 
+    function preloadCardVotes(cards, opts) {
+        if (!window.CardVotes || typeof window.CardVotes.preload !== "function") {
+            return Promise.resolve();
+        }
+        const list = [];
+        for (const item of cards || []) {
+            if (!item) continue;
+            const kind = item.kind;
+            const id = Number(item.id ?? item.source_id);
+            if (kind && Number.isInteger(id) && id > 0) {
+                list.push({ kind, id });
+            }
+        }
+        return list.length ? window.CardVotes.preload(list, opts) : Promise.resolve();
+    }
+
     function quoteHasValidMap(q) {
         return !!(
             q &&
@@ -3595,18 +3612,35 @@
     function renderQuoteBatch(scope, list, deck, animate, total = list.length) {
         const size = 4;
         const notes = $(`#${scope}-last-phrases`);
-        $(`#btn-shuffle-${scope}-phrases`).toggleClass("d-none", list.length <= size);
+        const $btn = $(`#btn-shuffle-${scope}-phrases`);
+        $btn.toggleClass("d-none", list.length <= size);
         $(`#${scope}-phrases-counter`).text(list.length ? `В журнале · ${fmtNum(total)}` : "");
+        const isPlayer = scope === "plr";
+        const seq = isPlayer ? ++state.playerPhraseReqSeq : 0;
+        const expectedPlayer = isPlayer ? state.playerData : null;
         if (!list.length) {
             state.renderedQuoteBatches[scope] = [];
             notes.text("Предсмертных фраз не найдено.");
-            return;
+            return Promise.resolve();
         }
         const batch = nextQuotes(list, deck, size);
-        const tapes = pickQuoteTapes(scope, batch.length);
-        state.renderedQuoteBatches[scope] = batch;
-        notes.html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, scope, { animate, tape: tapes[idx] })).join(""));
-        renderQuoteMapCanvases(scope);
+        const upcoming = [];
+        for (let i = deck.length - 1; i >= 0 && upcoming.length < 20; i--) {
+            upcoming.push(deck[i]);
+        }
+        if (isPlayer) $btn.prop("disabled", true);
+        return (async () => {
+            try {
+                await preloadCardVotes([...batch, ...upcoming].map(q => ({ kind: "phrase", id: q?.source_id })));
+                if (isPlayer && (seq !== state.playerPhraseReqSeq || state.playerData !== expectedPlayer)) return;
+                const tapes = pickQuoteTapes(scope, batch.length);
+                state.renderedQuoteBatches[scope] = batch;
+                notes.html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, scope, { animate, tape: tapes[idx] })).join(""));
+                renderQuoteMapCanvases(scope);
+            } finally {
+                if (isPlayer && seq === state.playerPhraseReqSeq) $btn.prop("disabled", false);
+            }
+        })();
     }
 
     function pickQuoteTapes(scope, count, preserve = false) {
@@ -3784,7 +3818,7 @@
         renderQuoteMapCanvases("srv");
     }
 
-    function renderServerQuotes(animate = false) {
+    async function renderServerQuotes(animate = false) {
         const hall = state.serverData?.hall_of_fame;
         const localList = hall?.last_phrases || [];
         const total = Math.max(Number(hall?.total_last_phrases || 0), localList.length);
@@ -3823,17 +3857,23 @@
             nextServerRandomQuotes({ animate, persist: false });
             return;
         }
-        if (total <= localList.length && unseenLocal.length === 0) {
+        const resetSeen = total <= localList.length && unseenLocal.length === 0;
+        if (resetSeen) {
+            unseenLocal = localList;
+        }
+
+        const batch = shufflePhrases(unseenLocal).slice(0, Math.min(4, unseenLocal.length));
+        const seq = ++pf.reqSeq;
+        await preloadCardVotes([...batch, ...unseenLocal.slice(0, 20)].map(q => ({ kind: "phrase", id: q?.source_id })));
+        if (seq !== pf.reqSeq || state.mode !== "server" || state.year !== year) return;
+        if (resetSeen) {
             pf.seenIds.clear();
             pf.shownCount = 0;
             state.phraseDeck = [];
             if (pf.hasPersistedState) {
                 saveServerPhrasesCache(pf);
             }
-            unseenLocal = localList;
         }
-
-        const batch = shufflePhrases(unseenLocal).slice(0, Math.min(4, unseenLocal.length));
         for (const q of batch) {
             if (q.source_id > 0) pf.seenIds.add(q.source_id);
         }
@@ -3856,22 +3896,39 @@
 
         // Small year fully fits inside the cached snapshot pool — shuffle locally without a request.
         if (pf.total <= localList.length) {
+            if (pf.loading) return;
+            const seq = ++pf.reqSeq;
+            const $btn = $("#btn-shuffle-srv-phrases");
             let unseenLocal = localList.filter(q => !(q.source_id > 0 && pf.seenIds.has(q.source_id)));
-            if (unseenLocal.length === 0) {
-                pf.seenIds.clear();
-                pf.shownCount = 0;
+            const resetSeen = unseenLocal.length === 0;
+            if (resetSeen) {
                 unseenLocal = localList;
             }
             const batch = shufflePhrases(unseenLocal).slice(0, Math.min(4, unseenLocal.length));
-            for (const q of batch) {
-                if (q.source_id > 0) pf.seenIds.add(q.source_id);
+            pf.loading = true;
+            $btn.prop("disabled", true);
+            try {
+                await preloadCardVotes([...batch, ...unseenLocal.slice(0, 20)].map(q => ({ kind: "phrase", id: q?.source_id })));
+                if (seq !== pf.reqSeq || state.mode !== "server" || state.year !== year) return;
+                if (resetSeen) {
+                    pf.seenIds.clear();
+                    pf.shownCount = 0;
+                }
+                for (const q of batch) {
+                    if (q.source_id > 0) pf.seenIds.add(q.source_id);
+                }
+                pf.shownCount = pf.seenIds.size || batch.length;
+                if (persist) {
+                    saveServerPhrasesCache(pf);
+                }
+                updateSrvPhrasesCounter(pf.shownCount, pf.total);
+                showServerQuoteBatch(batch, animate);
+            } finally {
+                if (seq === pf.reqSeq) {
+                    pf.loading = false;
+                    $btn.prop("disabled", false);
+                }
             }
-            pf.shownCount = pf.seenIds.size || batch.length;
-            if (persist) {
-                saveServerPhrasesCache(pf);
-            }
-            updateSrvPhrasesCounter(pf.shownCount, pf.total);
-            showServerQuoteBatch(batch, animate);
             return;
         }
 
@@ -3933,6 +3990,8 @@
             }
             if (pf.buffer.length > 0) {
                 const { items, lastAfterOffset } = takeBatchFromBufferCompat(pf.buffer, size);
+                await preloadCardVotes([...items, ...pf.buffer.slice(0, 20).map(e => e.item)].map(q => ({ kind: "phrase", id: q?.source_id })));
+                if (seq !== pf.reqSeq || state.mode !== "server" || state.year !== year) return;
                 if (lastAfterOffset !== null) {
                     pf.cursorOffset = Math.max(pf.cursorOffset, lastAfterOffset);
                 }
@@ -4230,6 +4289,8 @@
                 return;
             }
             const { items, lastAfterOffset } = takeBatchFromBufferCompat(sa.buffer, size);
+            await preloadCardVotes([...items, ...sa.buffer.slice(0, 20).map(e => e.item)].map(s => ({ kind: "announcement", id: s?.source_id })));
+            if (seq !== sa.reqSeq || state.mode !== "server" || state.year !== year) return;
             sa.currentBatch = items;
             if (lastAfterOffset !== null) {
                 sa.cursorOffset = Math.max(sa.cursorOffset, lastAfterOffset);
@@ -4683,8 +4744,9 @@
             $(`#rtg-${section}-pager button`).prop("disabled", true);
         }
 
+        let data;
         try {
-            const data = await fetchCardRatingsPage(cfg.apiKind, year, cfg.order, cfg.page, force);
+            data = await fetchCardRatingsPage(cfg.apiKind, year, cfg.order, cfg.page, force);
             if (seq !== state.ratings.sectionReqSeq[section] || state.mode !== "ratings" || state.year !== year) return;
             const total = Number(data?.total || 0);
             const maxPage = Math.max(1, Math.ceil(total / RATINGS_PAGE_SIZE));
@@ -4696,6 +4758,14 @@
             if (silent) return;
         }
         if (seq !== state.ratings.sectionReqSeq[section] || state.mode !== "ratings" || state.year !== year) return;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (items.length) {
+            await preloadCardVotes(items.map(it => ({
+                kind: it.kind || (section === "phrases" ? "phrase" : (section === "announces" ? "announcement" : cfg.apiKind)),
+                id: it.id,
+            })), { force });
+            if (seq !== state.ratings.sectionReqSeq[section] || state.mode !== "ratings" || state.year !== year) return;
+        }
         syncRatingsRetryButton();
         renderRatingsSection(section, { silent });
         if (scrollToTop) {
@@ -6524,6 +6594,8 @@
             if (seq !== pa.reqSeq || state.playerData !== d || state.year !== year || !pa.expanded) return;
 
             const newItems = Array.isArray(res.items) ? res.items : [];
+            await preloadCardVotes(newItems.map(s => ({ kind: "announcement", id: s?.source_id })));
+            if (seq !== pa.reqSeq || state.playerData !== d || state.year !== year || !pa.expanded) return;
             pa.items = append ? pa.items.concat(newItems) : newItems;
             pa.offset = offset + newItems.length;
             pa.total = Number(res.total || 0);

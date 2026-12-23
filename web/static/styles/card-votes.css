@@ -20,6 +20,8 @@ card-vote output {
     padding: 0 3px;
     color: #1f3340;
     font: inherit;
+    font-variant-numeric: tabular-nums;
+    transition: opacity .15s ease;
 }
 .dispatch-header h3 { margin-right: auto; overflow-wrap: anywhere; }
 .dispatch-header card-vote { margin-left: auto; }
@@ -60,7 +62,7 @@ card-vote output {
     text-decoration: none;
     cursor: pointer;
 }
-body card-vote button {
+body card-vote > button[type="button"] {
     display: grid;
     place-items: center;
     width: 26px;
@@ -74,18 +76,19 @@ body card-vote button {
     background: #fae0d8;
     cursor: pointer;
     box-shadow: inset 0 1px #ffffffab, inset 0 -2px #40251317;
+    transition: opacity .15s ease, background-color .15s ease, color .15s ease;
 }
-body card-vote button:first-child {
+body card-vote > button[type="button"]:first-child {
     border-radius: 4px 0 0 4px;
     border: 0;
     border-right: 1px solid #90ac99;
     color: #205f46;
     background: #d8efde;
 }
-body card-vote button i { font-size: 12px; color: inherit; }
-body card-vote button:focus-visible { outline: 2px solid #166da3; outline-offset: 2px; z-index: 1; }
-body card-vote button:enabled:active { box-shadow: inset 0 2px 3px #13251a66; }
-card-vote[aria-busy="true"] output { text-decoration: underline dotted; text-underline-offset: 3px; }
+body card-vote > button[type="button"] i { font-size: 12px; color: inherit; }
+body card-vote > button[type="button"]:focus-visible { outline: 2px solid #166da3; outline-offset: 2px; z-index: 1; }
+body card-vote > button[type="button"]:enabled:active { box-shadow: inset 0 2px 3px #13251a66; }
+card-vote[aria-busy="true"] output { opacity: .55; }
 card-vote small {
     position: absolute;
     z-index: 2;
@@ -100,11 +103,11 @@ card-vote small {
     color: #822b26;
     border: 1px solid #bb9488;
 }
-body card-vote button:disabled, #ballot-admin button:disabled { cursor: default; opacity: .55; }
-body card-vote button[data-value="1"]:is([aria-pressed="true"], :enabled:hover) {
+body card-vote > button[type="button"]:disabled, #ballot-admin button:disabled { cursor: default; opacity: .55; }
+body card-vote > button[data-value="1"]:is([aria-pressed="true"], :enabled:hover) {
     color: #fff; background: #235e47; opacity: 1;
 }
-body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover) {
+body card-vote > button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover) {
     color: #fff; background: #992b35; opacity: 1;
 }
 .ballot-tools { display: flex; gap: .45rem; flex-wrap: wrap; margin: 1rem 0; }
@@ -129,7 +132,7 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
 #ballot-admin button[hidden] { display: none; }
 @media (max-width: 760px) {
     .ballot-columns { grid-template-columns: minmax(0, 1fr); }
-    body card-vote button { width: 30px; height: 30px; }
+    body card-vote > button[type="button"] { width: 30px; height: 30px; }
     .vote-hotspot:has(card-vote) .hm-hotspot-quote { padding-right: 7.2rem; }
 }
 @media (max-width: 920px) and (min-width: 761px), (max-width: 480px) {
@@ -484,6 +487,10 @@ body card-vote button[data-value="-1"]:is([aria-pressed="true"], :enabled:hover)
     }
 }
 @media (prefers-reduced-motion: reduce) {
+    card-vote output,
+    body card-vote > button[type="button"] {
+        transition: none;
+    }
     .ballot-map-shot,
     .ballot-map-expand {
         transition: none;
