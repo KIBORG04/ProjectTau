@@ -316,6 +316,31 @@
     margin-top: 0.95rem;
 }
 
+.wrapped-shell .btn-group {
+    isolation: isolate;
+}
+
+.wrapped-shell .btn-group > .btn {
+    z-index: 0;
+}
+
+.wrapped-shell .btn-group > .btn:hover {
+    z-index: 1;
+}
+
+.wrapped-shell .btn-group > .btn.active,
+.wrapped-shell .btn-group > .btn.active-syndie,
+.wrapped-shell .btn-group > .btn.active-gold,
+.wrapped-shell .btn-group > .btn[aria-pressed="true"],
+.wrapped-shell .btn-group > .btn:active {
+    z-index: 2;
+}
+
+.wrapped-shell .btn-group > .btn:focus,
+.wrapped-shell .btn-group > .btn:focus-visible {
+    z-index: 3;
+}
+
 .wrapped-year-pill {
     border: 1px solid var(--steel);
     border-radius: 2px;
@@ -325,7 +350,7 @@
     font-size: 0.84rem;
     font-weight: 700;
     padding: 0.32rem 0.74rem;
-    transition: all 0.14s ease;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .wrapped-year-pill:hover {
@@ -350,7 +375,7 @@
     font-weight: 650;
     font-size: 0.88rem;
     padding: 0.46rem 1.05rem;
-    transition: all 0.14s ease;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .wrapped-mode-btn:hover,
@@ -426,14 +451,15 @@
     font-weight: 650;
     white-space: nowrap;
     text-decoration: none;
-    transition: transform 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .dossier-toc-tab:hover,
 .dossier-toc-tab:focus-visible {
     background: var(--paper-grain), var(--paper-light);
     color: var(--link);
-    transform: translateY(-2px);
+    border-color: var(--link);
+    box-shadow: 1px 3px 0 rgba(5, 12, 22, 0.55);
     text-decoration: none;
 }
 
@@ -569,7 +595,7 @@
     border-left: 4px solid #58728a;
     background: #0d1c2e;
     color: #a9c3dc;
-    transition: all 0.14s ease;
+    transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
     user-select: none;
 }
 
@@ -1851,7 +1877,15 @@
     background: rgba(255, 255, 255, 0.5);
 }
 
-.lib-books-tabs .btn.active {
+.lib-books-tabs .btn:hover {
+    background: #e1ecf5;
+    color: var(--ink);
+    border-color: var(--accent);
+}
+
+.lib-books-tabs .btn.active,
+.lib-books-tabs .btn.active:hover,
+.lib-books-tabs .btn.active:focus-visible {
     background: var(--link);
     color: #fff;
     border-color: var(--link);
@@ -2038,7 +2072,15 @@
     background: rgba(255, 255, 255, 0.55);
 }
 
-.brig-mode-switch .btn.active {
+.brig-mode-switch .btn:hover {
+    background: #f8dfe1;
+    color: #5c1814;
+    border-color: #982822;
+}
+
+.brig-mode-switch .btn.active,
+.brig-mode-switch .btn.active:hover,
+.brig-mode-switch .btn.active:focus-visible {
     background: #982822;
     color: #ffede0;
     border-color: #982822;
@@ -3496,7 +3538,7 @@
     padding: 0.52rem 0.65rem;
     color: #dbeafe;
     cursor: pointer;
-    transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .hm-hotspot-card.hm-mode-explosions { border-left-color: #f59e0b; }
@@ -3506,7 +3548,7 @@
 .hm-hotspot-card:hover {
     background: rgba(23, 47, 74, 0.95);
     border-color: var(--hm-accent-border);
-    transform: translateX(2px);
+    box-shadow: inset 2px 0 0 var(--hm-accent);
 }
 
 .hm-hotspot-card.active {
@@ -3772,13 +3814,13 @@
     padding: 0.45rem 0.65rem;
     color: var(--ink);
     cursor: pointer;
-    transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+    transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .safety-room-btn:hover {
     background: rgba(43, 122, 117, 0.12);
     border-color: var(--wrapped-medbay);
-    transform: translateX(2px);
+    box-shadow: inset 2px 0 0 var(--wrapped-medbay);
 }
 
 .safety-room-name {
@@ -4309,13 +4351,12 @@
     box-shadow: 0 1px 3px rgba(16, 32, 52, 0.22);
     cursor: pointer;
     text-align: left;
-    transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .quote-slip .quote-map-shot:hover {
     border-color: #3a6484;
     box-shadow: 0 3px 9px rgba(16, 32, 52, 0.30);
-    transform: translateY(-1px);
 }
 
 .quote-slip .quote-map-shot:focus-visible {
@@ -4603,9 +4644,6 @@
     .quote-map-expand {
         transition: none;
     }
-    .quote-slip .quote-map-shot:hover {
-        transform: none;
-    }
 }
 
 /* ==================== POSTER PREVIEW ==================== */
@@ -4702,7 +4740,7 @@
     visibility: hidden;
     pointer-events: none;
     transform: translateY(10px);
-    transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s ease, background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    transition: opacity 0.18s ease, transform 0.18s ease, visibility 0.18s ease, background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .dossier-scroll-top.is-visible {
@@ -4733,14 +4771,20 @@
     background: var(--paper-grain), var(--paper-light);
     color: var(--link);
     border-color: var(--link);
-    transform: translateY(-2px);
+    box-shadow: 2px 4px 0 rgba(5, 12, 22, 0.6), 0 8px 18px rgba(5, 12, 22, 0.4);
 }
 
 .dossier-scroll-top:active {
-    transform: translateY(0);
+    box-shadow: 1px 1px 0 rgba(5, 12, 22, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .wrapped-year-pill,
+    .wrapped-mode-btn,
+    .char-chip,
+    .dossier-toc-tab,
+    .hm-hotspot-card,
+    .safety-room-btn,
     .dossier-scroll-top,
     .dossier-scroll-top:hover,
     .dossier-scroll-top:focus-visible,
