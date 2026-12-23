@@ -25,11 +25,11 @@ var (
 
 // SQL identifiers and projections are fixed here, never supplied by the client.
 var sources = map[string]string{
-	"phrase":       `SELECT id,root_id,real_name AS title,last_phrase AS body FROM deaths WHERE btrim(last_phrase)<>''`,
-	"announcement": `SELECT id,root_id,concat_ws(' · ',nullif(title,''),author) AS title,content AS body FROM communication_logs WHERE btrim(content)<>''`,
-	"flavor":       `SELECT id,root_id,name AS title,flavor AS body FROM manifest_entries WHERE char_length(flavor)>5 AND name NOT LIKE 'syndicate drone%'`,
-	"achievement":  `SELECT id,root_id,concat_ws(' · ',title,name) AS title,"desc" AS body FROM achievements WHERE title<>'' OR "desc"<>''`,
-	"medal":        `SELECT id,root_id,concat_ws(' · ',medal_name,target_name) AS title,reason AS body FROM medals WHERE medal_name<>'' OR reason<>''`,
+	"phrase":       `SELECT id,root_id,'' AS subtype,real_name AS title,last_phrase AS body FROM deaths WHERE btrim(last_phrase)<>''`,
+	"announcement": `SELECT id,root_id,type AS subtype,concat_ws(' · ',nullif(title,''),author) AS title,content AS body FROM communication_logs WHERE btrim(content)<>''`,
+	"flavor":       `SELECT id,root_id,'' AS subtype,name AS title,flavor AS body FROM manifest_entries WHERE char_length(flavor)>5 AND name NOT LIKE 'syndicate drone%'`,
+	"achievement":  `SELECT id,root_id,'' AS subtype,concat_ws(' · ',title,name) AS title,"desc" AS body FROM achievements WHERE title<>'' OR "desc"<>''`,
+	"medal":        `SELECT id,root_id,parent_name AS subtype,concat_ws(' · ',medal_name,target_name) AS title,reason AS body FROM medals WHERE medal_name<>'' OR reason<>''`,
 }
 
 type Card struct {
@@ -50,6 +50,8 @@ type Score struct {
 type Entry struct {
 	Card    `gorm:"embedded"`
 	RoundID int32  `json:"round"`
+	Date    string `json:"date,omitempty"`
+	Subtype string `json:"subtype,omitempty"`
 	Title   string `json:"title"`
 	Body    string `json:"body"`
 	Score   int    `json:"score"`
@@ -176,6 +178,10 @@ func PhraseDeck(db *gorm.DB, seed string, daily bool) ([]Entry, error) {
 }
 
 func Leaders(db *gorm.DB, kind string, lowest bool) ([]Entry, error) {
+	return LeadersForYear(db, kind, 0, lowest)
+}
+
+func LeadersForYear(db *gorm.DB, kind string, year int, lowest bool) ([]Entry, error) {
 	rows := make([]Entry, 0)
 	if !ValidKind(kind) {
 		return nil, ErrMissing
@@ -185,11 +191,102 @@ func Leaders(db *gorm.DB, kind string, lowest bool) ([]Entry, error) {
 		order = "v.score ASC, v.count ASC, v.source_id DESC"
 	}
 	// Rank voted cards only. Break ties by participation, then stable source ID.
-	err := db.Raw(`SELECT ?::text AS kind, v.source_id,s.root_id AS round_id,s.title,left(s.body,4000) AS body,v.score,v.count
+	if year > 0 {
+		dateFrom := fmt.Sprintf("%04d-01-01", year)
+		dateTo := fmt.Sprintf("%04d-01-01", year+1)
+		err := db.Raw(`SELECT ?::text AS kind, v.source_id,s.root_id AS round_id,r.date::text AS date,s.subtype,s.title,left(s.body,4000) AS body,v.score,v.count
+ FROM (SELECT source_id,sum(value) AS score,count(*) AS count FROM card_votes
+ WHERE kind=? AND NOT revoked GROUP BY source_id) v
+ JOIN (`+sources[kind]+`) s ON s.id=v.source_id
+ JOIN roots r ON r.round_id=s.root_id
+ WHERE r.date >= ? AND r.date < ?
+ ORDER BY `+order+` LIMIT 10`, kind, kind, dateFrom, dateTo).Scan(&rows).Error
+		return rows, err
+	}
+	err := db.Raw(`SELECT ?::text AS kind, v.source_id,s.root_id AS round_id,s.subtype,s.title,left(s.body,4000) AS body,v.score,v.count
  FROM (SELECT source_id,sum(value) AS score,count(*) AS count FROM card_votes
  WHERE kind=? AND NOT revoked GROUP BY source_id) v JOIN (`+sources[kind]+`) s ON s.id=v.source_id
  ORDER BY `+order+` LIMIT 10`, kind, kind).Scan(&rows).Error
 	return rows, err
+}
+
+// LeadersPage returns a paginated slice of voted cards across one or more valid kinds.
+func LeadersPage(db *gorm.DB, kinds []string, year int, lowest bool, offset, limit int) ([]Entry, int, error) {
+	if len(kinds) == 0 || offset < 0 || limit < 1 || limit > 50 {
+		return nil, 0, ErrMissing
+	}
+	seen := make(map[string]struct{}, len(kinds))
+	unique := make([]string, 0, len(kinds))
+	for _, k := range kinds {
+		if !ValidKind(k) {
+			return nil, 0, ErrMissing
+		}
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			unique = append(unique, k)
+		}
+	}
+
+	var args []any
+	var votedSQL, srcSQL string
+	if len(unique) == 1 {
+		k := unique[0]
+		votedSQL = `SELECT ?::text AS kind, source_id, sum(value)::int AS score, count(*)::int AS count
+ FROM card_votes WHERE kind=? AND NOT revoked GROUP BY source_id`
+		args = append(args, k, k)
+		srcSQL = fmt.Sprintf(`SELECT '%s'::text AS kind, id, root_id, subtype::text AS subtype, title::text AS title, body::text AS body FROM (%s) s0`, k, sources[k])
+	} else {
+		votedSQL = `SELECT kind, source_id, sum(value)::int AS score, count(*)::int AS count
+ FROM card_votes WHERE kind IN ? AND NOT revoked GROUP BY kind, source_id`
+		args = append(args, unique)
+		parts := make([]string, 0, len(unique))
+		for i, k := range unique {
+			parts = append(parts, fmt.Sprintf(`SELECT '%s'::text AS kind, id, root_id, subtype::text AS subtype, title::text AS title, body::text AS body FROM (%s) s%d`, k, sources[k], i))
+		}
+		srcSQL = strings.Join(parts, " UNION ALL ")
+	}
+
+	dateSelect := `''::text AS date`
+	rootJoin := ""
+	if year > 0 {
+		dateSelect = `r.date::text AS date`
+		rootJoin = ` JOIN roots r ON r.round_id=s.root_id WHERE r.date >= ? AND r.date < ?`
+		args = append(args, fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-01-01", year+1))
+	}
+
+	order := "score DESC, count DESC, source_id ASC, kind ASC"
+	if lowest {
+		order = "score ASC, count ASC, source_id DESC, kind DESC"
+	}
+
+	cte := `WITH voted AS (` + votedSQL + `), src AS (` + srcSQL + `), ranked AS (
+ SELECT v.kind, v.source_id, s.root_id AS round_id, ` + dateSelect + `, s.subtype, s.title, left(s.body,4000) AS body, v.score, v.count
+ FROM voted v JOIN src s ON s.kind=v.kind AND s.id=v.source_id` + rootJoin + `
+)`
+
+	type pagedEntry struct {
+		Entry      `gorm:"embedded"`
+		TotalCount int `gorm:"column:total_count"`
+	}
+	pageArgs := append(append([]any(nil), args...), limit, offset)
+	var paged []pagedEntry
+	if err := db.Raw(cte+` SELECT kind, source_id, round_id, date, subtype, title, body, score, count, COUNT(*) OVER()::int AS total_count FROM ranked ORDER BY `+order+` LIMIT ? OFFSET ?`, pageArgs...).Scan(&paged).Error; err != nil {
+		return nil, 0, err
+	}
+
+	rows := make([]Entry, 0, len(paged))
+	total := 0
+	if len(paged) > 0 {
+		total = paged[0].TotalCount
+		for _, p := range paged {
+			rows = append(rows, p.Entry)
+		}
+	} else if offset > 0 {
+		if err := db.Raw(cte+` SELECT COUNT(*)::int FROM ranked`, args...).Scan(&total).Error; err != nil {
+			return nil, 0, err
+		}
+	}
+	return rows, total, nil
 }
 
 // History returns only the count of nearby votes from this network, never the network key.

@@ -2,6 +2,7 @@ package wrapped_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -1392,4 +1393,72 @@ func TestCharacterBioFullFlavor(t *testing.T) {
 	if !ok || got != cleaned {
 		t.Fatalf("expected full flavor_preview in JSON (%d runes), got ok=%v len=%d", len([]rune(cleaned)), ok, len([]rune(got)))
 	}
+}
+
+func TestServerFeedsReadOnlyIntegration(t *testing.T) {
+	if !setupReadOnlyDB(t) {
+		return
+	}
+	years, err := wrapped.GetAvailableYears()
+	if err != nil {
+		t.Fatalf("GetAvailableYears failed: %v", err)
+	}
+	if len(years) == 0 {
+		t.Skip("no available years in DB")
+	}
+	year := years[0].Year
+	ctx := context.Background()
+
+	p1, err := wrapped.ServerPhrasesFeedContext(ctx, year, "audit-seed", 0, 24)
+	if err != nil {
+		t.Fatalf("ServerPhrasesFeedContext page 1 failed: %v", err)
+	}
+	if p1.NextOffset < len(p1.Items) {
+		t.Fatalf("phrases NextOffset=%d < len(Items)=%d", p1.NextOffset, len(p1.Items))
+	}
+	if p1.HasMore {
+		p2, err := wrapped.ServerPhrasesFeedContext(ctx, year, "audit-seed", p1.NextOffset, 24)
+		if err != nil {
+			t.Fatalf("ServerPhrasesFeedContext page 2 failed: %v", err)
+		}
+		seen := make(map[int32]struct{}, len(p1.Items))
+		for _, it := range p1.Items {
+			seen[it.SourceID] = struct{}{}
+		}
+		for _, it := range p2.Items {
+			if _, dup := seen[it.SourceID]; dup {
+				t.Fatalf("duplicate phrase SourceID %d across seeded pages", it.SourceID)
+			}
+		}
+	}
+
+	a1, err := wrapped.ServerAnnouncesFeedContext(ctx, year, "all", "audit-seed", 0, 24)
+	if err != nil {
+		t.Fatalf("ServerAnnouncesFeedContext page 1 failed: %v", err)
+	}
+	if a1.Total != a1.AllCount {
+		t.Fatalf("announces Total=%d != AllCount=%d", a1.Total, a1.AllCount)
+	}
+	if a1.AllCount < a1.AnnouncesCount+a1.FaxesCount+a1.CentcommCount {
+		t.Fatalf("announces AllCount=%d < sum(station=%d, fax=%d, centcomm=%d)",
+			a1.AllCount, a1.AnnouncesCount, a1.FaxesCount, a1.CentcommCount)
+	}
+	if a1.HasMore {
+		a2, err := wrapped.ServerAnnouncesFeedContext(ctx, year, "all", "audit-seed", a1.NextOffset, 24)
+		if err != nil {
+			t.Fatalf("ServerAnnouncesFeedContext page 2 failed: %v", err)
+		}
+		seen := make(map[int32]struct{}, len(a1.Items))
+		for _, it := range a1.Items {
+			seen[it.SourceID] = struct{}{}
+		}
+		for _, it := range a2.Items {
+			if _, dup := seen[it.SourceID]; dup {
+				t.Fatalf("duplicate announce SourceID %d across seeded pages", it.SourceID)
+			}
+		}
+	}
+	t.Logf("year=%d phrases=%d (p1=%d next=%d hasMore=%v) announces=%d (station=%d fax=%d centcomm=%d p1=%d next=%d)",
+		year, p1.Total, len(p1.Items), p1.NextOffset, p1.HasMore,
+		a1.AllCount, a1.AnnouncesCount, a1.FaxesCount, a1.CentcommCount, len(a1.Items), a1.NextOffset)
 }

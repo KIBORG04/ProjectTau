@@ -147,6 +147,39 @@ func TestVotesIntegration(t *testing.T) {
 	if err != nil || e != nil || len(top) != 10 || len(bottom) != 10 || top[9].SourceID != 11 || bottom[0].Score != -1 || bottom[0].Count != 3 || bottom[1].SourceID != 12 {
 		t.Fatal(top, bottom, err, e)
 	}
+	yr2026, err := LeadersForYear(tx, "phrase", 2026, false)
+	yr2025, e := LeadersForYear(tx, "phrase", 2025, false)
+	if err != nil || e != nil || len(yr2026) != 10 || yr2026[0].Date != "2026-04-02" || len(yr2025) != 0 {
+		t.Fatal("LeadersForYear", yr2026, yr2025, err, e)
+	}
+
+	p1, total1, err := LeadersPage(tx, []string{"phrase"}, 2026, false, 0, 5)
+	p3, total3, e3 := LeadersPage(tx, []string{"phrase"}, 2026, false, 10, 5)
+	pOOB, totalOOB, eOOB := LeadersPage(tx, []string{"phrase"}, 2026, false, 20, 5)
+	if err != nil || e3 != nil || eOOB != nil ||
+		len(p1) != 5 || total1 != 12 ||
+		len(p3) != 2 || total3 != 12 || p3[0].SourceID != 12 || p3[1].SourceID != 1 || p3[0].Date != "2026-04-02" ||
+		len(pOOB) != 0 || totalOOB != 12 {
+		t.Fatal("LeadersPage phrase", p1, total1, p3, total3, pOOB, totalOOB, err, e3, eOOB)
+	}
+
+	for _, sql := range []string{
+		"CREATE TEMP TABLE medals (id int primary key, root_id int, medal_name varchar(256), target_name varchar(256), parent_name varchar(256), reason text) ON COMMIT DROP",
+		"CREATE TEMP TABLE achievements (id int primary key, root_id int, name varchar(256), title varchar(256), \"desc\" varchar(256)) ON COMMIT DROP",
+		"INSERT INTO pg_temp.medals VALUES (10,42,'Gold','Pat','Captain','Hero')",
+		"INSERT INTO pg_temp.achievements VALUES (20,42,'Joy','Ace','Win')",
+		"INSERT INTO pg_temp.card_votes(kind,source_id,voter,network,created_at,value,revoked) VALUES ('medal',10,'u1','m',now(),1,false),('achievement',20,'u1','m',now(),1,false),('achievement',20,'u2','m',now(),1,false)",
+	} {
+		if err := tx.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	awards, totalAwards, err := LeadersPage(tx, []string{"medal", "achievement"}, 2026, false, 0, 10)
+	if err != nil || totalAwards != 2 || len(awards) != 2 ||
+		awards[0].Kind != "achievement" || awards[0].Score != 2 ||
+		awards[1].Kind != "medal" || awards[1].Subtype != "Captain" || awards[1].Date != "2026-04-02" {
+		t.Fatal("LeadersPage awards", awards, totalAwards, err)
+	}
 	rows, err = History(tx, ids[0]+1, Card{})
 	if err != nil || len(rows) != 1 || rows[0].Cluster != 3 {
 		t.Fatal(rows, err)

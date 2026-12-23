@@ -104,6 +104,21 @@ type wrappedPlayerAnnouncesRequest struct {
 	Limit  int      `json:"limit"`
 }
 
+type wrappedServerPhrasesRequest struct {
+	Year   int    `json:"year"`
+	Seed   string `json:"seed"`
+	Offset int    `json:"offset"`
+	Limit  int    `json:"limit"`
+}
+
+type wrappedServerAnnouncesRequest struct {
+	Year   int    `json:"year"`
+	Kind   string `json:"kind"`
+	Seed   string `json:"seed"`
+	Offset int    `json:"offset"`
+	Limit  int    `json:"limit"`
+}
+
 func validateWrappedPlayerIdentity(rawCkey string, rawChars []string) (string, []string, string) {
 	ckey := strings.TrimSpace(rawCkey)
 	if utf8.RuneCountInString(ckey) > maxWrappedCkeyRunes {
@@ -354,6 +369,67 @@ func WrappedPlayerAnnouncesAPIPOST(c *gin.Context) {
 	res, err := wrapped.PlayerAnnouncesContext(ctx, year, rawCkey, explicitChars, kind, req.Offset, req.Limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("player/announces", err)})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func WrappedServerPhrasesAPIPOST(c *gin.Context) {
+	var req wrappedServerPhrasesRequest
+	if !bindWrappedJSON(c, &req, false) {
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.Seed)) > maxWrappedCkeyRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинный seed"})
+		return
+	}
+	if req.Offset < 0 || req.Offset > 500000 || req.Limit < 0 || req.Limit > 40 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректная пагинация"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), wrappedSearchTimeout)
+	defer cancel()
+	res, err := wrapped.ServerPhrasesFeedContext(ctx, year, req.Seed, req.Offset, req.Limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("server/phrases", err)})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func WrappedServerAnnouncesAPIPOST(c *gin.Context) {
+	var req wrappedServerAnnouncesRequest
+	if !bindWrappedJSON(c, &req, false) {
+		return
+	}
+	year, ok := validateWrappedYear(req.Year)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный год"})
+		return
+	}
+	kind, ok := wrapped.NormalizeServerAnnounceKind(req.Kind)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный тип сообщений"})
+		return
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.Seed)) > maxWrappedCkeyRunes {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "слишком длинный seed"})
+		return
+	}
+	if req.Offset < 0 || req.Offset > 500000 || req.Limit < 0 || req.Limit > 40 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректная пагинация"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), wrappedSearchTimeout)
+	defer cancel()
+	res, err := wrapped.ServerAnnouncesFeedContext(ctx, year, kind, req.Seed, req.Offset, req.Limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": safeWrappedErrorMessage("server/announces", err)})
 		return
 	}
 	c.JSON(http.StatusOK, res)

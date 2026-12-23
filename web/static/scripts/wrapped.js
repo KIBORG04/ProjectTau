@@ -2,7 +2,39 @@
     "use strict";
 
     const MONTHS_RU = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+    const MONTHS_RU_GEN = [
+        "января", "февраля", "марта", "апреля", "мая", "июня",
+        "июля", "августа", "сентября", "октября", "ноября", "декабря",
+    ];
     const MONO_FONT = "ui-monospace, Consolas, 'Liberation Mono', monospace";
+
+    function fmtDayMonthRu(isoDate) {
+        const raw = String(isoDate || "").trim();
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+        if (!m) return raw;
+        const monthIdx = parseInt(m[2], 10) - 1;
+        const day = parseInt(m[3], 10);
+        if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return raw;
+        return `${day} ${MONTHS_RU_GEN[monthIdx]}`;
+    }
+
+    function roundDateLink(roundId, isoDate, fallbackLabel = "смена") {
+        const label = fmtDayMonthRu(isoDate);
+        const id = Number(roundId) || 0;
+        if (id > 0) {
+            return `<a class="wrapped-link" href="/round/${id}" title="Открыть раунд">${esc(label || fallbackLabel)}</a>`;
+        }
+        return label ? esc(label) : "";
+    }
+
+    function makeFeedSeed() {
+        try {
+            if (window.crypto && typeof window.crypto.randomUUID === "function") {
+                return window.crypto.randomUUID();
+            }
+        } catch { /* ignore */ }
+        return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    }
     const ARCHIVAL_INK = {
         blue: "#1c587f",
         teal: "#246c68",
@@ -18,7 +50,7 @@
     const state = {
         year: 2026,
         newestYear: 2026,
-        mode: "server", // "server" | "player"
+        mode: "server", // "server" | "player" | "ratings"
         ckey: "",
         chars: [],
         discoveredChars: [],
@@ -36,12 +68,56 @@
         nanomapCache: {},
         mapTilesManifest: null,
         phraseDeck: [],
-        renderedQuoteBatches: { srv: [], plr: [] },
+        srvPhrasesFeed: {
+            year: 0,
+            seed: "",
+            offset: 0,
+            total: 0,
+            hasMore: true,
+            buffer: [],
+            seenIds: new Set(),
+            shownCount: 0,
+            loading: false,
+            reqSeq: 0,
+        },
+        srvAnnounces: {
+            year: 0,
+            kind: "all",              // "all" | "fax" | "centcomm" | "station"
+            seed: "",
+            offset: 0,
+            total: 0,
+            allCount: 0,
+            announcesCount: 0,
+            faxesCount: 0,
+            centcommCount: 0,
+            hasMore: true,
+            buffer: [],
+            seenIds: new Set(),
+            shownCount: 0,
+            loading: false,
+            reqSeq: 0,
+        },
+        renderedQuoteBatches: { srv: [], plr: [], rtg: [] },
         srvAwardsFilter: "all",
         srvAwardsQuery: "",
         banJobsMode: "single",
         libBooksTab: "featured",
         playerPhraseDeck: [],
+        ratings: {
+            pageCache: new Map(),     // key: `${year}:${apiKind}:${order}:${offset}:${limit}` -> response JSON
+            pageInflight: new Map(),  // key: `${year}:${apiKind}:${order}:${offset}:${limit}` -> Promise
+            pageErrors: {},           // key: `${year}:${apiKind}:${order}:${offset}:${limit}` -> string
+            reqSeq: 0,
+            sectionReqSeq: { phrases: 0, awards: 0, announces: 0 },
+            yearLoaded: 0,
+            phrasesPolarity: "top",
+            phrasesPage: 1,
+            awardsFilter: "all",
+            awardsPolarity: "top",
+            awardsPage: 1,
+            announcesPolarity: "top",
+            announcesPage: 1,
+        },
         playerAnnounces: {
             expanded: false,
             kind: "all",
@@ -257,7 +333,9 @@
 
     function syncDossierToc() {
         const $toc = $("#dossier-toc");
-        const containerId = state.mode === "server" ? "#server-dashboard" : "#player-dashboard";
+        const containerId = state.mode === "server"
+            ? "#server-dashboard"
+            : (state.mode === "ratings" ? "#ratings-dashboard" : "#player-dashboard");
         const container = document.querySelector(containerId);
         if (!container || container.classList.contains("d-none")) {
             $toc.addClass("d-none").empty();
@@ -414,7 +492,7 @@
         panel.html(`<div class="sheet-header">
             <div class="sheet-header-left"><span class="sheet-form-code">ВЗРЫВОТЕХНИКА</span>
             <h3 class="sheet-title">Рекордный взрыв</h3></div>
-            <a class="wrapped-link" href="/round/${b.round_id}">#${b.round_id} · ${esc(b.date)} ${esc(b.time || "")}</a>
+            ${roundDateLink(b.round_id, b.date)}
         </div>
         ${typical || canCap ? `<div class="blast-controls">
             ${typical ? `<div class="blast-switch" role="group" aria-label="Взрыв на карте">
@@ -767,15 +845,23 @@
     function syncModeButtons() {
         setLoading(false);
         const isServer = state.mode === "server";
-        $("#btn-mode-server").toggleClass("active", isServer);
-        $("#btn-mode-player").toggleClass("active-syndie", !isServer);
-        $("#player-search-panel").toggleClass("d-none", isServer);
-        $("#dossier-cover-stamp").text(isServer ? "УТВЕРЖДЕНО ЦК" : "ЛИЧНОЕ ДЕЛО");
-        if (isServer) {
-            $("#player-dashboard").addClass("d-none");
-        } else {
-            $("#server-dashboard").addClass("d-none");
+        const isPlayer = state.mode === "player";
+        const isRatings = state.mode === "ratings";
+        $("#btn-mode-server").toggleClass("active", isServer).attr("aria-pressed", String(isServer));
+        $("#btn-mode-player").toggleClass("active-syndie", isPlayer).attr("aria-pressed", String(isPlayer));
+        $("#btn-mode-ratings").toggleClass("active-gold", isRatings).attr("aria-pressed", String(isRatings));
+        $("#player-search-panel").toggleClass("d-none", !isPlayer);
+        $("#dossier-cover-stamp").text(
+            isServer ? "УТВЕРЖДЕНО ЦК" : (isRatings ? "ВЫБОР ЭКИПАЖА" : "ЛИЧНОЕ ДЕЛО")
+        );
+        if (!isServer) $("#server-dashboard").addClass("d-none");
+        if (!isPlayer) $("#player-dashboard").addClass("d-none");
+        if (!isRatings) {
+            state.ratings.reqSeq++;
+            $("#ratings-dashboard").addClass("d-none");
+            $("#rtg-status").addClass("d-none");
         }
+        syncActionButtons(isPlayer && !!state.playerData && state.playerData.year === state.year);
         syncDossierToc();
     }
 
@@ -831,6 +917,7 @@
             $("#year-selector").html(html);
             $("#header-year-badge").text(state.year);
             $("#cta-year-span").text(state.year);
+            $("#rtg-banner-year").text(state.year);
         } catch (e) {
             console.error("Failed to load years:", e);
         }
@@ -842,6 +929,8 @@
             if (!yr || yr === state.year) return;
             state.year = yr;
             state.phraseDeck = [];
+            resetServerPhrasesFeed(0);
+            resetServerAnnouncesState(0);
             state.srvAwardsFilter = "all";
             state.srvAwardsQuery = "";
             $("#srv-awards-search").val("");
@@ -850,8 +939,11 @@
             $(this).addClass("active");
             $("#header-year-badge").text(yr);
             $("#cta-year-span").text(yr);
+            $("#rtg-banner-year").text(yr);
             if (state.mode === "server") {
                 await loadServerWrapped(yr);
+            } else if (state.mode === "ratings") {
+                await loadRatingsMode(yr);
             } else if (state.ckey) {
                 await runPlayerLookup(state.ckey, []);
             } else if (state.chars.length > 0) {
@@ -869,6 +961,9 @@
                 syncActionButtons(false);
                 syncDossierToc();
                 redrawVisibleQuoteMaps();
+                if (state.srvAnnounces.shownCount === 0 && !state.srvAnnounces.loading && state.srvAnnounces.hasMore) {
+                    loadMoreServerAnnounces({ animate: false });
+                }
             } else {
                 await loadServerWrapped(state.year);
             }
@@ -889,6 +984,101 @@
             } else {
                 syncActionButtons(false);
                 syncDossierToc();
+            }
+        });
+
+        $("#btn-mode-ratings").on("click", () => {
+            openRatingsMode();
+        });
+
+        $("#btn-rtg-retry-all").on("click", () => {
+            loadRatingsMode(state.year, true);
+        });
+
+        $(document).on("click", ".rtg-polarity-btn", function () {
+            const section = $(this).data("section");
+            const polarity = $(this).data("polarity") === "bottom" ? "bottom" : "top";
+            if (!section) return;
+            const prop = section === "phrases"
+                ? "phrasesPolarity"
+                : (section === "awards" ? "awardsPolarity" : "announcesPolarity");
+            if (state.ratings[prop] === polarity) return;
+            state.ratings[prop] = polarity;
+            setRatingsSectionPage(section, 1);
+            $(`.rtg-polarity-btn[data-section="${section}"]`).each(function () {
+                const active = $(this).data("polarity") === polarity;
+                $(this).toggleClass("active", active).attr("aria-pressed", String(active));
+            });
+            loadRatingsSection(section);
+        });
+
+        $(document).on("click", ".rtg-awards-tab", function () {
+            const flt = $(this).data("filter") || "all";
+            if (flt === state.ratings.awardsFilter) return;
+            state.ratings.awardsFilter = flt;
+            state.ratings.awardsPage = 1;
+            $(".rtg-awards-tab").each(function () {
+                const active = $(this).data("filter") === flt;
+                $(this).toggleClass("active", active).attr("aria-pressed", String(active));
+            });
+            loadRatingsSection("awards");
+        });
+
+        $(document).on("click", ".rtg-page-btn", function () {
+            const section = $(this).data("section");
+            const page = parseInt($(this).data("page"), 10);
+            if (!section || !Number.isInteger(page) || page < 1 || this.disabled) return;
+            if (getRatingsSectionPage(section) === page) return;
+            setRatingsSectionPage(section, page);
+            loadRatingsSection(section, { scrollToTop: true });
+        });
+
+        $(document).on("click", ".rtg-retry-kind-btn", function () {
+            const section = $(this).data("section");
+            if (section) {
+                loadRatingsSection(section, { force: true });
+                return;
+            }
+            loadRatingsMode(state.year, true);
+        });
+
+        $(document).on("click", ".rtg-jump-srv-btn", async function () {
+            const target = $(this).data("target") || "";
+            await $("#btn-mode-server").triggerHandler("click");
+            if (target) {
+                setTimeout(() => {
+                    const el = document.querySelector(target);
+                    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+                }, 80);
+            }
+        });
+
+        $(document).on("click", ".srv-announces-filter-btn", function () {
+            const kind = $(this).data("kind") || "all";
+            if (kind === state.srvAnnounces.kind) return;
+            state.srvAnnounces.kind = kind;
+            resetServerAnnouncesFeedKeepCounts(state.year, kind);
+            loadMoreServerAnnounces({ animate: true });
+        });
+
+        $("#btn-shuffle-srv-announces").on("click", () => {
+            if (!state.serverData) return;
+            loadMoreServerAnnounces({ animate: true });
+        });
+
+        document.addEventListener("card-voted", e => {
+            const kind = e?.detail?.kind;
+            const year = state.year;
+            invalidateRatingsPageCache(year, kind);
+            if (state.mode === "ratings") {
+                const sections = (!kind || !RATINGS_KINDS.includes(kind))
+                    ? ["phrases", "awards", "announces"]
+                    : (kind === "phrase"
+                        ? ["phrases"]
+                        : (kind === "announcement" ? ["announces"] : ["awards"]));
+                for (const s of sections) {
+                    loadRatingsSection(s, { force: true, silent: true });
+                }
             }
         });
 
@@ -1216,7 +1406,7 @@
         // Shuffle quotes & filter/search awards
         $("#btn-shuffle-srv-phrases").on("click", () => {
             if (!state.serverData) return;
-            renderServerQuotes(true);
+            nextServerRandomQuotes();
         });
 
         $(document).on("click", ".srv-awards-tab", function () {
@@ -1610,9 +1800,9 @@
             $("#srv-crew-delta").removeAttr("title");
         }
         const peakLink = ov.peak_crew_round.round_id
-            ? `<a class="wrapped-link" href="/round/${ov.peak_crew_round.round_id}">#${ov.peak_crew_round.round_id}</a>`
+            ? roundDateLink(ov.peak_crew_round.round_id, ov.peak_crew_round.date)
             : "";
-        $("#srv-peak-crew").html(`В среднем ${fmtDec(ov.avg_crew_per_round)} за смену · Пик: ${ov.peak_crew} ${peakLink}`)
+        $("#srv-peak-crew").html(`В среднем ${fmtDec(ov.avg_crew_per_round)} за смену · Пик: ${ov.peak_crew}${peakLink ? ` (${peakLink})` : ""}`)
             .attr("title", "Среднее по сменам, в которых кто-то играл. Учитываются входы за экипаж.");
 
         $("#srv-survival-rate").text(fmtPct(ov.survival_rate));
@@ -1620,14 +1810,15 @@
 
         const blood = ov.bloodiest_round || {};
         $("#srv-blood-val").text(blood.label || "—");
-        $("#srv-blood-sub").html(blood.round_id
-            ? `<a class="wrapped-link" href="/round/${blood.round_id}">#${blood.round_id}</a> · ${esc(blood.sub_text)}`
-            : "Нет данных");
+        const bloodLink = blood.round_id ? roundDateLink(blood.round_id, blood.date) : "";
+        const bloodParts = [bloodLink, blood.sub_text ? esc(blood.sub_text) : ""].filter(Boolean);
+        $("#srv-blood-sub").html(bloodParts.length ? bloodParts.join(" · ") : "Нет данных");
         $("#srv-longest-val").text(ov.longest_round.label || "—");
         const longLink = ov.longest_round.round_id
-            ? `<a class="wrapped-link" href="/round/${ov.longest_round.round_id}">#${ov.longest_round.round_id}</a>`
+            ? roundDateLink(ov.longest_round.round_id, ov.longest_round.date)
             : "";
-        $("#srv-longest-sub").html(`${longLink} ${esc(ov.longest_round.sub_text)}`);
+        const longParts = [longLink, ov.longest_round.sub_text ? esc(ov.longest_round.sub_text) : ""].filter(Boolean);
+        $("#srv-longest-sub").html(longParts.join(" · "));
 
         $("#srv-unique-entities").html(
             `Уникальных персонажей: <b>${fmtNum(ov.unique_characters)}</b> · ` +
@@ -1730,7 +1921,7 @@
         const chronicles = d.chronicles || [];
         $("#srv-col-chronicles").toggleClass("d-none", !chronicles.length);
         $("#srv-chronicles-list").html(chronicles.map(c =>
-            `<div><time>${esc(c.date)}</time> ${esc(c.event)}</div>`
+            `<div><time>${esc(fmtDayMonthRu(c.date))}</time> ${esc(c.event)}</div>`
         ).join("")).scrollTop(0);
 
         // Chaos, Economy & Bureaucracy split by archival domain
@@ -1853,9 +2044,10 @@
         renderProgressList("#srv-species-bars", hof.species || [], "");
         renderProgressList("#srv-depts-bars", hof.departments || [], "");
 
-        // Quotes & Medals/Achievements
+        // Quotes, Medals/Achievements & Teletype
         renderServerQuotes();
         renderServerMedalsAchievements();
+        initServerAnnounces(d.year || state.year);
     }
 
     const BAN_JOB_RU = {
@@ -2662,7 +2854,7 @@
                         const who = e.ckey
                             ? `<span class="wrapped-clickable wrapped-ckey-trigger" data-ckey="${esc(e.ckey)}">${esc(e.label)}</span>`
                             : esc(e.label);
-                        const rnd = e.round_id ? ` <a class="wrapped-link" href="/round/${e.round_id}">#${e.round_id}</a>` : "";
+                        const rnd = e.round_id ? ` · ${roundDateLink(e.round_id, e.date, "смена")}` : "";
                         return `<div class="sheet-note">• ${who}${rnd}</div>`;
                     }).join("") +
                 `</div>`
@@ -2793,7 +2985,7 @@
         const ratedRounds = dem.top_rated_rounds || [];
         $("#srv-top-rated-rounds").html(ratedRounds.length
             ? `<div class="dotted-ledger">${ratedRounds.map(tr =>
-                dottedRow(`<a class="wrapped-link" href="/round/${tr.round_id}">#${tr.round_id}</a> ${esc(tr.sub_text)}`, esc(fmtRuDecimals(tr.label)))
+                dottedRow([roundDateLink(tr.round_id, tr.date), tr.sub_text ? esc(tr.sub_text) : ""].filter(Boolean).join(" · "), esc(fmtRuDecimals(tr.label)))
             ).join("")}</div>`
             : '<span class="sheet-note">Нет данных</span>');
 
@@ -2823,7 +3015,7 @@
         $("#srv-custom-polls").html((dem.custom_polls || []).slice(0, 5).map(p =>
             `<div class="poll-slip">
                 <div class="fw-semibold small">${esc(p.question)}</div>
-                <div class="sheet-note">Победило: <b>«${esc(p.winner)}»</b> (${p.total_voters} гол.) · <a class="wrapped-link" href="/round/${p.round_id}">#${p.round_id}</a></div>
+                <div class="sheet-note">Победило: <b>«${esc(p.winner)}»</b> (${p.total_voters} гол.) · ${roundDateLink(p.round_id, p.date)}</div>
             </div>`
         ).join("") || '<span class="sheet-note">Кастомных опросов не было</span>');
 
@@ -2854,9 +3046,11 @@
         ["Удушье", "Oxy"], ["Повреждение мозга", "Brain"], ["Клон-урон", "Clone"],
     ]);
 
-    function voteFor(kind, item) {
-        const id = Number(item?.source_id);
-        return id > 0 ? `<card-vote kind="${kind}" source-id="${id}"></card-vote>` : "";
+    function voteFor(kind, item, score) {
+        const id = Number(item?.source_id ?? item?.id);
+        if (id <= 0) return "";
+        const scoreAttr = Number.isFinite(score) ? ` data-score="${score}"` : "";
+        return `<card-vote kind="${kind}" source-id="${id}"${scoreAttr}></card-vote>`;
     }
 
     function quoteHasValidMap(q) {
@@ -3062,7 +3256,7 @@
         const batch = state.renderedQuoteBatches[scope] || [];
         const year = scope === "srv"
             ? (state.serverData?.year || state.year)
-            : (state.playerData?.year || state.year);
+            : (scope === "rtg" ? state.year : (state.playerData?.year || state.year));
         container.querySelectorAll(".quote-map-shot").forEach(btn => {
             const idx = parseInt(btn.dataset.quoteIdx, 10);
             const canvas = btn.querySelector(".quote-map-canvas");
@@ -3081,6 +3275,10 @@
         const plrDash = document.getElementById("player-dashboard");
         if (plrDash && !plrDash.classList.contains("d-none")) {
             renderQuoteMapCanvases("plr");
+        }
+        const rtgDash = document.getElementById("ratings-dashboard");
+        if (rtgDash && !rtgDash.classList.contains("d-none")) {
+            renderQuoteMapCanvases("rtg");
         }
     }
 
@@ -3138,7 +3336,7 @@
 
         const year = scope === "srv"
             ? (state.serverData?.year || state.year)
-            : (state.playerData?.year || state.year);
+            : (scope === "rtg" ? state.year : (state.playerData?.year || state.year));
         qmdState.scope = scope;
         qmdState.quote = q;
         qmdState.year = year;
@@ -3158,15 +3356,15 @@
         if (q.attacker) {
             metaParts.push(`атака: <b>${esc(q.attacker)}</b>${q.attacker_role ? ` (${esc(translateBanJob(q.attacker_role))})` : ""}`);
         }
-        if (q.round_id) {
-            metaParts.push(`<a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a>`);
-        }
-        if (q.date) metaParts.push(esc(q.date));
+        const qmdDate = roundDateLink(q.round_id, q.date);
+        if (qmdDate) metaParts.push(qmdDate);
         $("#qmd-meta").html(metaParts.join(" · "));
 
         const canLocate = scope === "srv"
             ? !!(state.serverData?.heatmap?.maps || []).some(m => m.map_key === q.map_key)
-            : !!(state.playerData?.deaths?.death_maps || []).some(m => m.map_key === q.map_key && m.points?.length);
+            : (scope === "plr"
+                ? !!(state.playerData?.deaths?.death_maps || []).some(m => m.map_key === q.map_key && m.points?.length)
+                : false);
         $("#btn-qmd-locate").toggleClass("d-none", !canLocate);
 
         const tileMap = activeTileMap(q.map_key, year);
@@ -3312,6 +3510,71 @@
         }, { passive: true });
     }
 
+    function renderRankBadgeHtml(rank, isAntitop) {
+        const tier = isAntitop
+            ? "is-antitop"
+            : (rank === 1 ? "is-rank-1" : (rank === 2 ? "is-rank-2" : (rank === 3 ? "is-rank-3" : "")));
+        return `<span class="rating-rank-badge${tier ? ` ${tier}` : ""}">#${rank}</span>`;
+    }
+
+    function renderVotesCountHtml(count) {
+        if (!Number.isFinite(count) || count <= 0) return "";
+        return `<span class="rating-votes-meta">${pluralRu(count, "голос", "голоса", "голосов")}</span>`;
+    }
+
+    function renderQuoteSlipHtml(q, idx, scope, opts = {}) {
+        const { animate = false, rank = 0, isAntitop = false, showVotes = false } = opts;
+        const allowCharTrigger = scope === "srv" || scope === "rtg";
+        const author = q.author
+            ? (allowCharTrigger
+                ? `<button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</button>`
+                : `<b>${esc(q.author)}</b>`)
+            : "";
+        const damage = q.damage_type ? `<span class="quote-damage" title="Преобладающий урон к моменту смерти">${esc(damageNames.get(q.damage_type) || q.damage_type)} · ${fmtNum(q.damage_value)}</span>` : "";
+        const attacker = q.attacker
+            ? `<span>Последняя атака · <b>${esc(q.attacker)}</b>${q.attacker_role ? ` (${esc(translateBanJob(q.attacker_role))})` : ""}</span>`
+            : "";
+        const hasMap = quoteHasValidMap(q);
+        const mapShot = hasMap ? (() => {
+            const areaLabel = quoteAreaLabel(q);
+            const mapName = q.map_name || q.map_key;
+            const tooltip = `${mapName} · ${areaLabel} (${q.death_x}, ${q.death_y}) — открыть фрагмент карты`;
+            return `<button type="button" class="quote-map-shot" data-quote-scope="${scope}" data-quote-idx="${idx}" aria-label="${esc(tooltip)}" title="${esc(tooltip)}">
+                <span class="quote-map-screen">
+                    <canvas class="quote-map-canvas" width="256" height="256" aria-hidden="true"></canvas>
+                    <span class="quote-map-expand" aria-hidden="true"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></span>
+                    <span class="quote-map-tag">
+                        <span class="quote-map-area">${esc(areaLabel)}</span>
+                        <span class="quote-map-xy">${q.death_x},${q.death_y}</span>
+                    </span>
+                </span>
+            </button>`;
+        })() : "";
+        const rankHead = rank > 0
+            ? `<div class="rating-card-head">${renderRankBadgeHtml(rank, isAntitop)}${showVotes ? renderVotesCountHtml(q.count) : ""}${voteFor("phrase", q, q.score)}</div>`
+            : "";
+        const inlineVote = rank > 0 ? "" : voteFor("phrase", q);
+        const dateHtml = roundDateLink(q.round_id, q.date);
+        const datePart = dateHtml ? `<time>${dateHtml}</time>` : "";
+        const extraCls = [
+            animate ? "quote-slip-new" : "",
+            hasMap ? "has-map-shot" : "",
+            rank > 0 ? "is-ranked-slip" : "",
+            rank > 0 && isAntitop ? "is-antitop" : "",
+        ].filter(Boolean).join(" ");
+        return `<figure class="quote-slip${extraCls ? ` ${extraCls}` : ""}">
+            ${rankHead}
+            <blockquote>${inlineVote}«${esc(q.text)}»</blockquote>
+            ${mapShot}
+            <figcaption>
+                <div class="quote-byline">${author}${q.role ? `<span>${esc(translateBanJob(q.role))}</span>` : ""}
+                    ${datePart}
+                </div>
+                ${damage || attacker ? `<div class="quote-report">${damage}${attacker}</div>` : ""}
+            </figcaption>
+        </figure>`;
+    }
+
     function renderQuoteBatch(scope, list, deck, animate, total = list.length) {
         const size = 4;
         const notes = $(`#${scope}-last-phrases`);
@@ -3324,47 +3587,168 @@
         }
         const batch = nextQuotes(list, deck, size);
         state.renderedQuoteBatches[scope] = batch;
-        notes.html(batch.map((q, idx) => {
-            const author = scope === "srv"
-                ? `<button type="button" class="wrapped-clickable wrapped-char-trigger" data-char="${esc(q.author)}">${esc(q.author)}</button>`
-                : `<b>${esc(q.author)}</b>`;
-            const damage = q.damage_type ? `<span class="quote-damage" title="Преобладающий урон к моменту смерти">${esc(damageNames.get(q.damage_type) || q.damage_type)} · ${fmtNum(q.damage_value)}</span>` : "";
-            const attacker = q.attacker
-                ? `<span>Последняя атака · <b>${esc(q.attacker)}</b>${q.attacker_role ? ` (${esc(translateBanJob(q.attacker_role))})` : ""}</span>`
-                : "";
-            const hasMap = quoteHasValidMap(q);
-            const mapShot = hasMap ? (() => {
-                const areaLabel = quoteAreaLabel(q);
-                const mapName = q.map_name || q.map_key;
-                const tooltip = `${mapName} · ${areaLabel} (${q.death_x}, ${q.death_y}) — открыть фрагмент карты`;
-                return `<button type="button" class="quote-map-shot" data-quote-scope="${scope}" data-quote-idx="${idx}" aria-label="${esc(tooltip)}" title="${esc(tooltip)}">
-                    <span class="quote-map-screen">
-                        <canvas class="quote-map-canvas" width="256" height="256" aria-hidden="true"></canvas>
-                        <span class="quote-map-expand" aria-hidden="true"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></span>
-                        <span class="quote-map-tag">
-                            <span class="quote-map-area">${esc(areaLabel)}</span>
-                            <span class="quote-map-xy">${q.death_x},${q.death_y}</span>
-                        </span>
-                    </span>
-                </button>`;
-            })() : "";
-            return `<figure class="quote-slip${animate ? " quote-slip-new" : ""}${hasMap ? " has-map-shot" : ""}">
-                <blockquote>${voteFor("phrase", q)}«${esc(q.text)}»</blockquote>
-                ${mapShot}
-                <figcaption>
-                    <div class="quote-byline">${author}${q.role ? `<span>${esc(translateBanJob(q.role))}</span>` : ""}
-                        <a class="wrapped-link" href="/round/${q.round_id}">#${q.round_id}</a><time>${esc(q.date)}</time>
-                    </div>
-                    ${damage || attacker ? `<div class="quote-report">${damage}${attacker}</div>` : ""}
-                </figcaption>
-            </figure>`;
-        }).join(""));
+        notes.html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, scope, { animate })).join(""));
         renderQuoteMapCanvases(scope);
+    }
+
+    function resetServerPhrasesFeed(year) {
+        const pf = state.srvPhrasesFeed;
+        pf.reqSeq++;
+        pf.year = year;
+        pf.seed = makeFeedSeed();
+        pf.offset = 0;
+        pf.total = 0;
+        pf.hasMore = true;
+        pf.buffer = [];
+        pf.seenIds = new Set();
+        pf.shownCount = 0;
+        pf.loading = false;
+    }
+
+    function updateSrvPhrasesCounter(shown, total) {
+        const label = total > 4
+            ? `Просмотрено ${fmtNum(Math.min(shown, total))} из ${fmtNum(total)}`
+            : (total > 0 ? `В журнале · ${fmtNum(total)}` : "");
+        $("#srv-phrases-counter").text(label);
+    }
+
+    function showServerQuoteBatch(batch, animate) {
+        state.renderedQuoteBatches.srv = batch;
+        $("#srv-last-phrases").html(batch.map((q, idx) => renderQuoteSlipHtml(q, idx, "srv", { animate })).join(""));
+        renderQuoteMapCanvases("srv");
     }
 
     function renderServerQuotes(animate = false) {
         const hall = state.serverData?.hall_of_fame;
-        renderQuoteBatch("srv", hall?.last_phrases || [], state.phraseDeck, animate, hall?.total_last_phrases);
+        const localList = hall?.last_phrases || [];
+        const total = Math.max(Number(hall?.total_last_phrases || 0), localList.length);
+        const year = state.serverData?.year || state.year;
+
+        if (!localList.length) {
+            state.renderedQuoteBatches.srv = [];
+            $("#btn-shuffle-srv-phrases").addClass("d-none");
+            $("#srv-phrases-counter").text("");
+            $("#srv-last-phrases").text("Предсмертных фраз не найдено.");
+            return;
+        }
+
+        if (state.srvPhrasesFeed.year !== year) {
+            resetServerPhrasesFeed(year);
+            state.srvPhrasesFeed.total = total;
+            state.phraseDeck = [];
+        } else {
+            state.srvPhrasesFeed.total = Math.max(state.srvPhrasesFeed.total, total);
+        }
+
+        const batch = nextQuotes(localList, state.phraseDeck, 4);
+        const pf = state.srvPhrasesFeed;
+        for (const q of batch) {
+            if (q.source_id > 0) pf.seenIds.add(q.source_id);
+        }
+        pf.shownCount = pf.seenIds.size || batch.length;
+        $("#btn-shuffle-srv-phrases").toggleClass("d-none", total <= 4).prop("disabled", false);
+        updateSrvPhrasesCounter(pf.shownCount, pf.total);
+        showServerQuoteBatch(batch, animate);
+    }
+
+    async function nextServerRandomQuotes() {
+        const hall = state.serverData?.hall_of_fame;
+        const localList = hall?.last_phrases || [];
+        const year = state.serverData?.year || state.year;
+        const pf = state.srvPhrasesFeed;
+        if (!localList.length && pf.total === 0) return;
+
+        if (pf.year !== year) {
+            resetServerPhrasesFeed(year);
+            pf.total = Math.max(Number(hall?.total_last_phrases || 0), localList.length);
+        }
+
+        // Small year fully fits inside the cached snapshot pool — shuffle locally without a request.
+        if (pf.total <= localList.length) {
+            if (pf.shownCount >= localList.length) {
+                pf.seenIds.clear();
+                pf.shownCount = 0;
+            }
+            const batch = nextQuotes(localList, state.phraseDeck, 4);
+            for (const q of batch) {
+                if (q.source_id > 0) pf.seenIds.add(q.source_id);
+            }
+            pf.shownCount = pf.seenIds.size || Math.min(localList.length, pf.shownCount + batch.length);
+            updateSrvPhrasesCounter(pf.shownCount, pf.total);
+            showServerQuoteBatch(batch, true);
+            return;
+        }
+
+        if (pf.loading) return;
+        const seq = ++pf.reqSeq;
+        const $btn = $("#btn-shuffle-srv-phrases");
+        const size = 4;
+
+        const fillFromServer = async () => {
+            while (pf.buffer.length < size && pf.hasMore) {
+                const res = await postJSON("/api/wrapped/server/phrases", {
+                    year,
+                    seed: pf.seed,
+                    offset: pf.offset,
+                    limit: 24,
+                });
+                if (seq !== pf.reqSeq || state.mode !== "server" || state.year !== year) {
+                    return false;
+                }
+                const items = Array.isArray(res?.items) ? res.items : [];
+                const prevOffset = pf.offset;
+                const nextOffset = Number(res?.next_offset ?? (Number(res?.offset ?? pf.offset) + items.length));
+                pf.offset = nextOffset;
+                pf.total = Number(res?.total ?? pf.total);
+                pf.hasMore = Boolean(res?.has_more) && nextOffset > prevOffset;
+                for (const item of items) {
+                    if (item.source_id > 0 && pf.seenIds.has(item.source_id)) continue;
+                    pf.buffer.push(item);
+                }
+                if (nextOffset <= prevOffset) break;
+            }
+            return true;
+        };
+
+        pf.loading = true;
+        $btn.prop("disabled", true);
+        try {
+            if (pf.buffer.length < size && pf.hasMore) {
+                const ok = await fillFromServer();
+                if (!ok) return;
+            }
+            // Exhausted full year cycle — restart with a fresh seed.
+            if (pf.buffer.length === 0 && !pf.hasMore) {
+                pf.seed = makeFeedSeed();
+                pf.offset = 0;
+                pf.hasMore = true;
+                pf.seenIds.clear();
+                pf.shownCount = 0;
+                const ok = await fillFromServer();
+                if (!ok) return;
+            }
+            if (pf.buffer.length > 0) {
+                const batch = pf.buffer.splice(0, size);
+                for (const q of batch) {
+                    if (q.source_id > 0) pf.seenIds.add(q.source_id);
+                }
+                pf.shownCount = pf.seenIds.size;
+                updateSrvPhrasesCounter(pf.shownCount, pf.total);
+                showServerQuoteBatch(batch, true);
+            } else {
+                const batch = nextQuotes(localList, state.phraseDeck, size);
+                showServerQuoteBatch(batch, true);
+            }
+        } catch {
+            if (seq !== pf.reqSeq || state.mode !== "server" || state.year !== year) return;
+            const batch = nextQuotes(localList, state.phraseDeck, size);
+            showServerQuoteBatch(batch, true);
+        } finally {
+            if (seq === pf.reqSeq) {
+                pf.loading = false;
+                $btn.prop("disabled", false);
+            }
+        }
     }
 
     function renderServerMedalsAchievements() {
@@ -3413,7 +3797,7 @@
                     it.parent_name,
                     it.reason,
                     it.date,
-                    it.round_id ? String(it.round_id) : "",
+                    fmtDayMonthRu(it.date),
                 ].join(" ").toLowerCase();
                 return hay.includes(q) || (qNoHash && hay.includes(qNoHash));
             });
@@ -3439,13 +3823,11 @@
                 const reasonHtml = it.reason
                     ? `<div class="quote-card-reason">${esc(it.reason)}</div>`
                     : "";
-                const rndMeta = it.round_id
-                    ? ` · <a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}`
-                    : (it.date ? ` · ${esc(it.date)}` : "");
+                const rndMeta = roundDateLink(it.round_id, it.date);
                 maHtml += `<div class="quote-card is-medal">
                     <div class="quote-card-title">${voteFor("medal", it)}<span class="rubber-tag is-gold me-1">Медаль</span> <b>${esc(it.title || "Медаль")}</b> → ${targetHtml}</div>
                     ${reasonHtml}
-                    <div class="quote-card-meta">От: ${esc(it.parent_name || "ЦК")}${rndMeta}</div>
+                    <div class="quote-card-meta">От: ${esc(it.parent_name || "ЦК")}${rndMeta ? ` · ${rndMeta}` : ""}</div>
                 </div>`;
             } else {
                 const recHtml = it.recipient
@@ -3454,9 +3836,8 @@
                 const reasonHtml = it.reason
                     ? `<div class="quote-card-reason">${esc(it.reason)}</div>`
                     : "";
-                const rndHtml = it.round_id
-                    ? `<div class="quote-card-meta"><a class="wrapped-link" href="/round/${it.round_id}">#${it.round_id}</a>${it.date ? ` (${esc(it.date)})` : ""}</div>`
-                    : "";
+                const rndLink = roundDateLink(it.round_id, it.date);
+                const rndHtml = rndLink ? `<div class="quote-card-meta">${rndLink}</div>` : "";
                 maHtml += `<div class="quote-card is-achievement">
                     <div class="quote-card-title">${voteFor("achievement", it)}<span class="rubber-tag is-ink me-1">Ачивка</span> <b>${esc(it.title || "Ачивка")}</b> ${recHtml}</div>
                     ${reasonHtml}
@@ -3465,6 +3846,653 @@
             }
         }
         $("#srv-medals-achievements").html(maHtml);
+    }
+
+    // ==================== SERVER TELETYPE FEED (FAXES & ANNOUNCEMENTS) ====================
+    function resetServerAnnouncesState(year) {
+        const sa = state.srvAnnounces;
+        sa.reqSeq++;
+        sa.year = year;
+        sa.kind = "all";
+        sa.seed = makeFeedSeed();
+        sa.offset = 0;
+        sa.total = 0;
+        sa.allCount = 0;
+        sa.announcesCount = 0;
+        sa.faxesCount = 0;
+        sa.centcommCount = 0;
+        sa.hasMore = true;
+        sa.buffer = [];
+        sa.seenIds = new Set();
+        sa.shownCount = 0;
+        sa.loading = false;
+    }
+
+    function resetServerAnnouncesFeedKeepCounts(year, kind) {
+        const sa = state.srvAnnounces;
+        sa.reqSeq++;
+        sa.year = year;
+        sa.kind = kind;
+        sa.seed = makeFeedSeed();
+        sa.offset = 0;
+        sa.hasMore = true;
+        sa.buffer = [];
+        sa.seenIds = new Set();
+        sa.shownCount = 0;
+        sa.loading = false;
+        if (kind === "fax") sa.total = sa.faxesCount;
+        else if (kind === "centcomm") sa.total = sa.centcommCount;
+        else if (kind === "station") sa.total = sa.announcesCount;
+        else sa.total = sa.allCount || (sa.announcesCount + sa.faxesCount + sa.centcommCount);
+    }
+
+    function renderSrvAnnouncesFilters() {
+        const sa = state.srvAnnounces;
+        const $filters = $("#srv-announces-filters");
+        const totalAll = sa.allCount || (sa.announcesCount + sa.faxesCount + sa.centcommCount);
+        const availableTypes = [sa.faxesCount, sa.centcommCount, sa.announcesCount].filter(n => n > 0).length;
+        if (availableTypes < 2 && sa.kind === "all") {
+            $filters.addClass("d-none").empty();
+            return;
+        }
+        const tabs = [
+            { kind: "all", label: `Все (${fmtNum(totalAll)})`, show: true },
+            { kind: "fax", label: `Факсы (${fmtNum(sa.faxesCount)})`, show: sa.faxesCount > 0 || sa.kind === "fax" },
+            { kind: "centcomm", label: `Ответы ЦК (${fmtNum(sa.centcommCount)})`, show: sa.centcommCount > 0 || sa.kind === "centcomm" },
+            { kind: "station", label: `Анонсы (${fmtNum(sa.announcesCount)})`, show: sa.announcesCount > 0 || sa.kind === "station" },
+        ].filter(t => t.show);
+        $filters.html(tabs.map(t =>
+            `<button type="button" class="announces-filter-btn srv-announces-filter-btn${sa.kind === t.kind ? " active" : ""}" data-kind="${t.kind}" aria-pressed="${sa.kind === t.kind}">${t.label}</button>`
+        ).join("")).removeClass("d-none");
+    }
+
+    function updateSrvAnnouncesCounter() {
+        const sa = state.srvAnnounces;
+        const label = sa.total > 4
+            ? `Просмотрено ${fmtNum(Math.min(sa.shownCount, sa.total))} из ${fmtNum(sa.total)}`
+            : (sa.total > 0 ? `В журнале · ${fmtNum(sa.total)}` : "");
+        $("#srv-announces-counter").text(label);
+    }
+
+    function initServerAnnounces(year) {
+        if (state.srvAnnounces.year !== year) {
+            resetServerAnnouncesState(year);
+        }
+        renderSrvAnnouncesFilters();
+        loadMoreServerAnnounces({ animate: false });
+    }
+
+    async function loadMoreServerAnnounces({ animate = false } = {}) {
+        const sa = state.srvAnnounces;
+        const year = state.year;
+        if (sa.year !== year) {
+            resetServerAnnouncesState(year);
+        }
+        if (sa.loading) return;
+
+        const seq = ++sa.reqSeq;
+        const size = 4;
+        const $btn = $("#btn-shuffle-srv-announces");
+        const $grid = $("#srv-announces-grid");
+
+        const fillFromServer = async () => {
+            while (sa.buffer.length < size && sa.hasMore) {
+                const res = await postJSON("/api/wrapped/server/announces", {
+                    year,
+                    kind: sa.kind,
+                    seed: sa.seed,
+                    offset: sa.offset,
+                    limit: 24,
+                });
+                if (seq !== sa.reqSeq || state.mode !== "server" || state.year !== year) {
+                    return false;
+                }
+                const items = Array.isArray(res?.items) ? res.items : [];
+                const prevOffset = sa.offset;
+                const nextOffset = Number(res?.next_offset ?? (Number(res?.offset ?? sa.offset) + items.length));
+                sa.offset = nextOffset;
+                sa.total = Number(res?.total ?? sa.total);
+                sa.allCount = Number(res?.all_count ?? sa.allCount);
+                sa.announcesCount = Number(res?.announces_count ?? sa.announcesCount);
+                sa.faxesCount = Number(res?.faxes_count ?? sa.faxesCount);
+                sa.centcommCount = Number(res?.centcomm_count ?? sa.centcommCount);
+                sa.hasMore = Boolean(res?.has_more) && nextOffset > prevOffset;
+                for (const item of items) {
+                    if (item.source_id > 0 && sa.seenIds.has(item.source_id)) continue;
+                    sa.buffer.push(item);
+                }
+                if (nextOffset <= prevOffset) break;
+            }
+            return true;
+        };
+
+        sa.loading = true;
+        $btn.prop("disabled", true);
+        if (sa.shownCount === 0 && sa.buffer.length === 0) {
+            $grid.html('<div class="col-12"><div class="ratings-empty-state">Загружаем депеши…</div></div>');
+            $("#srv-announces-counter").text("");
+        }
+        try {
+            if (sa.buffer.length < size && sa.hasMore) {
+                const ok = await fillFromServer();
+                if (!ok) return;
+            }
+            if (sa.buffer.length === 0 && !sa.hasMore && sa.total > 0) {
+                sa.seed = makeFeedSeed();
+                sa.offset = 0;
+                sa.hasMore = true;
+                sa.seenIds.clear();
+                sa.shownCount = 0;
+                const ok = await fillFromServer();
+                if (!ok) return;
+            }
+            renderSrvAnnouncesFilters();
+            if (sa.buffer.length === 0) {
+                $btn.addClass("d-none");
+                $("#srv-announces-counter").text("");
+                $grid.html('<div class="col-12"><div class="ratings-empty-state">Факсов и анонсов не найдено.</div></div>');
+                return;
+            }
+            const batch = sa.buffer.splice(0, size);
+            for (const s of batch) {
+                if (s.source_id > 0) sa.seenIds.add(s.source_id);
+            }
+            sa.shownCount = sa.seenIds.size || (sa.shownCount + batch.length);
+            $btn.toggleClass("d-none", sa.total <= size);
+            updateSrvAnnouncesCounter();
+            $grid.html(batch.map(s => renderAnnounceCard(s, { showAuthor: true, showDate: true, stationLabel: "Анонс" })).join(""));
+        } catch {
+            if (seq !== sa.reqSeq || state.mode !== "server" || state.year !== year) return;
+            $btn.removeClass("d-none");
+            $("#srv-announces-counter").text("ошибка загрузки");
+            $grid.html('<div class="col-12"><div class="ratings-empty-state is-error">Не удалось загрузить факсы и анонсы. Нажмите «Перемешать» для повтора.</div></div>');
+        } finally {
+            if (seq === sa.reqSeq) {
+                sa.loading = false;
+                $btn.prop("disabled", false);
+            }
+        }
+    }
+
+    // ==================== CREW CHOICE RATINGS MODE ====================
+    const RATINGS_KINDS = ["phrase", "medal", "achievement", "announcement"];
+    const RATINGS_PAGE_SIZE = 10;
+
+    function ratingsPageCacheKey(year, apiKind, order, offset, limit) {
+        return `${year}:${apiKind}:${order}:${offset}:${limit}`;
+    }
+
+    function getRatingsSectionPage(section) {
+        if (section === "phrases") return state.ratings.phrasesPage || 1;
+        if (section === "awards") return state.ratings.awardsPage || 1;
+        return state.ratings.announcesPage || 1;
+    }
+
+    function setRatingsSectionPage(section, page) {
+        const safe = Math.max(1, Number(page) || 1);
+        if (section === "phrases") state.ratings.phrasesPage = safe;
+        else if (section === "awards") state.ratings.awardsPage = safe;
+        else state.ratings.announcesPage = safe;
+    }
+
+    function awardsApiKind() {
+        const flt = state.ratings.awardsFilter;
+        if (flt === "medals") return "medal";
+        if (flt === "achievements") return "achievement";
+        return "awards";
+    }
+
+    function getRatingsSectionConfig(section, year = state.year) {
+        if (section === "phrases") {
+            return {
+                apiKind: "phrase",
+                order: state.ratings.phrasesPolarity === "bottom" ? "bottom" : "top",
+                page: state.ratings.phrasesPage || 1,
+                year,
+            };
+        }
+        if (section === "awards") {
+            return {
+                apiKind: awardsApiKind(),
+                order: state.ratings.awardsPolarity === "bottom" ? "bottom" : "top",
+                page: state.ratings.awardsPage || 1,
+                year,
+            };
+        }
+        return {
+            apiKind: "announcement",
+            order: state.ratings.announcesPolarity === "bottom" ? "bottom" : "top",
+            page: state.ratings.announcesPage || 1,
+            year,
+        };
+    }
+
+    function invalidateRatingsPageCache(year, kind) {
+        const matchKinds = new Set();
+        if (!kind || !RATINGS_KINDS.includes(kind)) {
+            ["phrase", "medal", "achievement", "announcement", "awards"].forEach(k => matchKinds.add(k));
+        } else {
+            matchKinds.add(kind);
+            if (kind === "medal" || kind === "achievement") {
+                matchKinds.add("awards");
+            }
+        }
+        const prefix = `${year}:`;
+        for (const key of Array.from(state.ratings.pageCache.keys())) {
+            if (!key.startsWith(prefix)) continue;
+            const apiKind = key.slice(prefix.length).split(":", 1)[0];
+            if (matchKinds.has(apiKind)) {
+                state.ratings.pageCache.delete(key);
+            }
+        }
+        for (const key of Object.keys(state.ratings.pageErrors)) {
+            if (!key.startsWith(prefix)) continue;
+            const apiKind = key.slice(prefix.length).split(":", 1)[0];
+            if (matchKinds.has(apiKind)) {
+                delete state.ratings.pageErrors[key];
+            }
+        }
+    }
+
+    async function fetchCardRatingsPage(apiKind, year, order, page, force = false) {
+        const offset = Math.max(0, (Math.max(1, Number(page) || 1) - 1) * RATINGS_PAGE_SIZE);
+        const limit = RATINGS_PAGE_SIZE;
+        const key = ratingsPageCacheKey(year, apiKind, order, offset, limit);
+        if (!force && state.ratings.pageCache.has(key)) {
+            return state.ratings.pageCache.get(key);
+        }
+        if (!force && state.ratings.pageInflight.has(key)) {
+            return state.ratings.pageInflight.get(key);
+        }
+        const promise = (async () => {
+            const params = new URLSearchParams({
+                year: String(year),
+                order,
+                offset: String(offset),
+                limit: String(limit),
+            });
+            const url = `/api/cards/ratings/${encodeURIComponent(apiKind)}?${params.toString()}`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            state.ratings.pageCache.set(key, data);
+            delete state.ratings.pageErrors[key];
+            return data;
+        })();
+        state.ratings.pageInflight.set(key, promise);
+        try {
+            return await promise;
+        } catch (err) {
+            state.ratings.pageErrors[key] = "Не удалось загрузить рейтинг";
+            throw err;
+        } finally {
+            if (state.ratings.pageInflight.get(key) === promise) {
+                state.ratings.pageInflight.delete(key);
+            }
+        }
+    }
+
+    function rankedPhraseToQuote(row, phrasesMap) {
+        const ctx = phrasesMap?.[row.id] || {};
+        return {
+            source_id: row.id,
+            round_id: row.round,
+            text: row.body || "",
+            author: ctx.author || row.title || "",
+            role: ctx.role || "",
+            date: ctx.date || row.date || "",
+            damage_type: ctx.damage_type || "",
+            damage_value: ctx.damage_value || 0,
+            attacker: ctx.attacker || "",
+            attacker_role: ctx.attacker_role || "",
+            map_key: ctx.map_key || "",
+            map_name: ctx.map_name || "",
+            death_x: ctx.death_x || 0,
+            death_y: ctx.death_y || 0,
+            area_name: ctx.area_name || "",
+            score: Number(row.score || 0),
+            count: Number(row.count || 0),
+        };
+    }
+
+    function splitTitlePair(raw) {
+        const str = String(raw || "").trim();
+        const idx = str.indexOf(" · ");
+        if (idx === -1) return { primary: str, secondary: "" };
+        return { primary: str.slice(0, idx).trim(), secondary: str.slice(idx + 3).trim() };
+    }
+
+    function renderRatingsErrorHtml(section, label) {
+        return `<div class="ratings-empty-state is-error">
+            <p class="mb-2">${esc(label || "Не удалось загрузить данные рейтинга.")}</p>
+            <button type="button" class="btn btn-sm btn-dossier-outline rtg-retry-kind-btn" data-section="${esc(section)}">
+                <i class="fa-solid fa-rotate me-1" aria-hidden="true"></i>Повторить
+            </button>
+        </div>`;
+    }
+
+    function formatRatingsMetaLabel(isAntitop, offset, shown, total) {
+        const prefix = isAntitop ? "антитоп" : "топ";
+        if (!total) return "нет оценок";
+        if (total <= RATINGS_PAGE_SIZE && offset === 0) {
+            return `${prefix} · ${fmtNum(total)}`;
+        }
+        const start = offset + 1;
+        const end = offset + shown;
+        return `${prefix} · ${fmtNum(start)}–${fmtNum(end)} из ${fmtNum(total)}`;
+    }
+
+    function buildRatingsPageNumbers(page, totalPages) {
+        if (totalPages <= 7) {
+            return Array.from({ length: totalPages }, (_, i) => i + 1);
+        }
+        const set = new Set([1, totalPages, page - 1, page, page + 1]);
+        const sorted = Array.from(set).filter(p => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+        const result = [];
+        for (let i = 0; i < sorted.length; i++) {
+            if (i > 0 && sorted[i] - sorted[i - 1] > 1) {
+                result.push("…");
+            }
+            result.push(sorted[i]);
+        }
+        return result;
+    }
+
+    function renderRatingsPager($pager, { section, page, pageSize, total }) {
+        if (!$pager.length || !total || total <= pageSize) {
+            $pager.addClass("d-none").empty();
+            return;
+        }
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const safePage = Math.max(1, Math.min(totalPages, page));
+        const start = (safePage - 1) * pageSize + 1;
+        const end = Math.min(total, safePage * pageSize);
+        const tokens = buildRatingsPageNumbers(safePage, totalPages);
+
+        const prevBtn = `<button type="button" class="btn ratings-pager-btn rtg-page-btn" data-section="${esc(section)}" data-page="${safePage - 1}"${safePage <= 1 ? " disabled" : ""} aria-label="Предыдущая страница">← Назад</button>`;
+        const nextBtn = `<button type="button" class="btn ratings-pager-btn rtg-page-btn" data-section="${esc(section)}" data-page="${safePage + 1}"${safePage >= totalPages ? " disabled" : ""} aria-label="Следующая страница">Вперёд →</button>`;
+        const numBtns = tokens.map(t => {
+            if (t === "…") return `<span class="ratings-pager-ellipsis" aria-hidden="true">…</span>`;
+            const active = t === safePage;
+            return `<button type="button" class="btn ratings-pager-btn rtg-page-btn${active ? " active" : ""}" data-section="${esc(section)}" data-page="${t}"${active ? ' aria-current="page"' : ""}>${t}</button>`;
+        }).join("");
+
+        $pager.html(
+            `<span class="ratings-pager-info">Позиции ${fmtNum(start)}–${fmtNum(end)} из ${fmtNum(total)}</span>` +
+            `<div class="ratings-pager-controls">${prevBtn}${numBtns}${nextBtn}</div>`
+        ).removeClass("d-none");
+    }
+
+    function syncRatingsRetryButton() {
+        const year = state.year;
+        const hasAnyError = ["phrases", "awards", "announces"].some(section => {
+            const cfg = getRatingsSectionConfig(section, year);
+            const key = ratingsPageCacheKey(year, cfg.apiKind, cfg.order, (cfg.page - 1) * RATINGS_PAGE_SIZE, RATINGS_PAGE_SIZE);
+            return Boolean(state.ratings.pageErrors[key]);
+        });
+        $("#btn-rtg-retry-all").toggleClass("d-none", !hasAnyError);
+    }
+
+    function getRatingsSectionData(section, year = state.year) {
+        const cfg = getRatingsSectionConfig(section, year);
+        const offset = (cfg.page - 1) * RATINGS_PAGE_SIZE;
+        const key = ratingsPageCacheKey(year, cfg.apiKind, cfg.order, offset, RATINGS_PAGE_SIZE);
+        return {
+            cfg,
+            key,
+            offset,
+            data: state.ratings.pageCache.get(key) || null,
+            error: state.ratings.pageErrors[key] || "",
+        };
+    }
+
+    function renderRatingsPhrases() {
+        const { cfg, offset, data, error } = getRatingsSectionData("phrases");
+        const $box = $("#rtg-last-phrases");
+        const $meta = $("#rtg-phrases-meta");
+        const $pager = $("#rtg-phrases-pager");
+        const isAntitop = cfg.order === "bottom";
+
+        if (error && !data) {
+            state.renderedQuoteBatches.rtg = [];
+            $meta.text("ошибка загрузки");
+            $pager.addClass("d-none").empty();
+            $box.removeClass("ratings-words-grid").html(renderRatingsErrorHtml("phrases", "Не удалось загрузить рейтинг последних слов."));
+            return;
+        }
+        if (!data) {
+            state.renderedQuoteBatches.rtg = [];
+            $meta.text("");
+            $pager.addClass("d-none").empty();
+            $box.empty();
+            return;
+        }
+        const list = Array.isArray(data.items) ? data.items : [];
+        const total = Number(data.total || 0);
+        const actualOffset = Number(data.offset ?? offset);
+        if (!list.length) {
+            state.renderedQuoteBatches.rtg = [];
+            $meta.text("нет оценок");
+            $pager.addClass("d-none").empty();
+            $box.removeClass("ratings-words-grid").html(`<div class="ratings-empty-state">
+                <p class="mb-2">За ${cfg.year} год пока нет оценённых последних слов.</p>
+                <button type="button" class="btn btn-sm btn-dossier-outline rtg-jump-srv-btn" data-target="#srv-last-phrases">Перейти к цитатам в итогах →</button>
+            </div>`);
+            return;
+        }
+        const quotes = list.map(row => rankedPhraseToQuote(row, data.phrases || {}));
+        state.renderedQuoteBatches.rtg = quotes;
+        $meta.text(formatRatingsMetaLabel(isAntitop, actualOffset, quotes.length, total));
+        $box.addClass("ratings-words-grid").html(quotes.map((q, idx) => renderQuoteSlipHtml(q, idx, "rtg", {
+            rank: actualOffset + idx + 1,
+            isAntitop,
+            showVotes: true,
+        })).join(""));
+        renderRatingsPager($pager, { section: "phrases", page: cfg.page, pageSize: RATINGS_PAGE_SIZE, total });
+        renderQuoteMapCanvases("rtg");
+    }
+
+    function renderRatingsAwards() {
+        const { cfg, offset, data, error } = getRatingsSectionData("awards");
+        const $box = $("#rtg-awards-grid");
+        const $meta = $("#rtg-awards-meta");
+        const $pager = $("#rtg-awards-pager");
+        const isAntitop = cfg.order === "bottom";
+        const flt = state.ratings.awardsFilter;
+
+        if (error && !data) {
+            $meta.text("ошибка загрузки");
+            $pager.addClass("d-none").empty();
+            $box.html(`<div class="col-12">${renderRatingsErrorHtml("awards", "Не удалось загрузить рейтинг наград.")}</div>`);
+            return;
+        }
+        if (!data) {
+            $meta.text("");
+            $pager.addClass("d-none").empty();
+            $box.empty();
+            return;
+        }
+        const list = Array.isArray(data.items) ? data.items : [];
+        const total = Number(data.total || 0);
+        const actualOffset = Number(data.offset ?? offset);
+        if (!list.length) {
+            $meta.text("нет оценок");
+            $pager.addClass("d-none").empty();
+            $box.html(`<div class="col-12"><div class="ratings-empty-state">
+                <p class="mb-2">За ${cfg.year} год пока нет оценённых ${flt === "medals" ? "медалей" : (flt === "achievements" ? "ачивок" : "медалей и ачивок")}.</p>
+                <button type="button" class="btn btn-sm btn-dossier-outline rtg-jump-srv-btn" data-target="#srv-medals-achievements">Перейти к наградам в итогах →</button>
+            </div></div>`);
+            return;
+        }
+
+        $meta.text(formatRatingsMetaLabel(isAntitop, actualOffset, list.length, total));
+        $box.html(list.map((it, idx) => {
+            const rank = actualOffset + idx + 1;
+            const { primary, secondary } = splitTitlePair(it.title);
+            const roundMeta = roundDateLink(it.round, it.date);
+            if (it.kind === "medal") {
+                const targetHtml = secondary
+                    ? ` → <span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(secondary)}">${esc(secondary)}</span>`
+                    : "";
+                const issuer = it.subtype ? `От: ${esc(it.subtype)}` : "От: ЦК";
+                return `<div class="col-md-6"><div class="quote-card is-medal is-ranked-card${isAntitop ? " is-antitop" : ""} h-100 mb-0">
+                    <div class="rating-card-head">${renderRankBadgeHtml(rank, isAntitop)}<span class="rubber-tag is-gold">Медаль</span>${renderVotesCountHtml(it.count)}${voteFor("medal", it, it.score)}</div>
+                    <div class="quote-card-title"><b>${esc(primary || "Медаль")}</b>${targetHtml}</div>
+                    ${it.body ? `<div class="quote-card-reason">${esc(it.body)}</div>` : ""}
+                    <div class="quote-card-meta">${issuer}${roundMeta ? ` · ${roundMeta}` : ""}</div>
+                </div></div>`;
+            }
+            const recHtml = secondary
+                ? ` (<span class="wrapped-clickable wrapped-char-trigger" data-char="${esc(secondary)}">${esc(secondary)}</span>)`
+                : "";
+            return `<div class="col-md-6"><div class="quote-card is-achievement is-ranked-card${isAntitop ? " is-antitop" : ""} h-100 mb-0">
+                <div class="rating-card-head">${renderRankBadgeHtml(rank, isAntitop)}<span class="rubber-tag is-ink">Ачивка</span>${renderVotesCountHtml(it.count)}${voteFor("achievement", it, it.score)}</div>
+                <div class="quote-card-title"><b>${esc(primary || "Ачивка")}</b>${recHtml}</div>
+                ${it.body ? `<div class="quote-card-reason">${esc(it.body)}</div>` : ""}
+                ${roundMeta ? `<div class="quote-card-meta">${roundMeta}</div>` : ""}
+            </div></div>`;
+        }).join(""));
+        renderRatingsPager($pager, { section: "awards", page: cfg.page, pageSize: RATINGS_PAGE_SIZE, total });
+    }
+
+    function renderRankedAnnounceCard(it, rank, isAntitop) {
+        let typeTag = `<span class="announces-type-tag">Анонс</span>`;
+        if (it.subtype === "fax-station") {
+            typeTag = `<span class="announces-type-tag is-fax">Факс</span>`;
+        } else if (it.subtype === "fax-centcomm") {
+            typeTag = `<span class="announces-type-tag is-centcomm">Ответ ЦК</span>`;
+        }
+        const body = String(it.body || "").trim();
+        const lines = body.split("\n");
+        const needsCollapse = body.length > 280 || lines.length > 5;
+        const preview = needsCollapse
+            ? (lines.slice(0, 5).join("\n").slice(0, 280).trimEnd() + "…")
+            : body;
+        const metaHtml = roundDateLink(it.round, it.date);
+        return `<div class="col-md-6"><div class="quote-card is-announce-ranked is-ranked-card${isAntitop ? " is-antitop" : ""} h-100 mb-0">
+            <div class="rating-card-head">${renderRankBadgeHtml(rank, isAntitop)}${typeTag}${renderVotesCountHtml(it.count)}${voteFor("announcement", it, it.score)}</div>
+            ${it.title ? `<div class="quote-card-title"><b>${esc(it.title)}</b></div>` : ""}
+            <div class="quote-card-reason announce-preview" style="white-space: pre-wrap; word-break: break-word;">«${esc(preview)}»</div>
+            ${needsCollapse ? `<div class="quote-card-reason announce-full d-none" style="white-space: pre-wrap; word-break: break-word;">«${esc(body)}»</div>
+            <button type="button" class="btn btn-link btn-sm p-0 mt-1 wrapped-link announce-toggle-btn">Показать полностью</button>` : ""}
+            ${metaHtml ? `<div class="quote-card-meta">${metaHtml}</div>` : ""}
+        </div></div>`;
+    }
+
+    function renderRatingsAnnounces() {
+        const { cfg, offset, data, error } = getRatingsSectionData("announces");
+        const $box = $("#rtg-announces-grid");
+        const $meta = $("#rtg-announces-meta");
+        const $pager = $("#rtg-announces-pager");
+        const isAntitop = cfg.order === "bottom";
+
+        if (error && !data) {
+            $meta.text("ошибка загрузки");
+            $pager.addClass("d-none").empty();
+            $box.html(`<div class="col-12">${renderRatingsErrorHtml("announces", "Не удалось загрузить рейтинг факсов и анонсов.")}</div>`);
+            return;
+        }
+        if (!data) {
+            $meta.text("");
+            $pager.addClass("d-none").empty();
+            $box.empty();
+            return;
+        }
+        const list = Array.isArray(data.items) ? data.items : [];
+        const total = Number(data.total || 0);
+        const actualOffset = Number(data.offset ?? offset);
+        if (!list.length) {
+            $meta.text("нет оценок");
+            $pager.addClass("d-none").empty();
+            $box.html(`<div class="col-12"><div class="ratings-empty-state">
+                <p class="mb-2">За ${cfg.year} год пока нет оценённых факсов и анонсов.</p>
+                <button type="button" class="btn btn-sm btn-dossier-outline rtg-jump-srv-btn" data-target="#srv-announces-sheet">Перейти к депешам в итогах →</button>
+            </div></div>`);
+            return;
+        }
+
+        $meta.text(formatRatingsMetaLabel(isAntitop, actualOffset, list.length, total));
+        $box.html(list.map((it, idx) => renderRankedAnnounceCard(it, actualOffset + idx + 1, isAntitop)).join(""));
+        renderRatingsPager($pager, { section: "announces", page: cfg.page, pageSize: RATINGS_PAGE_SIZE, total });
+    }
+
+    function renderRatingsSection(section) {
+        if (section === "phrases") renderRatingsPhrases();
+        else if (section === "awards") renderRatingsAwards();
+        else renderRatingsAnnounces();
+    }
+
+    async function loadRatingsSection(section, { force = false, silent = false, scrollToTop = false } = {}) {
+        const year = state.year;
+        const seq = ++state.ratings.sectionReqSeq[section];
+        const cfg = getRatingsSectionConfig(section, year);
+        const offset = (cfg.page - 1) * RATINGS_PAGE_SIZE;
+        const key = ratingsPageCacheKey(year, cfg.apiKind, cfg.order, offset, RATINGS_PAGE_SIZE);
+        const hasCached = !force && state.ratings.pageCache.has(key);
+
+        if (!silent && !hasCached) {
+            $(`#rtg-${section}-meta`).text("загрузка…");
+            $(`#rtg-${section}-pager button`).prop("disabled", true);
+        }
+
+        try {
+            const data = await fetchCardRatingsPage(cfg.apiKind, year, cfg.order, cfg.page, force);
+            if (seq !== state.ratings.sectionReqSeq[section] || state.mode !== "ratings" || state.year !== year) return;
+            const total = Number(data?.total || 0);
+            const maxPage = Math.max(1, Math.ceil(total / RATINGS_PAGE_SIZE));
+            if (cfg.page > maxPage) {
+                setRatingsSectionPage(section, maxPage);
+                return await loadRatingsSection(section, { force, silent, scrollToTop });
+            }
+        } catch {
+            if (silent) return;
+        }
+        if (seq !== state.ratings.sectionReqSeq[section] || state.mode !== "ratings" || state.year !== year) return;
+        syncRatingsRetryButton();
+        renderRatingsSection(section);
+        if (scrollToTop) {
+            const el = document.getElementById(`rtg-case-${section}`);
+            if (el && el.getBoundingClientRect().top < 0) {
+                el.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+        }
+    }
+
+    async function loadRatingsMode(year, force = false) {
+        if (state.ratings.yearLoaded !== year) {
+            state.ratings.yearLoaded = year;
+            state.ratings.phrasesPage = 1;
+            state.ratings.awardsPage = 1;
+            state.ratings.announcesPage = 1;
+        }
+        const seq = ++state.ratings.reqSeq;
+        $("#ratings-dashboard").removeClass("d-none");
+        $("#rtg-banner-year").text(year);
+        const sections = ["phrases", "awards", "announces"];
+        const allCached = !force && sections.every(section => {
+            const cfg = getRatingsSectionConfig(section, year);
+            return state.ratings.pageCache.has(ratingsPageCacheKey(year, cfg.apiKind, cfg.order, (cfg.page - 1) * RATINGS_PAGE_SIZE, RATINGS_PAGE_SIZE));
+        });
+        $("#rtg-status").toggleClass("d-none", allCached);
+        syncDossierToc();
+
+        await Promise.allSettled(sections.map(section => loadRatingsSection(section, { force, silent: false })));
+        if (seq !== state.ratings.reqSeq || state.mode !== "ratings" || state.year !== year) return;
+
+        $("#rtg-status").addClass("d-none");
+        syncRatingsRetryButton();
+        syncDossierToc();
+    }
+
+    async function openRatingsMode(scrollTargetId = "") {
+        closeQuoteMapDialog();
+        state.mode = "ratings";
+        syncModeButtons();
+        await loadRatingsMode(state.year);
+        if (scrollTargetId && state.mode === "ratings") {
+            const el = document.querySelector(scrollTargetId);
+            if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
     }
 
     // ==================== TACTICAL HEATMAP ENGINE & CAMERA ====================
@@ -4547,7 +5575,7 @@
             const tagsHtml = tags.length ? `<div class="hm-hotspot-tags">${tags.join("")}</div>` : "";
 
             const quoteHtml = h.sample_phrase
-                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»${h.sample_round ? ` <span class="hm-round-tag">#${h.sample_round}</span>` : ""}</div>`
+                ? `<div class="hm-hotspot-quote">«${esc(h.sample_phrase)}»</div>`
                 : "";
 
             hsHtml += `<div class="vote-hotspot"><button type="button" class="hm-hotspot-card hm-mode-${mode} ${active}" data-hotspot-idx="${idx}" title="Приблизить к точке (${h.x}, ${h.y})">
@@ -4933,9 +5961,6 @@
                     if (targetPt.last_killer) {
                         lines.push(`Убийца: <span class="text-danger">${esc(targetPt.last_killer)}</span>`);
                     }
-                    if (targetPt.round_id > 0) {
-                        lines.push(`Раунд: <span class="text-warning">#${targetPt.round_id}</span>`);
-                    }
                     if (targetPt.last_phrase) {
                         lines.push(`<span class="fst-italic hm-muted">«${esc(targetPt.last_phrase)}»</span>`);
                     }
@@ -5109,18 +6134,20 @@
         pa.error = "";
     }
 
-    function renderAnnounceCard(s, { showAuthor = false, showDate = false } = {}) {
+    function renderAnnounceCard(s, { showAuthor = false, stationLabel = "Указ" } = {}) {
         const hasFull = Boolean(s.full_text && s.full_text !== s.text);
         let typeTag = "";
         if (s.extra_info === "fax-station") {
             typeTag = `<span class="announces-type-tag is-fax">Факс</span>`;
+        } else if (s.extra_info === "fax-centcomm") {
+            typeTag = `<span class="announces-type-tag is-centcomm">Ответ ЦК</span>`;
         } else if (s.extra_info === "station") {
-            typeTag = `<span class="announces-type-tag">Указ</span>`;
+            typeTag = `<span class="announces-type-tag">${esc(stationLabel)}</span>`;
         }
         const metaParts = [esc(s.role || "Сообщение")];
         if (showAuthor && s.author) metaParts.push(esc(s.author));
-        if (showDate && s.date) metaParts.push(esc(s.date));
-        metaParts.push(`<a class="wrapped-link" href="/round/${Number(s.round_id) || 0}">#${Number(s.round_id) || 0}</a>`);
+        const rndLink = roundDateLink(s.round_id, s.date);
+        if (rndLink) metaParts.push(rndLink);
         return `<div class="col-md-6"><div class="quote-card h-100 mb-0">
             <div class="quote-card-meta mb-1">${voteFor("announcement", s)}${typeTag}${metaParts.join(" · ")}</div>
             <div class="quote-card-reason announce-preview">«${esc(s.text)}»</div>
@@ -5475,15 +6502,17 @@
             ${dottedRow("Получено ачивок", fmtNum((d.targeted.achievements || []).length))}
         </div>`;
         for (const m of (d.targeted.medals || []).slice(0, 3)) {
+            const rnd = roundDateLink(m.round_id, m.date);
             taHtml += `<div class="quote-card is-medal py-1 px-2">
                 <div class="quote-card-title">${voteFor("medal", m)}<span class="rubber-tag is-gold me-1">Медаль</span> <b>${esc(m.title)}</b></div>
-                <div class="quote-card-reason">${esc(m.reason)} (<a class="wrapped-link" href="/round/${m.round_id}">#${m.round_id}</a>)</div>
+                <div class="quote-card-reason">${esc(m.reason)}${rnd ? ` (${rnd})` : ""}</div>
             </div>`;
         }
         for (const a of (d.targeted.achievements || []).slice(0, 3)) {
+            const rnd = roundDateLink(a.round_id, a.date);
             taHtml += `<div class="quote-card is-achievement py-1 px-2">
                 <div class="quote-card-title">${voteFor("achievement", a)}<span class="rubber-tag is-ink me-1">Ачивка</span> <b>${esc(a.title)}</b></div>
-                <div class="quote-card-reason">${esc(a.reason)} (<a class="wrapped-link" href="/round/${a.round_id}">#${a.round_id}</a>)</div>
+                <div class="quote-card-reason">${esc(a.reason)}${rnd ? ` (${rnd})` : ""}</div>
             </div>`;
         }
         $("#plr-targeted-awards-box").html(taHtml);
@@ -5516,7 +6545,7 @@
         }
         if (d.deaths.fastest_death && d.deaths.fastest_death.round_id > 0) {
             const fd = d.deaths.fastest_death;
-            timingRows.push(dottedRow(`Самая быстрая гибель <a class="wrapped-link" href="/round/${fd.round_id}">#${fd.round_id}</a>`, esc(fd.label), "is-stamp"));
+            timingRows.push(dottedRow(`Самая быстрая гибель (${roundDateLink(fd.round_id, fd.date)})`, esc(fd.label), "is-stamp"));
         }
         if (d.deaths.self_kills > 0) {
             timingRows.push(dottedRow("Сам себе враг (по логам)", fmtNum(d.deaths.self_kills), "is-stamp"));
@@ -6226,7 +7255,7 @@
             ctx.font = heading(38);
             const lines = wrapPosterQuote(ctx, quote.text, 690);
             lines.forEach((line, i) => text(line, 446, 430 + (i - (lines.length - 1) / 2) * 49, 690, heading(38)));
-            const source = [quote.round_id && `Смена #${quote.round_id}`, quote.date].filter(Boolean);
+            const source = [quote.date ? fmtDayMonthRu(quote.date) : "", d.year ? `${d.year} г.` : ""].filter(Boolean);
             text(source.join("  /  "), 447, 562, 685, mono(23), accent);
         } else if (!awards.length) {
             text("ВНЕ РЕЙТИНГА",441,422,700,heading(52));

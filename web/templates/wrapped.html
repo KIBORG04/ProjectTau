@@ -1,8 +1,8 @@
 {{ template "header.html" . }}
 <link rel="stylesheet" href="/web/static/styles/card-votes.css?v=20261222.5">
-<script defer src="/web/static/scripts/card-votes.js?v=20261220.4"></script>
+<script defer src="/web/static/scripts/card-votes.js?v=20261223.1"></script>
 
-<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261222.12">
+<link rel="stylesheet" href="/web/static/styles/wrapped.css?v=20261223.5">
 
 <div class="wrapped-shell" id="wrapped-app"
      data-initial-year="{{ .initialYear }}">
@@ -46,8 +46,11 @@
                     <button type="button" class="btn wrapped-mode-btn active" id="btn-mode-server">
                         <i class="fa-solid fa-satellite-dish me-1" aria-hidden="true"></i> Итоги станции
                     </button>
-                    <button type="button" class="btn wrapped-mode-btn" id="btn-mode-player">
+                    <button type="button" class="btn wrapped-mode-btn" id="btn-mode-player" aria-pressed="false">
                         <i class="fa-solid fa-id-card-clip me-1" aria-hidden="true"></i> Личное досье
+                    </button>
+                    <button type="button" class="btn wrapped-mode-btn" id="btn-mode-ratings" aria-pressed="false">
+                        <i class="fa-solid fa-ranking-star me-1" aria-hidden="true"></i> Выбор экипажа
                     </button>
                 </div>
                 <div class="btn-group" role="group" aria-label="Выбор года" id="year-selector">
@@ -627,7 +630,7 @@
             <!-- Awards Ledger & Pinned Last Phrases -->
             <div class="row g-3">
                 <div class="col-lg-6">
-                    <div class="archive-sheet sheet-manila h-100">
+                    <div class="archive-sheet sheet-manila h-100 srv-awards-sheet">
                         <div class="sheet-header">
                             <div class="sheet-header-left">
                                 <span class="sheet-form-code">ФОРМА НО-04</span>
@@ -644,28 +647,47 @@
                             <span class="sheet-meta" id="srv-awards-count"></span>
                         </div>
                         <div class="mb-2" id="srv-awards-toolbar">
-                            <input type="search" class="form-control form-control-sm awards-search-input" id="srv-awards-search" placeholder="Поиск по названию, игроку, причине или #раунду..." autocomplete="off">
+                            <input type="search" class="form-control form-control-sm awards-search-input" id="srv-awards-search" placeholder="Поиск по названию, игроку, причине или дате..." autocomplete="off">
                         </div>
-                        <div id="srv-medals-achievements" class="wrapped-awards-list"></div>
+                        <div class="wrapped-awards-scroll-host">
+                            <div id="srv-medals-achievements" class="wrapped-awards-list"></div>
+                        </div>
                     </div>
                 </div>
                 <div class="col-lg-6">
-                    <div class="archive-sheet last-transmission">
+                    <div class="archive-sheet last-transmission h-100">
                         <div class="sheet-header">
                             <div class="sheet-header-left">
                                 <span class="sheet-form-code">ДИКТОФОН</span>
                                 <h3 class="sheet-title">Последние слова</h3>
                             </div>
-                            <div class="d-flex align-items-center gap-2">
+                            <div class="d-flex flex-wrap align-items-center gap-2 justify-content-end">
                                 <span id="srv-phrases-counter" class="sheet-meta"></span>
-                                <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Показать другие фразы">
-                                    <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Другие фразы
+                                <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-phrases" title="Перемешать фразы">
+                                    <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Перемешать
                                 </button>
                             </div>
                         </div>
                         <div id="srv-last-phrases" class="pinned-words-grid" aria-live="polite"></div>
                     </div>
                 </div>
+            </div>
+
+            <div class="archive-sheet mt-3" id="srv-announces-sheet">
+                <div class="sheet-header">
+                    <div class="sheet-header-left">
+                        <span class="sheet-form-code">ТЕЛЕТАЙП</span>
+                        <h3 class="sheet-title">Факсы и анонсы</h3>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 justify-content-end">
+                        <span id="srv-announces-counter" class="sheet-meta"></span>
+                        <button type="button" class="btn btn-sm btn-dossier-outline py-0 px-2" id="btn-shuffle-srv-announces" title="Перемешать депеши">
+                            <i class="fa-solid fa-shuffle me-1" aria-hidden="true"></i>Перемешать
+                        </button>
+                    </div>
+                </div>
+                <div id="srv-announces-filters" class="announces-controls d-none" role="group" aria-label="Фильтр факсов и анонсов"></div>
+                <div id="srv-announces-grid" class="row g-3" aria-live="polite"></div>
             </div>
         </section>
 
@@ -1042,6 +1064,112 @@
         </section>
     </div>
 
+    <!-- ==================== CREW CHOICE RATINGS DASHBOARD ==================== -->
+    <div id="ratings-dashboard" class="d-none">
+        <div class="ratings-banner mb-3">
+            <div class="ratings-banner-copy">
+                <div class="card-catalog-kicker">ГОЛОСОВАНИЕ ЭКИПАЖА // АРХИВ ЦК</div>
+                <h2 class="ratings-banner-title">Выбор экипажа за <span id="rtg-banner-year">{{ .initialYear }}</span> год</h2>
+                <div class="ratings-banner-sub">Лайки минус дизлайки · в списки попадают только карточки с оценками.</div>
+            </div>
+            <div class="ratings-banner-actions">
+                <button type="button" class="btn btn-sm btn-dossier-outline d-none" id="btn-rtg-retry-all">
+                    <i class="fa-solid fa-rotate me-1" aria-hidden="true"></i>Обновить
+                </button>
+                <a class="btn btn-sm btn-dossier-outline text-nowrap" href="/card-ratings">За всё время →</a>
+            </div>
+        </div>
+
+        <div id="rtg-status" class="d-none mb-3">
+            <div class="crt-loading-box">
+                <div class="crt-loading-title" role="status">Сверяем бюллетени экипажа…</div>
+            </div>
+        </div>
+
+        <!-- SECTION 1: LAST WORDS RATINGS -->
+        <section class="dossier-case" id="rtg-case-phrases" data-toc-title="Последние слова">
+            <h2 class="section-heading">
+                <span class="section-code" data-case-code>ДЕЛО I</span>
+                Последние слова
+                <span class="section-meta-note">Оценки с главной, из итогов и Telegram-бота</span>
+            </h2>
+            <div class="archive-sheet last-transmission">
+                <div class="sheet-header">
+                    <div class="sheet-header-left">
+                        <span class="sheet-form-code">ДИКТОФОН // РЕЙТИНГ</span>
+                        <h3 class="sheet-title">Предсмертные цитаты</h3>
+                    </div>
+                    <div class="sheet-header-actions">
+                        <span class="sheet-meta" id="rtg-phrases-meta"></span>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Порядок последних слов в рейтинге">
+                            <button type="button" class="btn ratings-polarity-btn rtg-polarity-btn active" data-section="phrases" data-polarity="top" aria-pressed="true">Топ</button>
+                            <button type="button" class="btn ratings-polarity-btn rtg-polarity-btn is-antitop" data-section="phrases" data-polarity="bottom" aria-pressed="false">Антитоп</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="rtg-last-phrases" class="pinned-words-grid ratings-words-grid" aria-live="polite"></div>
+                <nav class="ratings-pager d-none" id="rtg-phrases-pager" aria-label="Страницы рейтинга последних слов"></nav>
+            </div>
+        </section>
+
+        <!-- SECTION 2: MEDALS & ACHIEVEMENTS RATINGS -->
+        <section class="dossier-case" id="rtg-case-awards" data-toc-title="Медали и ачивки">
+            <h2 class="section-heading">
+                <span class="section-code" data-case-code>ДЕЛО II</span>
+                Медали и ачивки
+                <span class="section-meta-note">Оценивайте карточки в «Итогах станции»</span>
+            </h2>
+            <div class="archive-sheet sheet-manila">
+                <div class="sheet-header">
+                    <div class="sheet-header-left">
+                        <span class="sheet-form-code">ФОРМА НО-05</span>
+                        <h3 class="sheet-title">Рейтинг наград</h3>
+                    </div>
+                    <div class="sheet-header-actions">
+                        <span class="sheet-meta" id="rtg-awards-meta"></span>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Фильтр типа наград в рейтинге">
+                            <button type="button" class="btn awards-filter-btn rtg-awards-tab active" data-filter="all" aria-pressed="true">Все</button>
+                            <button type="button" class="btn awards-filter-btn rtg-awards-tab" data-filter="medals" aria-pressed="false">Медали</button>
+                            <button type="button" class="btn awards-filter-btn rtg-awards-tab" data-filter="achievements" aria-pressed="false">Ачивки</button>
+                        </div>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Порядок наград в рейтинге">
+                            <button type="button" class="btn ratings-polarity-btn rtg-polarity-btn active" data-section="awards" data-polarity="top" aria-pressed="true">Топ</button>
+                            <button type="button" class="btn ratings-polarity-btn rtg-polarity-btn is-antitop" data-section="awards" data-polarity="bottom" aria-pressed="false">Антитоп</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="rtg-awards-grid" class="row g-3" aria-live="polite"></div>
+                <nav class="ratings-pager d-none" id="rtg-awards-pager" aria-label="Страницы рейтинга наград"></nav>
+            </div>
+        </section>
+
+        <!-- SECTION 3: FAXES & ANNOUNCEMENTS RATINGS -->
+        <section class="dossier-case" id="rtg-case-announces" data-toc-title="Факсы и анонсы">
+            <h2 class="section-heading">
+                <span class="section-code" data-case-code>ДЕЛО III</span>
+                Факсы и анонсы
+                <span class="section-meta-note">Оценивайте сообщения на главной и в личных досье</span>
+            </h2>
+            <div class="archive-sheet">
+                <div class="sheet-header">
+                    <div class="sheet-header-left">
+                        <span class="sheet-form-code">ТЕЛЕТАЙП // РЕЙТИНГ</span>
+                        <h3 class="sheet-title">Лучшие и худшие депеши</h3>
+                    </div>
+                    <div class="sheet-header-actions">
+                        <span class="sheet-meta" id="rtg-announces-meta"></span>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Порядок факсов и анонсов в рейтинге">
+                            <button type="button" class="btn ratings-polarity-btn rtg-polarity-btn active" data-section="announces" data-polarity="top" aria-pressed="true">Топ</button>
+                            <button type="button" class="btn ratings-polarity-btn rtg-polarity-btn is-antitop" data-section="announces" data-polarity="bottom" aria-pressed="false">Антитоп</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="rtg-announces-grid" class="row g-3" aria-live="polite"></div>
+                <nav class="ratings-pager d-none" id="rtg-announces-pager" aria-label="Страницы рейтинга факсов и анонсов"></nav>
+            </div>
+        </section>
+    </div>
+
     <section id="poster-section" class="share-card archive-sheet d-none" aria-labelledby="share-title">
         <div class="share-card-actions">
             <span class="sheet-form-code">ВЫПИСКА // 1200×630 PNG</span>
@@ -1108,4 +1236,4 @@
 
 <script src="/web/static/scripts/personnel.js?v=20261222.1" defer></script>
 <script src="/web/static/scripts/map-tiles.js?v=20261222.2" defer></script>
-<script src="/web/static/scripts/wrapped.js?v=20261222.22" defer></script>
+<script src="/web/static/scripts/wrapped.js?v=20261223.5" defer></script>

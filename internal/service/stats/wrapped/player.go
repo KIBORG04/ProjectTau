@@ -2370,6 +2370,11 @@ type RankedPhraseContext struct {
 	X            int     `json:"-"`
 	Y            int     `json:"-"`
 	Z            int     `json:"-"`
+	MapKey       string  `json:"map_key,omitempty"`
+	MapTitle     string  `json:"map_name,omitempty"`
+	DeathX       int     `json:"death_x,omitempty"`
+	DeathY       int     `json:"death_y,omitempty"`
+	AreaName     string  `json:"area_name,omitempty"`
 	Date         string  `json:"date,omitempty"`
 	Time         string  `json:"time,omitempty"`
 	Author       string  `json:"author,omitempty"`
@@ -2410,8 +2415,10 @@ func RankedPhraseContexts(db *gorm.DB, ids []int32) (map[int32]RankedPhraseConte
 			_, suffix, _ := strings.Cut(dominantDamageLabel(row.DamageBreakdown), " (")
 			damage = strings.TrimSuffix(suffix, ")")
 		}
+		attachQuoteLocation(&q, row)
 		result[row.ID] = RankedPhraseContext{
 			MapName: row.MapName, X: row.X, Y: row.Y, Z: row.Z,
+			MapKey: q.MapKey, MapTitle: q.MapName, DeathX: q.DeathX, DeathY: q.DeathY, AreaName: q.AreaName,
 			Date: q.Date, Time: CleanText(row.TimeOfDeath), Author: q.Author, Role: role,
 			DamageType: damage, DamageValue: q.DamageValue, Attacker: q.Attacker, AttackerRole: attackerRole,
 		}

@@ -841,3 +841,32 @@ type PlayerWrappedResponse struct {
 	Targeted     PlayerTargetedDossier `json:"targeted"`
 	Antag        PlayerAntagDossier    `json:"antag"`
 }
+
+// ServerPhrasesFeedResponse returns a deterministic seeded page of all unique last words for a year.
+type ServerPhrasesFeedResponse struct {
+	Year       int         `json:"year"`
+	Seed       string      `json:"seed"`
+	Offset     int         `json:"offset"`
+	NextOffset int         `json:"next_offset"`
+	Limit      int         `json:"limit"`
+	Total      int         `json:"total"`
+	HasMore    bool        `json:"has_more"`
+	Items      []QuoteItem `json:"items"`
+}
+
+// ServerAnnouncesFeedResponse returns a deterministic seeded page of station faxes and announcements for a year.
+type ServerAnnouncesFeedResponse struct {
+	Year           int         `json:"year"`
+	Kind           string      `json:"kind"`
+	Seed           string      `json:"seed"`
+	Offset         int         `json:"offset"`
+	NextOffset     int         `json:"next_offset"`
+	Limit          int         `json:"limit"`
+	Total          int         `json:"total"`
+	AllCount       int         `json:"all_count"`
+	AnnouncesCount int         `json:"announces_count"`
+	FaxesCount     int         `json:"faxes_count"`
+	CentcommCount  int         `json:"centcomm_count"`
+	HasMore        bool        `json:"has_more"`
+	Items          []QuoteItem `json:"items"`
+}

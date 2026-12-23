@@ -133,7 +133,7 @@
             try {
                 await request("/api/cards/vote", {...card, value});
                 remember(card, optimistic);
-                document.dispatchEvent(new Event("card-voted"));
+                document.dispatchEvent(new CustomEvent("card-voted", {detail: {kind: card.kind, id: card.id, value}}));
             } catch (err) {
                 if (err.message === "409") {
                     copies(card).forEach(widget => widget.render(confirmed.get(key(card)), true));
